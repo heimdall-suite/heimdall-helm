@@ -119,9 +119,38 @@ typedef enum {
        reach any of them via param_output_slot_id(), don't index this
        directly. */
     PARAM_OUTPUT_SLOT_BASE,
+    PARAM_OUTPUT_SLOT_LAST = PARAM_OUTPUT_SLOT_BASE + (HELM_PARAMS_MAX_OUTPUT_SLOTS * PARAM_OUTPUT_FIELD_COUNT) - 1,
 
-    PARAM_COUNT = PARAM_OUTPUT_SLOT_BASE + (HELM_PARAMS_MAX_OUTPUT_SLOTS * PARAM_OUTPUT_FIELD_COUNT),
+    /* Issue #72 -- configurable mapping, per vehicle. One `out<N>.src`
+       per slot (HELM_PARAMS_MAX_OUTPUT_SLOTS of them, reach via
+       param_output_src_id()), encoded as PARAM_SRC_* below. Then one
+       channel param per function input (PARAM_CH_* encoding). All
+       reboot-only: re-routing an output mid-run could jerk a servo. */
+    PARAM_OUTPUT_SRC_BASE,
+    PARAM_PITCH_MODE_CH = PARAM_OUTPUT_SRC_BASE + HELM_PARAMS_MAX_OUTPUT_SLOTS,
+    PARAM_PITCH_TARGET_CH,
+
+    PARAM_COUNT,
 } ParamId;
+
+/* `out<N>.src` values (#72). Channels and functions get separate ranges
+   so adding either never renumbers the other -- append new functions
+   after PARAM_SRC_PITCH. Mirrored by hand in params.c's choices string
+   (no include path the other way, same convention as the rest of that
+   file). */
+#define PARAM_SRC_OFF 0U            /* no pulses on this output */
+#define PARAM_SRC_CHANNEL_FIRST 1U  /* 1..16 = passthrough CH1..CH16 */
+#define PARAM_SRC_CHANNEL_LAST 16U
+#define PARAM_SRC_FUNCTION_BASE 32U
+#define PARAM_SRC_PITCH 32U
+
+/* Function-input channel params (`pitch.mode.ch`, ...): 1..16 = CH1..CH16,
+   0 = not assigned (the function then behaves as in failsafe). */
+#define PARAM_CH_NONE 0U
+
+static inline ParamId param_output_src_id(uint8_t slot) {
+    return (ParamId)(PARAM_OUTPUT_SRC_BASE + (uint32_t)slot);
+}
 
 /* Which physical transport a `<subsystem>.port` claim needs -- selects
    whether param_set_port() checks HELM_HAS_PORT_<X>_UART or

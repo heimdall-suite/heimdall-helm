@@ -5,6 +5,10 @@
 #include "queue.h"
 #include "task.h"
 #include "supervisor.h"
+#include "board_features.h"
+#if HELM_FEATURE_PARAMS_PERSIST
+#include "params.h"
+#endif
 
 /* Placeholder task period/priority -- pure plumbing stub (issue #7), not
    tuned against any real timing requirement yet: module-architecture.md's
@@ -14,19 +18,30 @@
 #define MAPPING_TASK_PERIOD_MS 20
 #define MAPPING_TASK_PRIORITY 1
 
-/* Issue #34's first-pass hardcoded table. Which channel index drives
-   which function is inherently a throwaway placeholder here, same as
-   receiver-to-servo.md's own CH2/CH4 illustrative example -- a per-user,
-   per-transmitter config choice, not a project-wide hardware fact, and
-   this issue's own scope note already says so ("a first pass could
-   hardcode a table to prove the mechanism before wiring it to param
-   storage"). CH9 mode (3-position switch) / CH12 target
-   (slider) is just the user's current transmitter setup (2026-10-13
-   bench session; target was CH4 before), and
-   carries no more permanence than CH2 would have. Real per-user channel
-   assignment is later, params-backed work -- not decided here. */
-#define MAPPING_PITCH_MODE_CHANNEL_INDEX 8    /* CH9 */
-#define MAPPING_PITCH_TARGET_CHANNEL_INDEX 11 /* CH12 */
+/* Which channel drives each function input is a per-vehicle setting
+   since #72: `pitch.mode.ch` / `pitch.target.ch` (1..16 = CH1..CH16,
+   0 = not assigned). Read once in mapping_start() -- reboot-only, like
+   output routing. MAPPING_CH_DEFAULT_* are the fallbacks for a board
+   without a param store and match params.c's defaults (CH9 mode
+   3-position switch, CH12 target slider: the bench transmitter setup
+   #34 first hardcoded). An unassigned or out-of-range channel leaves the
+   function in its failsafe state (mode OFF, target centered). */
+#define MAPPING_CH_NONE 0U
+#define MAPPING_CH_DEFAULT_PITCH_MODE 9U
+#define MAPPING_CH_DEFAULT_PITCH_TARGET 12U
+
+static uint8_t pitchModeCh;
+static uint8_t pitchTargetCh;
+
+static uint8_t load_channel(uint32_t fallback, int paramId) {
+    uint32_t value = fallback;
+#if HELM_FEATURE_PARAMS_PERSIST
+    param_get_u32((ParamId)paramId, &value);
+#else
+    (void)paramId;
+#endif
+    return (value >= 1U && value <= RX_MAX_CHANNELS) ? (uint8_t)value : MAPPING_CH_NONE;
+}
 
 /* Raw-tick range/center is rx.h's RX_CHANNEL_RAW_MIN/MAX/CENTER now --
    promoted there (issue #36) since output.c needs the same center value
@@ -89,14 +104,14 @@ static void mapping_task(void *arg) {
         memcpy(out.channels, in.channels, sizeof(out.channels));
         out.status = in.status;
 
-        if (in.status == RX_STATUS_FAILSAFE) {
+        if (in.status == RX_STATUS_FAILSAFE || pitchModeCh == MAPPING_CH_NONE || pitchTargetCh == MAPPING_CH_NONE) {
             /* Mode/target function failsafe substitution -- this stage's
                own job (mapping.h's header comment), unlike passthrough. */
             out.pitchMode = PITCH_MODE_OFF;
             out.pitchTarget = RX_CHANNEL_RAW_CENTER;
         } else {
-            out.pitchMode = pitch_mode_from_raw(in.channels[MAPPING_PITCH_MODE_CHANNEL_INDEX]);
-            out.pitchTarget = in.channels[MAPPING_PITCH_TARGET_CHANNEL_INDEX];
+            out.pitchMode = pitch_mode_from_raw(in.channels[pitchModeCh - 1U]);
+            out.pitchTarget = in.channels[pitchTargetCh - 1U];
         }
 
         xQueueOverwrite(mapping_queue, &out);
@@ -105,6 +120,14 @@ static void mapping_task(void *arg) {
 }
 
 void mapping_start(void) {
+#if HELM_FEATURE_PARAMS_PERSIST
+    pitchModeCh = load_channel(MAPPING_CH_DEFAULT_PITCH_MODE, PARAM_PITCH_MODE_CH);
+    pitchTargetCh = load_channel(MAPPING_CH_DEFAULT_PITCH_TARGET, PARAM_PITCH_TARGET_CH);
+#else
+    pitchModeCh = load_channel(MAPPING_CH_DEFAULT_PITCH_MODE, 0);
+    pitchTargetCh = load_channel(MAPPING_CH_DEFAULT_PITCH_TARGET, 0);
+#endif
+
     mapping_queue = xQueueCreate(1, sizeof(MappingFrame));
 
     /* Seed the queue before anything downstream can peek it -- a

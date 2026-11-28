@@ -9,16 +9,12 @@
    passthrough (issue #7's original stub). See .docs/architecture/
    receiver-to-servo.md's "Function/input mapping" section.
 
-   First-pass scope: one real mode function, one placeholder target -- a
-   hardcoded Pitch mode on CH9 and a Pitch target on CH12, both throwaway
-   channel-index choices (mapping.c's own comment), not a real per-user
-   assignment -- everything else stays passthrough. `channels[]` below is
-   still every raw channel unchanged (including CH9/CH12's own raw
-   values), same as the old stub -- #36 (output mapping) decides what, if
-   anything, still reads those two channels as passthrough too; this
-   stage doesn't hide them. Not yet a generic, configurable table
-   (params-persist-backed, per lib/params's own roadmap) -- that's this
-   issue's own follow-up once the mechanism proves out.
+   One function so far, Pitch: a mode input and a target input, each read
+   from the channel its param names (`pitch.mode.ch`/`pitch.target.ch`,
+   #72 -- per vehicle, CH9/CH12 by default). `channels[]` below is still
+   every raw channel unchanged (including the ones Pitch reads) -- output
+   routing (`out<N>.src`) decides what, if anything, also passes them
+   through; this stage doesn't hide them.
 
    Failsafe substitution for pitchMode/pitchTarget happens here (mode
    forces to Off, target forces to a safe centered setpoint) --
@@ -38,8 +34,8 @@ typedef enum {
 
 typedef struct {
     uint16_t channels[RX_MAX_CHANNELS]; /* raw passthrough, every channel */
-    PitchMode pitchMode;                /* from CH9, forced OFF on failsafe */
-    uint16_t pitchTarget;               /* from CH12, forced to a safe centered
+    PitchMode pitchMode;                /* from pitch.mode.ch, forced OFF on failsafe */
+    uint16_t pitchTarget;               /* from pitch.target.ch, forced to a safe centered
                                             setpoint on failsafe */
     RxStatus status;
 } MappingFrame;
