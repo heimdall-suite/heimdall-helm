@@ -27,10 +27,23 @@
 #define OUTPUT_SERVO_CENTER_US 1500U
 #define OUTPUT_SERVO_MAX_US 2000U
 
-typedef enum {
-    OUTPUT_SOURCE_PASSTHROUGH,
-    OUTPUT_SOURCE_PITCH_CONTROL,
-} OutputSourceType;
+/* What drives a slot (#72) -- the same numbers as params.h's PARAM_SRC_*
+   (`out<N>.src`), kept local because lib/params isn't built on every
+   board: 0 = off (no pulses), 1..16 = passthrough CH1..CH16, 32+ = a
+   function. */
+#define OUTPUT_SRC_OFF 0U
+#define OUTPUT_SRC_CHANNEL_FIRST 1U
+#define OUTPUT_SRC_CHANNEL_LAST RX_MAX_CHANNELS
+#define OUTPUT_SRC_PITCH 32U
+#if HELM_FEATURE_PARAMS_PERSIST
+_Static_assert(OUTPUT_SRC_OFF == PARAM_SRC_OFF && OUTPUT_SRC_CHANNEL_FIRST == PARAM_SRC_CHANNEL_FIRST &&
+                   OUTPUT_SRC_CHANNEL_LAST == PARAM_SRC_CHANNEL_LAST && OUTPUT_SRC_PITCH == PARAM_SRC_PITCH,
+               "output.c's source encoding must match params.h's PARAM_SRC_*");
+#endif
+
+static bool src_is_channel(uint8_t src) {
+    return src >= OUTPUT_SRC_CHANNEL_FIRST && src <= OUTPUT_SRC_CHANNEL_LAST;
+}
 
 typedef enum {
     OUTPUT_FAILSAFE_HOLD,
@@ -42,11 +55,13 @@ typedef enum {
    this). */
 typedef struct {
     const char *name;
-    OutputSourceType source;
-    uint8_t channelIndex; /* only meaningful when source == OUTPUT_SOURCE_PASSTHROUGH */
+    /* Source used when this board has no param store; with one, the
+       `out<N>.src` param decides (#72) and its default in params.c
+       matches this. */
+    uint8_t defaultSrc;
 
     /* Issue #37 -- optional, only meaningful/used when source is a
-       function (not OUTPUT_SOURCE_PASSTHROUGH, whose source range is
+       function (not a passthrough channel, whose source range is
        always RX_CHANNEL_RAW_MIN/CENTER/MAX -- an override here would be
        meaningless and is ignored). Lets a future function with a
        genuinely different native output range declare it, instead of
@@ -83,11 +98,11 @@ typedef struct {
     uint16_t failsafeFixedValue;
 } OutputSlotConfig;
 
-/* Issue #36/#37/#31's first-pass hardcoded table -- same "prove the
-   mechanism, real per-user config is later params-backed work" scope
-   #34/#35 used for their own tables. One control-loop-fed slot (Pitch,
-   #35); every other slot is a straight passthrough of the same-numbered
-   channel. Every slot's output range is the standard hobby-servo
+/* Per-slot board facts (issue #36/#37/#31). Which source drives each
+   slot is the `out<N>.src` param since #72 -- defaultSrc here is only
+   the no-param-store fallback, and matches params.c's defaults: slot 1
+   is Pitch, every other slot passes through its same-numbered channel.
+   Every slot's output range is the standard hobby-servo
    1000/1500/2000us endpoint+center (issue #31 -- real physical units
    now that a real PWM driver exists to receive them, not the placeholder
    raw-tick-like convention #36/#37 used before this). Slot 0's
@@ -116,8 +131,7 @@ typedef struct {
 #if defined(STM32H7)
 static const OutputSlotConfig slotConfigs[HELM_SERVO_COUNT] = {
     {.name = "S3",
-     .source = OUTPUT_SOURCE_PASSTHROUGH,
-     .channelIndex = 0,
+     .defaultSrc = 1U, /* CH1 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = 1550,
      .outputMax = OUTPUT_SERVO_MAX_US,
@@ -125,49 +139,43 @@ static const OutputSlotConfig slotConfigs[HELM_SERVO_COUNT] = {
      .failsafePolicy = OUTPUT_FAILSAFE_FIXED,
      .failsafeFixedValue = 1550},
     {.name = "S4",
-     .source = OUTPUT_SOURCE_PITCH_CONTROL,
+     .defaultSrc = OUTPUT_SRC_PITCH,
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = OUTPUT_SERVO_CENTER_US,
      .outputMax = OUTPUT_SERVO_MAX_US,
      .failsafePolicy = OUTPUT_FAILSAFE_HOLD},
     {.name = "S5",
-     .source = OUTPUT_SOURCE_PASSTHROUGH,
-     .channelIndex = 2,
+     .defaultSrc = 3U, /* CH3 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = OUTPUT_SERVO_CENTER_US,
      .outputMax = OUTPUT_SERVO_MAX_US,
      .failsafePolicy = OUTPUT_FAILSAFE_HOLD},
     {.name = "S6",
-     .source = OUTPUT_SOURCE_PASSTHROUGH,
-     .channelIndex = 3,
+     .defaultSrc = 4U, /* CH4 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = OUTPUT_SERVO_CENTER_US,
      .outputMax = OUTPUT_SERVO_MAX_US,
      .failsafePolicy = OUTPUT_FAILSAFE_HOLD},
     {.name = "S7",
-     .source = OUTPUT_SOURCE_PASSTHROUGH,
-     .channelIndex = 4,
+     .defaultSrc = 5U, /* CH5 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = OUTPUT_SERVO_CENTER_US,
      .outputMax = OUTPUT_SERVO_MAX_US,
      .failsafePolicy = OUTPUT_FAILSAFE_HOLD},
     {.name = "S8",
-     .source = OUTPUT_SOURCE_PASSTHROUGH,
-     .channelIndex = 5,
+     .defaultSrc = 6U, /* CH6 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = OUTPUT_SERVO_CENTER_US,
      .outputMax = OUTPUT_SERVO_MAX_US,
      .failsafePolicy = OUTPUT_FAILSAFE_HOLD},
     {.name = "S9",
-     .source = OUTPUT_SOURCE_PASSTHROUGH,
-     .channelIndex = 6,
+     .defaultSrc = 7U, /* CH7 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = OUTPUT_SERVO_CENTER_US,
      .outputMax = OUTPUT_SERVO_MAX_US,
      .failsafePolicy = OUTPUT_FAILSAFE_HOLD},
     {.name = "S10",
-     .source = OUTPUT_SOURCE_PASSTHROUGH,
-     .channelIndex = 7,
+     .defaultSrc = 8U, /* CH8 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = OUTPUT_SERVO_CENTER_US,
      .outputMax = OUTPUT_SERVO_MAX_US,
@@ -176,8 +184,7 @@ static const OutputSlotConfig slotConfigs[HELM_SERVO_COUNT] = {
 #elif defined(STM32F1)
 static const OutputSlotConfig slotConfigs[HELM_SERVO_COUNT] = {
     {.name = "OUT1",
-     .source = OUTPUT_SOURCE_PASSTHROUGH,
-     .channelIndex = 0,
+     .defaultSrc = 1U, /* CH1 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = 1550,
      .outputMax = OUTPUT_SERVO_MAX_US,
@@ -185,35 +192,31 @@ static const OutputSlotConfig slotConfigs[HELM_SERVO_COUNT] = {
      .failsafePolicy = OUTPUT_FAILSAFE_FIXED,
      .failsafeFixedValue = 1550},
     {.name = "OUT2",
-     .source = OUTPUT_SOURCE_PITCH_CONTROL,
+     .defaultSrc = OUTPUT_SRC_PITCH,
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = OUTPUT_SERVO_CENTER_US,
      .outputMax = OUTPUT_SERVO_MAX_US,
      .failsafePolicy = OUTPUT_FAILSAFE_HOLD},
     {.name = "OUT3",
-     .source = OUTPUT_SOURCE_PASSTHROUGH,
-     .channelIndex = 2,
+     .defaultSrc = 3U, /* CH3 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = OUTPUT_SERVO_CENTER_US,
      .outputMax = OUTPUT_SERVO_MAX_US,
      .failsafePolicy = OUTPUT_FAILSAFE_HOLD},
     {.name = "OUT4",
-     .source = OUTPUT_SOURCE_PASSTHROUGH,
-     .channelIndex = 3,
+     .defaultSrc = 4U, /* CH4 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = OUTPUT_SERVO_CENTER_US,
      .outputMax = OUTPUT_SERVO_MAX_US,
      .failsafePolicy = OUTPUT_FAILSAFE_HOLD},
     {.name = "OUT5",
-     .source = OUTPUT_SOURCE_PASSTHROUGH,
-     .channelIndex = 4,
+     .defaultSrc = 5U, /* CH5 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = OUTPUT_SERVO_CENTER_US,
      .outputMax = OUTPUT_SERVO_MAX_US,
      .failsafePolicy = OUTPUT_FAILSAFE_HOLD},
     {.name = "OUT6",
-     .source = OUTPUT_SOURCE_PASSTHROUGH,
-     .channelIndex = 5,
+     .defaultSrc = 6U, /* CH6 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = OUTPUT_SERVO_CENTER_US,
      .outputMax = OUTPUT_SERVO_MAX_US,
@@ -228,7 +231,7 @@ static const OutputSlotConfig slotConfigs[HELM_SERVO_COUNT] = {
    read from the persisted param store instead (params.h's
    param_output_slot_id(), slot index == this array's own index, matches
    slotConfigs[]'s). slotConfigs[] itself keeps every OTHER field
-   (name/source/channelIndex/failsafePolicy/failsafeFixedValue/
+   (name/defaultSrc/failsafePolicy/failsafeFixedValue/
    hasSourceRangeOverride/sourceMin/Center/Max) as compile-time facts --
    those are board wiring, not something a CLI/radio operator should be
    able to change trackside, unlike a slot's physical-servo trim (issue
@@ -280,6 +283,24 @@ static void load_slot_trim(void) {
         slotTrim[i].max = slotConfigs[i].outputMax;
         slotTrim[i].reversed = slotConfigs[i].reversed;
 #endif
+    }
+}
+
+/* Issue #72 -- each slot's source for this boot, read once in
+   output_start() (reboot-only: re-routing mid-run could jerk a servo).
+   An out-of-range stored value (only possible from a corrupt or
+   hand-edited record -- the param's own choices reject it) falls back to
+   off rather than reading a channel that doesn't exist. */
+static uint8_t slotSrc[HELM_SERVO_COUNT];
+
+static void load_slot_src(void) {
+    for (uint8_t i = 0; i < HELM_SERVO_COUNT; i++) {
+        uint32_t value = slotConfigs[i].defaultSrc;
+#if HELM_FEATURE_PARAMS_PERSIST
+        param_get_u32(param_output_src_id(i), &value);
+#endif
+        bool const known = value == OUTPUT_SRC_OFF || value == OUTPUT_SRC_PITCH || src_is_channel((uint8_t)value);
+        slotSrc[i] = (known && value <= 0xFFU) ? (uint8_t)value : OUTPUT_SRC_OFF;
     }
 }
 
@@ -380,6 +401,13 @@ static uint16_t resolve_slot(uint8_t slot, bool sourceValid, uint16_t rawValue) 
     const OutputSlotConfig *cfg = &slotConfigs[slot];
     const OutputSlotTrim *trim = &slotTrim[slot];
 
+    /* Off (#72): a 0us pulse, i.e. the line stays low -- a servo goes
+       limp and an ESC sees signal loss, the honest "nothing wired here".
+       Failsafe doesn't apply: there's nothing to fail over from. */
+    if (slotSrc[slot] == OUTPUT_SRC_OFF) {
+        return 0U;
+    }
+
     if (!sourceValid) {
         if (cfg->failsafePolicy == OUTPUT_FAILSAFE_FIXED) {
             return cfg->failsafeFixedValue;
@@ -392,7 +420,7 @@ static uint16_t resolve_slot(uint8_t slot, bool sourceValid, uint16_t rawValue) 
        reverse and expo for throttle/rudder/pipe channels all live in the
        transmitter, where the pilot wants symmetric authority. Only the
        failsafe policy above and the absolute electrical guard apply. */
-    if (cfg->source == OUTPUT_SOURCE_PASSTHROUGH) {
+    if (src_is_channel(slotSrc[slot])) {
         uint16_t const pulse = passthrough_us(rawValue);
         lastGoodValue[slot] = pulse;
         return pulse;
@@ -472,12 +500,15 @@ static void output_task(void *arg) {
             bool sourceValid;
             uint16_t rawValue;
 
-            if (slotConfigs[i].source == OUTPUT_SOURCE_PITCH_CONTROL) {
+            if (slotSrc[i] == OUTPUT_SRC_PITCH) {
                 sourceValid = control.pitchActive;
                 rawValue = control.pitchOutput;
-            } else {
+            } else if (src_is_channel(slotSrc[i])) {
                 sourceValid = (mapping.status == RX_STATUS_OK);
-                rawValue = mapping.channels[slotConfigs[i].channelIndex];
+                rawValue = mapping.channels[slotSrc[i] - OUTPUT_SRC_CHANNEL_FIRST];
+            } else {
+                sourceValid = false; /* off -- resolve_slot() returns 0 first */
+                rawValue = 0U;
             }
 
             out.servos[i] = resolve_slot(i, sourceValid, rawValue);
@@ -493,6 +524,7 @@ void output_start(void) {
        resolve_slot()'s seeding call a few lines down included (issue
        #39). */
     load_slot_trim();
+    load_slot_src();
 
     output_queue = xQueueCreate(1, sizeof(OutputFrame));
 
@@ -505,7 +537,7 @@ void output_start(void) {
     OutputFrame initial = {0};
     initial.status = RX_STATUS_FAILSAFE;
     for (uint8_t i = 0; i < HELM_SERVO_COUNT; i++) {
-        lastGoodValue[i] = slotConfigs[i].source == OUTPUT_SOURCE_PASSTHROUGH
+        lastGoodValue[i] = src_is_channel(slotSrc[i])
                                ? passthrough_us(RX_CHANNEL_RAW_CENTER)
                                : clamp_to_travel(&slotTrim[i], slotTrim[i].center);
         initial.servos[i] = resolve_slot(i, false, 0);
@@ -524,10 +556,10 @@ bool output_slot_info(uint8_t slot, OutputSlotInfo *out) {
     if (slot >= HELM_SERVO_COUNT) {
         return false;
     }
-    OutputSlotConfig const *cfg = &slotConfigs[slot];
-    out->label = cfg->name;
-    out->isPassthrough = cfg->source == OUTPUT_SOURCE_PASSTHROUGH;
-    out->channelIndex = cfg->channelIndex;
-    out->function = out->isPassthrough ? NULL : "pitch";
+    uint8_t const src = slotSrc[slot];
+    out->label = slotConfigs[slot].name;
+    out->isPassthrough = src_is_channel(src);
+    out->channelIndex = out->isPassthrough ? (uint8_t)(src - OUTPUT_SRC_CHANNEL_FIRST) : 0U;
+    out->function = out->isPassthrough ? NULL : (src == OUTPUT_SRC_PITCH ? "pitch" : "off");
     return true;
 }

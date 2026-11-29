@@ -180,8 +180,6 @@ Roll hold as a genuinely new axis
 ([#51](https://github.com/heimdall-suite/heimdall-helm/issues/51),
 architecture not yet decided) — informed by real prior-art investigation
 on `aoa-boat-controller`, a comparable nitro-engine boat, see those
-issues for what ported cleanly and what's boat-specific. That, a
-genuinely configurable params-backed function/output mapping table
-(today's is hardcoded, proving the mechanism), and blackbox logging
+issues for what ported cleanly and what's boat-specific. That and blackbox logging
 ([#43](https://github.com/heimdall-suite/heimdall-helm/issues/43)/[#44](https://github.com/heimdall-suite/heimdall-helm/issues/44)/[#45](https://github.com/heimdall-suite/heimdall-helm/issues/45))
 are still future work.

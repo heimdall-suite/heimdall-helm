@@ -16,10 +16,11 @@ this page fits with the rest of the architecture docs.
 
 "Real, not just hardcoded" is a spectrum here, not a single line:
 mapping/control/output/servo all run the same shared code on both
-boards, but today's function/output tables are still first-pass
-hardcoded (proving the mechanism), not the genuinely per-boat
-configurable table this chain is meant to end up with — see repo root
-README's Status section.
+boards, and routing is per-vehicle configuration since #72: which channel
+feeds each function input (`pitch.mode.ch`, `pitch.target.ch`) and what
+drives each output (`out<N>.src`: off, CH1–CH16, or a function) are
+params. What's still placeholder is the control math itself (Pitch passes
+its target through) — see repo root README's Status section.
 
 ```mermaid
 %%{init: {'theme': 'redux', 'look': 'neo'}}%%
@@ -234,6 +235,12 @@ slot a signal lands on.
   and expo in the transmitter. Only the slot's failsafe policy and an
   absolute 500–2500 µs electrical guard apply. min/center/max/reverse
   (the `out<N>.*` params) only affect function-fed slots, such as Pitch.
+- **Each slot's source is a setting** (`out<N>.src`, #72, reboot-only):
+  `0` = off (no pulses: a 0 µs pulse keeps the line low, so a servo goes
+  limp and an ESC sees signal loss), `1`–`16` = passthrough CH1–CH16,
+  `32`+ = a function (`32` = Pitch; new functions append). Several slots
+  may share a source. Defaults reproduce the old compiled-in table (slot 1
+  = Pitch, the rest their same-numbered channel).
 - A **function's output is not guaranteed to share passthrough's known
   raw-channel range** — in the general case a function could be purely
   sensor-driven, using zero or more RX inputs only to alter its behavior

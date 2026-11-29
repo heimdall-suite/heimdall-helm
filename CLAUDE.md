@@ -29,7 +29,7 @@ needed for either board anymore. See `.agents/AGENTS.md` and
 chain (issue #7's original bring-up stub) now has real logic end to end
 on both boards, not just plumbing: real SBUS decode on matek_h743 with
 runtime SBUS/CRSF selection via a persisted param (issue #10); a
-first-pass, hardcoded function/input mapping (issue #34) and a
+function/input mapping (issue #34) and a
 placeholder no-op control loop (issue #35) feeding real output mapping
 with per-slot failsafe/reverse/endpoint trim (issues #36/#37);
 driving a real PWM servo driver with a persisted, per-boat frame-rate
@@ -38,10 +38,10 @@ external USB logic analyzer, not just CLI-reported values (issue #31).
 Output trim is params-backed and settable live (issue #39), and S.Port's
 DIY IDs deliberately mirror aoa-boat-controller's map (issue #63) --
 check that issue before picking any new S.Port data ID.
-Real per-axis control-loop math (PID/attitude hold) and a genuinely
-configurable, params-backed function/output mapping table (today's
-tables are hardcoded, proving the mechanism, not final per-boat config)
-are still future work. Confirm further architecture direction with the
+Routing is per-vehicle configuration since #72: `out<N>.src` (off /
+CH1-16 / function) and `<function>.<input>.ch` params, reboot-only --
+don't add new compile-time channel or slot tables. Real per-axis
+control-loop math (PID/attitude hold) is still future work. Confirm further architecture direction with the
 user before building those out.
 
 Build: `pio run -e <matek_h743|afroflight32|nexus_xr>` (from repo root;

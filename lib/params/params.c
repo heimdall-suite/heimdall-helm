@@ -7,7 +7,7 @@
 #include <string.h>
 
 /* Registry -- one entry per ParamId (params.h). Positional: index i here
-   is PARAM_id's stored value at values[i] in ParamsRecord below, so
+   is the i-th stored value in the flash record below, so
    entries must only ever be appended, never reordered (see params.h's
    own comment on PARAM_TEST_COUNTER).
 
@@ -50,6 +50,11 @@
 
 #define CHOICES_INPUT_PROTOCOL "0=SBUS,1=CRSF"     /* RX_INPUT_MODE_* (rx.h) */
 #define CHOICES_SOURCE "0=none,1=direct,2=onboard" /* ParamPortSource */
+#define CHOICES_CHANNELS                                                                             \
+    "1=CH1,2=CH2,3=CH3,4=CH4,5=CH5,6=CH6,7=CH7,8=CH8,9=CH9,10=CH10,11=CH11,12=CH12,13=CH13,14=CH14," \
+    "15=CH15,16=CH16"
+#define CHOICES_OUTPUT_SRC "0=off," CHOICES_CHANNELS ",32=Pitch" /* PARAM_SRC_* (params.h) */
+#define CHOICES_CHANNEL "0=none," CHOICES_CHANNELS               /* PARAM_CH_NONE + CH1..16 */
 
 ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_NUM("test_counter", 0U, 0U, UINT32_MAX, PARAM_UNIT_NONE, PARAM_FLAG_HIDDEN),
@@ -213,92 +218,64 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
        every other non-S3/OUT1 slot, not a bare 0. */
     P_OUT_SLOT(6, 1500U, 0U),
     P_OUT_SLOT(7, 1500U, 0U),
+
+    /* Issue #72 -- configurable mapping. Defaults reproduce the tables
+       that used to be compiled into output.c/mapping.c, on both boards:
+       slot 1 (S4/OUT2) is Pitch, every other slot passes through its
+       same-numbered channel, Pitch mode/target read CH9/CH12. */
+    P_ENUM("out0.src", 1U, CHOICES_OUTPUT_SRC, PARAM_FLAG_REBOOT),
+    P_ENUM("out1.src", 32U, CHOICES_OUTPUT_SRC, PARAM_FLAG_REBOOT),
+    P_ENUM("out2.src", 3U, CHOICES_OUTPUT_SRC, PARAM_FLAG_REBOOT),
+    P_ENUM("out3.src", 4U, CHOICES_OUTPUT_SRC, PARAM_FLAG_REBOOT),
+    P_ENUM("out4.src", 5U, CHOICES_OUTPUT_SRC, PARAM_FLAG_REBOOT),
+    P_ENUM("out5.src", 6U, CHOICES_OUTPUT_SRC, PARAM_FLAG_REBOOT),
+    P_ENUM("out6.src", 7U, CHOICES_OUTPUT_SRC, PARAM_FLAG_REBOOT),
+    P_ENUM("out7.src", 8U, CHOICES_OUTPUT_SRC, PARAM_FLAG_REBOOT),
+    P_ENUM("pitch.mode.ch", 9U, CHOICES_CHANNEL, PARAM_FLAG_REBOOT),
+    P_ENUM("pitch.target.ch", 12U, CHOICES_CHANNEL, PARAM_FLAG_REBOOT),
 };
 
 /* magic+version+CRC-validated record, same convention as
    aoa-boat-controller's *ConfigStore classes (params.h's own comment) --
    an invalid or never-written record falls back to every param's
-   compiled default, not a per-field fallback. Bump kVersion, not
-   kMagic, whenever this shape changes (field added/resized/reordered) so
-   a stale record under the old layout is detected and discarded rather
-   than misread -- same convention that codebase's UserPinConfig::kVersion
-   comment documents. */
+   compiled default.
+
+   Layout (version 8, issue #72), little-endian, byte offsets:
+     [0] magic  [1] version  [2..3] count (u16)
+     [4 .. 4+4*count)  values, positional by ParamId
+     [4+4*count]       CRC-8 over every byte before it
+   Storing `count` makes appending a param a non-event: a record with
+   fewer values than this firmware's PARAM_COUNT keeps every saved value
+   and fills the new params with their defaults; one with more (written
+   by newer firmware) keeps the first PARAM_COUNT. Bump PARAMS_VERSION
+   only when an EXISTING param's meaning changes -- not to add one.
+
+   History: versions 1-5 grew the record as params were added and threw
+   saved settings away each time (#10, #31, #39, #54); 6 and 7 changed the
+   meaning of the port defaults (#55, #56 -- a stale record had kept
+   `input.port` unset and masked the collision check). Version 7's layout
+   is version 8's with a fixed count of 47 (bytes 2..3 were zeroed
+   padding), so a version-7 record is migrated, not discarded: the
+   settings saved before #72 survive the upgrade. */
 #define PARAMS_MAGIC 0xA5U
-/* Bumped 1->2 for issue #10 (adding PARAM_INPUT_MODE grew values[] from 1
-   to 2 u32s -- see git history for the full account of the bug this
-   caught: a stale 1-value record misread as 2-value, input_mode reading
-   back as 233 instead of falling back to its default). Bumped 2->3 for
-   issue #31 (adding PARAM_SERVO_RATE grows values[] again, 2->3 u32s) --
-   same shape change, same reasoning, applied proactively this time
-   rather than caught by a repeat of that same bug. Bumped 3->4 for issue
-   #39 (adding the 32 output-slot-trim params grows values[] from
-   3 to 35 u32s) -- same shape change again, same reasoning: a record
-   saved under version 3 must be discarded, not misread with 32 slot
-   params reinterpreted from bytes that were never written for them.
-   Bumped 4->5 for issue #54 (adding the 12 gps/mag/input/telemetry
-   port/protocol/source params grows values[] from 35 to 47 u32s) --
-   same shape change, same reasoning.
-   Bumped 5->6 for issue #55 -- NOT a values[] size change (still 47
-   u32s), but the same underlying hazard this whole scheme exists to
-   catch: input.port/input.source's meaning changed from "always inert"
-   (#54's PARAM_PORT_UNSET/_SOURCE_NONE) to "must reflect this board's
-   real wiring" (#55's per-board defaults), and any record already
-   persisted under version 5 -- even one written by an unrelated `param
-   set` that happened to touch a totally different param, since every
-   write persists the whole record -- would silently keep the old inert
-   values forever, masking #54's collision check exactly the way a
-   stale flash record silently defeated the version-1 bug above.
-   Bench-caught on this project's own real matek_h743 unit while
-   verifying #55: `telemetry.port e` wrongly succeeded because a record
-   persisted during #54's own bench session still held input.port as
-   PARAM_PORT_UNSET, so nothing was there to collide with. Discarding
-   old records here, not just relying on "freshly-flashed" as #55's own
-   boot-identical requirement assumed, closes that gap for real.
-   Bumped 6->7 for issue #56 -- same non-size, changed-meaning reasoning
-   as the 5->6 bump directly above: gps.port/gps.source go from #54's
-   inert PARAM_PORT_UNSET/_SOURCE_NONE to real per-board defaults
-   (Port C/direct on matek_h743), and gps.c now actually acts on them
-   (#55's own gap, applied proactively here instead of waiting to
-   bench-catch it a second time). */
-#define PARAMS_VERSION 7U
+#define PARAMS_VERSION 8U
+#define PARAMS_V7_COUNT 47U
+#define PARAMS_HEADER_LEN 4U
+#define PARAMS_RECORD_LEN(n) (PARAMS_HEADER_LEN + (4U * (uint32_t)(n)) + 1U)
 
-typedef struct {
-    uint8_t magic;
-    uint8_t version;
-    uint32_t values[PARAM_COUNT];
-    uint8_t crc;
-} ParamsRecord;
-
-_Static_assert(sizeof(ParamsRecord) <= PARAMS_REGION_SIZE,
-               "ParamsRecord has outgrown PARAMS_REGION_SIZE -- grow the backend's reserved region");
-
-/* Bytes the CRC actually covers: everything BEFORE the crc field.
-   Deliberately offsetof(..., crc), NOT sizeof(record)-sizeof(record.crc)
-   -- the latter is only correct if crc is the struct's last byte with no
-   padding after it, true of aoa-boat-controller's *ConfigStore records
-   (every field there is uint8_t, so nothing forces alignment padding)
-   but NOT true here: `values` is uint32_t, so the compiler inserts 2
-   padding bytes after magic/version to align it, and crc's own 1 byte
-   leaves 3 more trailing padding bytes before the struct's size rounds
-   up to a multiple of 4. sizeof(record)-sizeof(record.crc) (11) would
-   therefore span bytes [0,11) -- which includes crc's own offset (8)
-   and two of those trailing padding bytes, making the checksum
-   self-referential and non-deterministic (crc computed over its own
-   not-yet-assigned byte). Bench-caught on real hardware (issue #32):
-   builds and single-session get/set round-trips looked correct --
-   param_get_u32() only ever reads the RAM cache -- but a value never
-   survived an actual reflash, since params_init()'s from-flash CRC
-   re-check is the only code path that exercises this range at all. */
-#define PARAMS_CRC_LEN offsetof(ParamsRecord, crc)
+/* 4 + 4*PARAM_COUNT + 1 must fit the backend's region. 256 bytes holds
+   62 params; past that, grow PARAMS_REGION_SIZE -- mind that the F1
+   backend's read-modify-write buffer is that size on the writer's stack
+   (the CLI task on afroflight32). */
+_Static_assert(PARAMS_RECORD_LEN(PARAM_COUNT) <= PARAMS_REGION_SIZE,
+               "param record has outgrown PARAMS_REGION_SIZE -- grow the backend's reserved region");
 
 static uint32_t s_cache[PARAM_COUNT];
 
 /* Simple CRC-8 (polynomial 0x07) -- same algorithm aoa-boat-controller's
-   *ConfigStore records use, picked here for the same reason: cheap, and
-   this store's own record layout is directly comparable to that prior
-   art's, worth being able to reason about the same way. */
-static uint8_t crc8(uint8_t const *data, uint32_t len) {
-    uint8_t crc = 0;
+   *ConfigStore records use. Incremental, so params_init() can check a
+   record straight out of memory-mapped flash without a copy. */
+static uint8_t crc8_update(uint8_t crc, uint8_t const *data, uint32_t len) {
     for (uint32_t i = 0; i < len; i++) {
         crc ^= data[i];
         for (uint8_t bit = 0; bit < 8; bit++) {
@@ -315,21 +292,42 @@ static void load_defaults(void) {
 }
 
 void params_init(void) {
-    ParamsRecord record;
-    params_backend_read(0, &record, sizeof(record));
+    /* Start from defaults: params the saved record doesn't have (added
+       since it was written) keep them. */
+    load_defaults();
 
-    uint8_t const expectedCrc = crc8((uint8_t const *)&record, PARAMS_CRC_LEN);
-    bool const valid = record.magic == PARAMS_MAGIC && record.version == PARAMS_VERSION && record.crc == expectedCrc;
+    uint8_t header[PARAMS_HEADER_LEN];
+    params_backend_read(0, header, sizeof(header));
+    if (header[0] != PARAMS_MAGIC) {
+        return; /* also the honest outcome on a never-written/erased region */
+    }
 
-    if (!valid) {
-        /* Also the honest outcome on a never-written/freshly-erased
-           region (reads back as 0xFF bytes on both chip families this
-           project targets) -- not a fault, just "nothing saved yet". */
-        load_defaults();
+    uint32_t count;
+    if (header[1] == PARAMS_VERSION) {
+        count = (uint32_t)header[2] | ((uint32_t)header[3] << 8);
+    } else if (header[1] == 7U) {
+        count = PARAMS_V7_COUNT;
+    } else {
+        return; /* older layouts, or a meaning change: defaults */
+    }
+    if (PARAMS_RECORD_LEN(count) > PARAMS_REGION_SIZE) {
         return;
     }
 
-    memcpy(s_cache, record.values, sizeof(s_cache));
+    uint8_t crc = crc8_update(0U, header, sizeof(header));
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t value;
+        params_backend_read(PARAMS_HEADER_LEN + (4U * i), &value, sizeof(value));
+        crc = crc8_update(crc, (uint8_t const *)&value, sizeof(value));
+        if (i < PARAM_COUNT) {
+            s_cache[i] = value;
+        }
+    }
+    uint8_t storedCrc;
+    params_backend_read(PARAMS_RECORD_LEN(count) - 1U, &storedCrc, 1U);
+    if (storedCrc != crc) {
+        load_defaults(); /* corrupt: drop whatever was copied in */
+    }
 }
 
 bool param_get_u32(ParamId id, uint32_t *outValue) {
@@ -348,19 +346,16 @@ bool param_set_u32(ParamId id, uint32_t value) {
     uint32_t const previous = s_cache[id];
     s_cache[id] = value;
 
-    /* Zero-initialized, not left uninitialized -- magic/version/values
-       don't cover every byte PARAMS_CRC_LEN checksums (the 2 padding
-       bytes the compiler inserts before `values` to satisfy its uint32_t
-       alignment are never explicitly assigned), and this struct gets
-       flashed byte-for-byte. Deterministic padding costs nothing here
-       and removes any dependence on incidental stack contents. */
-    ParamsRecord record = {0};
-    record.magic = PARAMS_MAGIC;
-    record.version = PARAMS_VERSION;
-    memcpy(record.values, s_cache, sizeof(s_cache));
-    record.crc = crc8((uint8_t const *)&record, PARAMS_CRC_LEN);
+    /* Whole record, every write (params.c's layout comment above). */
+    uint8_t record[PARAMS_RECORD_LEN(PARAM_COUNT)];
+    record[0] = PARAMS_MAGIC;
+    record[1] = PARAMS_VERSION;
+    record[2] = (uint8_t)(PARAM_COUNT & 0xFFU);
+    record[3] = (uint8_t)((uint32_t)PARAM_COUNT >> 8);
+    memcpy(&record[PARAMS_HEADER_LEN], s_cache, sizeof(s_cache));
+    record[sizeof(record) - 1U] = crc8_update(0U, record, sizeof(record) - 1U);
 
-    if (!params_backend_write(0, &record, sizeof(record))) {
+    if (!params_backend_write(0, record, sizeof(record))) {
         /* Roll the cache back -- a failed flash write must not leave the
            in-RAM value claiming success (params_backend_write()'s own
            comment: this is the exact failure mode issue #32 exists to
@@ -678,7 +673,7 @@ ParamResult param_set_port(ParamId portId, uint8_t portIndex, ParamPortTransport
 }
 
 bool param_id_is_output_field(ParamId id) {
-    return id >= PARAM_OUTPUT_SLOT_BASE && id < PARAM_COUNT;
+    return id >= PARAM_OUTPUT_SLOT_BASE && id <= PARAM_OUTPUT_SLOT_LAST;
 }
 
 ParamResult param_set_output(ParamId id, uint32_t value) {

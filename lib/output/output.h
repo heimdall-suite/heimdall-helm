@@ -45,15 +45,17 @@ void output_get_latest(OutputFrame *out);
 
 /* Issue #69 -- read-only description of one physical slot, for clients
    that need to label out<N>.* params (`cfg info`). slotConfigs[] itself
-   stays private. */
+   stays private. Reports the routing this boot is running with (#72:
+   `out<N>.src` is reboot-only, so a just-saved change shows up here
+   after the reboot). */
 typedef struct {
     const char *label;    /* silkscreen label, e.g. "S3" / "OUT1" */
     bool isPassthrough;   /* true: raw RX channel, trim/reverse don't apply */
     uint8_t channelIndex; /* 0-based RX channel, passthrough only */
-    const char *function; /* e.g. "pitch" when !isPassthrough, else NULL */
+    const char *function; /* "pitch", or "off" (no pulses), when !isPassthrough; else NULL */
 } OutputSlotInfo;
 
-/* False if slot >= HELM_SERVO_COUNT. Safe before output_start(). */
+/* False if slot >= HELM_SERVO_COUNT. Valid after output_start(). */
 bool output_slot_info(uint8_t slot, OutputSlotInfo *out);
 
 #endif /* HELM_OUTPUT_H */
