@@ -233,6 +233,20 @@ callout: this board's S.Port telemetry runs on bit-banged software serial
 UARTs above are already spoken for — not a "Port" in this model's sense,
 no hardware USART/I2C peripheral to route.
 
+## Servo outputs during reset
+
+The output pins aren't driven while the MCU resets: they float for about
+1.6 ms (measured on `matek_h743`, #80). What the connected device sees
+then depends on its own pull-up or pull-down. With an input that pulls up
+it looks like one 1.6 ms pulse, i.e. roughly mid throttle. 4.7 kΩ from
+signal to ground removed it on the bench. **Fit a pull-down on a throttle
+output** unless the ESC is known to pull down itself. Software can't
+cover this: no code runs yet.
+
+After a reset or power-up an output sends no pulses until it has had a
+real value (#80). Exception: a slot with a FIXED failsafe (S3 / OUT1,
+1550 us) sends that at once, so don't put the throttle there until #66.
+
 ## Toolchain (decided)
 
 PlatformIO, `framework = stm32cube` (raw HAL/LL, no Arduino) + FreeRTOS

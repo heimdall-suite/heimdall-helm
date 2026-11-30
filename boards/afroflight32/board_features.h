@@ -154,4 +154,8 @@
    project. */
 #define HELM_SERVO_COUNT 6
 
+/* Size of the supervisor's module table (#80): 7 register today; each entry costs RAM (\90 bytes). Too small stops the
+   board at boot (supervisor_register()). */
+#define HELM_SUPERVISOR_MAX_MODULES 8
+
 #endif /* HELM_BOARD_FEATURES_H */

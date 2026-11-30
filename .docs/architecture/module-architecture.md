@@ -74,6 +74,10 @@ never needs to know *why* something failed, only that it did — one
 mechanism, one status tag, whether the cause is a dead receiver link, a
 lost sensor, or a wedged task.
 
+Servo is the exception (#80): it ends the chain, so nothing reads its
+fallback back into the timers. If it goes quiet, the supervisor stops
+feeding the IWDG and the MCU resets.
+
 ## Priority tiers
 
 Currently every task in the tree runs at priority 1 (`configMAX_PRIORITIES`

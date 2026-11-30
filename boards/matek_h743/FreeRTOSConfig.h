@@ -48,6 +48,7 @@
 #define INCLUDE_xTaskGetSchedulerState 1
 #define INCLUDE_xTaskGetCurrentTaskHandle 1
 #define INCLUDE_uxTaskGetStackHighWaterMark 1
+#define INCLUDE_xTaskGetHandle 1 /* `diag wedge <task>` (#80) */
 
 /* Cortex-M7 port handlers: renaming FreeRTOS's own function names to the
    CMSIS vector table's weak symbol names, so port.c's definitions satisfy

@@ -41,11 +41,11 @@ extern void Error_Handler(void);
    comment on SERVO_RATE_50HZ/_250HZ/_333HZ) -- either way, microsecond
    pulse width via ARR/CCR. servoPeriodUs is resolved once in
    servo_start(), before servo_hw_init() ever runs, into whichever of
-   these this boot actually uses. SERVO_PWM_SAFE_CENTER_US is the pulse
+   these this boot actually uses. SERVO_PWM_NO_PULSE_US is the pulse
    commanded before any real output.c value has ever been written (both
    HAL_TIM_PWM_ConfigChannel()'s initial Pulse and this driver's own
-   fallback/seed values) -- a neutral position, not an arbitrary number,
-   and independent of which frame rate is active. */
+   fallback/seed values) -- 0us, i.e. the line stays low (#80). Not 1500: after
+   a reset without a link, centre is half throttle on a one-way ESC. */
 #define SERVO_PWM_PERIOD_50HZ_US 20000U
 #define SERVO_PWM_PERIOD_250HZ_US 4000U /* 1/250Hz = 4000us exactly, no rounding
                                             needed unlike 333Hz below */
@@ -54,7 +54,7 @@ extern void Error_Handler(void);
                                             frame, not a precise Hz figure -- follow
                                             that convention rather than rounding
                                             differently here */
-#define SERVO_PWM_SAFE_CENTER_US 1500U
+#define SERVO_PWM_NO_PULSE_US 0U
 
 static uint32_t servoPeriodUs;
 
@@ -259,8 +259,8 @@ static TIM_HandleTypeDef *find_or_create_timer(TIM_TypeDef *instance) {
     return &timer->handle;
 }
 
-/* Configures one physical pad's GPIO + PWM channel (a safe centered
-   pulse, not yet running -- HAL_TIM_PWM_Start() happens separately, once
+/* Configures one physical pad's GPIO + PWM channel (no pulse
+   yet, not yet running -- HAL_TIM_PWM_Start() happens separately, once
    every slot's channel is configured, per issue #31's own ordering
    requirement below). Does NOT start the timer/channel itself. */
 static void configure_slot(uint8_t slot) {
@@ -287,7 +287,7 @@ static void configure_slot(uint8_t slot) {
 
     TIM_OC_InitTypeDef ocInit = {0};
     ocInit.OCMode = TIM_OCMODE_PWM1;
-    ocInit.Pulse = SERVO_PWM_SAFE_CENTER_US;
+    ocInit.Pulse = SERVO_PWM_NO_PULSE_US;
     ocInit.OCPolarity = TIM_OCPOLARITY_HIGH;
     ocInit.OCFastMode = TIM_OCFAST_DISABLE;
     if (HAL_TIM_PWM_ConfigChannel(timerHandle, &ocInit, pad->channel) != HAL_OK) {
@@ -325,11 +325,14 @@ static void servo_task(void *arg) {
     ServoFrame fallback = {0};
     fallback.status = RX_STATUS_FAILSAFE;
     for (uint8_t i = 0; i < HELM_SERVO_COUNT; i++) {
-        fallback.servos[i] = SERVO_PWM_SAFE_CENTER_US;
+        fallback.servos[i] = SERVO_PWM_NO_PULSE_US;
     }
     SupervisorHandle handle = supervisor_register("servo", servo_queue, &fallback,
                                                    sizeof(fallback),
                                                    pdMS_TO_TICKS(SERVO_TASK_PERIOD_MS * 3));
+    /* Nothing reads servo_queue's fallback back into the timers, so a
+       wedged servo task can only be made safe by a reset (#80). */
+    supervisor_set_reset_on_wedge(handle);
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(SERVO_TASK_PERIOD_MS));
@@ -382,7 +385,7 @@ void servo_start(void) {
     ServoFrame initial = {0};
     initial.status = RX_STATUS_FAILSAFE;
     for (uint8_t i = 0; i < HELM_SERVO_COUNT; i++) {
-        initial.servos[i] = SERVO_PWM_SAFE_CENTER_US;
+        initial.servos[i] = SERVO_PWM_NO_PULSE_US;
     }
     xQueueOverwrite(servo_queue, &initial);
 
