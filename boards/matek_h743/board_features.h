@@ -7,6 +7,9 @@
    docs/build-log.md before trusting, these were last cross-checked
    2026-09-17 and that project's hardware bring-up was still active. */
 #define HELM_HAS_IMU 1   /* ICM42688P, SPI -- confirmed */
+/* Rows: the board's forward, right and down (arrow forward), in chip
+   axes (#75). The chip sits upside down on the PCB. */
+#define HELM_IMU_CHIP_TO_BOARD {{-1.0f, 0.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}
 #define HELM_HAS_BARO 1  /* DPS310, I2C -- confirmed present in code, verify wiring */
 #define HELM_HAS_MAG 0   /* not wired, confirmed absent as of last check */
 #define HELM_HAS_BLACKBOX_STORAGE 0 /* no SD/flash wired for logging on this unit -- TODO */

@@ -137,6 +137,17 @@ typedef enum {
     PARAM_OUTPUT_FS_VALUE_BASE = PARAM_OUTPUT_FS_BASE + HELM_PARAMS_MAX_OUTPUT_SLOTS,
     PARAM_OUTPUT_FS_VALUE_LAST = PARAM_OUTPUT_FS_VALUE_BASE + HELM_PARAMS_MAX_OUTPUT_SLOTS - 1,
 
+    /* Issue #75 -- IMU mounting and calibration, read at boot. Bias in
+       m deg/s in the chip's own axes, level in 1/100 deg. `imu calibrate`
+       writes all but the first, in this order, in one flash write. */
+    PARAM_IMU_MOUNT,
+    PARAM_IMU_GYRO_X,
+    PARAM_IMU_GYRO_Y,
+    PARAM_IMU_GYRO_Z,
+    PARAM_IMU_LEVEL_PITCH,
+    PARAM_IMU_LEVEL_ROLL,
+    PARAM_IMU_CALIBRATED,
+
     PARAM_COUNT,
 } ParamId;
 
@@ -226,6 +237,7 @@ static inline ParamId param_output_slot_id(uint8_t slot, ParamOutputField field)
 
 typedef enum {
     PARAM_TYPE_U32,
+    PARAM_TYPE_I32, /* stored, min and max as two's complement (#75) */
 } ParamType;
 
 /* Issue #69 -- per-param metadata, so a client (the web configurator,
@@ -244,6 +256,8 @@ typedef enum {
 typedef enum {
     PARAM_UNIT_NONE = 0,
     PARAM_UNIT_US,
+    PARAM_UNIT_MDPS, /* m deg/s */
+    PARAM_UNIT_CDEG, /* 1/100 deg */
 } ParamUnit;
 
 /* Only read once at its consumer's container-start (rx/servo/gps), so a
@@ -332,6 +346,10 @@ void params_init(void);
 
 /* Returns false (out unchanged) if id is out of range. */
 bool param_get_u32(ParamId id, uint32_t *outValue);
+
+/* Writes several consecutive params in one flash write (#75). Values
+   aren't checked: for a caller that has just measured them. */
+bool param_set_range(ParamId first, uint32_t const *values, uint16_t count);
 
 /* Updates the in-RAM cache and persists the whole record to flash
    immediately (not batched) -- see lib/params/<chip>.c's own comment for

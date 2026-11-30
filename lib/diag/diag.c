@@ -343,6 +343,13 @@ static void diag_imu(void) {
              (long)(sample.gyro_dps[0] * 1000.0f), (long)(sample.gyro_dps[1] * 1000.0f),
              (long)(sample.gyro_dps[2] * 1000.0f));
     shell_print(line);
+
+    float bias[3];
+    imu_get_bias(bias);
+    snprintf(line, sizeof(line), "imu: calibrated=%s bias=%s [%ld %ld %ld]\r\n", sample.calibrated ? "yes" : "no",
+             imu_bias_measured() ? "measured" : "saved", (long)(bias[0] * 1000.0f), (long)(bias[1] * 1000.0f),
+             (long)(bias[2] * 1000.0f));
+    shell_print(line);
 }
 #endif
 

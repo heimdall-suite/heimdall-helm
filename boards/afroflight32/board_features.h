@@ -7,6 +7,9 @@
    before trusting -- that project's hardware bring-up on this board was
    still active as of the last check (2026-09-17). */
 #define HELM_HAS_IMU 1   /* MPU6500, I2C -- confirmed */
+/* Rows: the board's forward, right and down (arrow forward), in chip
+   axes (#75). A guess, not checked on hardware (#85). */
+#define HELM_IMU_CHIP_TO_BOARD {{1.0f, 0.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}}
 #define HELM_HAS_BARO 1  /* BMP280, I2C2 (same bus as the IMU, different address:
                              0x76 vs the IMU's 0x68) -- bench-confirmed in
                              aoa-boat-controller via its "baroscan" probe

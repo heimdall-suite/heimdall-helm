@@ -6,6 +6,20 @@
 #include "task.h"
 #include "task_priorities.h"
 #include "supervisor.h"
+#include "board_features.h"
+
+#include <math.h>
+
+#if HELM_FEATURE_PARAMS_PERSIST
+#include "params.h"
+#endif
+
+/* Built on every board, also one without an IMU (nexus_xr). */
+#ifndef HELM_IMU_CHIP_TO_BOARD
+#define HELM_IMU_CHIP_TO_BOARD {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}
+#endif
+
+#define IMU_RAD_PER_DEG 0.017453293f
 
 /* 20ms period: comfortably slower than any of this project's real onboard
    IMU's own output data rate (icm42688p.c/mpu6500.c both configure
@@ -16,6 +30,301 @@
 #define IMU_TASK_PERIOD_MS 20
 
 static QueueHandle_t imu_queue;
+
+/* ---- Calibration and axes (#75) ---- */
+
+/* Chip axis and sign for the board's forward, right and down, as mounted
+   on the PCB with the board's arrow forward (board_features.h). */
+static float const kChipToBoard[3][3] = HELM_IMU_CHIP_TO_BOARD;
+
+typedef struct {
+    float rotation[3][3]; /* chip axes -> boat axes */
+    bool calibrated;
+} ImuAxes;
+
+static ImuAxes axes;
+static float bias[3];      /* in use, chip axes */
+static float savedBias[3]; /* from the params */
+static bool biasMeasured;
+
+static void multiply(float const a[3][3], float const b[3][3], float out[3][3]) {
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) {
+            out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c];
+        }
+    }
+}
+
+/* Uses sinf/cosf, so it runs in main() or the CLI task, not on the IMU
+   task's small stack. `mount` is the board's arrow, clockwise from the bow
+   seen from above. */
+static void build_axes(uint32_t mount, float pitchDeg, float rollDeg, bool calibrated) {
+    static float const kQuarterCos[4] = {1.0f, 0.0f, -1.0f, 0.0f};
+    static float const kQuarterSin[4] = {0.0f, 1.0f, 0.0f, -1.0f};
+    float const cm = kQuarterCos[mount & 3U];
+    float const sm = kQuarterSin[mount & 3U];
+    float const cp = cosf(pitchDeg * IMU_RAD_PER_DEG);
+    float const sp = sinf(pitchDeg * IMU_RAD_PER_DEG);
+    float const cr = cosf(rollDeg * IMU_RAD_PER_DEG);
+    float const sr = sinf(rollDeg * IMU_RAD_PER_DEG);
+
+    /* Turns a board lying at (pitch, roll) back to level... */
+    float const level[3][3] = {{cp, sp * sr, sp * cr}, {0.0f, cr, -sr}, {-sp, cp * sr, cp * cr}};
+    /* ...then from the board's arrow to the bow. */
+    float const yaw[3][3] = {{cm, -sm, 0.0f}, {sm, cm, 0.0f}, {0.0f, 0.0f, 1.0f}};
+
+    float boardToBoat[3][3];
+    ImuAxes next;
+    multiply(yaw, level, boardToBoat);
+    multiply(boardToBoat, kChipToBoard, next.rotation);
+    next.calibrated = calibrated;
+
+    taskENTER_CRITICAL();
+    axes = next;
+    taskEXIT_CRITICAL();
+}
+
+static float param_float(int id, float scale) {
+#if HELM_FEATURE_PARAMS_PERSIST
+    uint32_t value = 0;
+    param_get_u32((ParamId)id, &value);
+    return (float)(int32_t)value * scale;
+#else
+    (void)id;
+    (void)scale;
+    return 0.0f;
+#endif
+}
+
+static void load_calibration(void) {
+#if HELM_FEATURE_PARAMS_PERSIST
+    uint32_t mount = 0;
+    uint32_t calibrated = 0;
+    param_get_u32(PARAM_IMU_MOUNT, &mount);
+    param_get_u32(PARAM_IMU_CALIBRATED, &calibrated);
+    for (int i = 0; i < 3; i++) {
+        savedBias[i] = bias[i] = param_float(PARAM_IMU_GYRO_X + i, 0.001f);
+    }
+    build_axes(mount, param_float(PARAM_IMU_LEVEL_PITCH, 0.01f), param_float(PARAM_IMU_LEVEL_ROLL, 0.01f),
+               calibrated != 0U);
+#else
+    build_axes(0U, 0.0f, 0.0f, false);
+#endif
+}
+
+/* A run of consecutive samples, chip axes: gyro, then accel. Sums are
+   relative to the first sample, so the squares keep their precision. */
+typedef struct {
+    uint16_t n;
+    float first[6];
+    float sum[6];
+    float sumSq[6];
+} ImuWindow;
+
+static ImuWindow window;
+
+#define BOOT_WINDOW_SAMPLES 50U        /* 1 s */
+#define CALIBRATE_WINDOW_SAMPLES 100U  /* 2 s */
+#define BOOT_SKIP_SAMPLES 25U          /* chip settling */
+#define STILL_GYRO_SD_DPS 0.5f         /* h743 lying still: 0.04-0.09 */
+#define STILL_ACCEL_SD_G 0.05f         /* h743 lying still: 0.002 */
+#define MAX_BIAS_DPS 20.0f
+/* A slow, steady turn looks still. Further than this from the saved bias
+   and it's the boat turning, not the gyro drifting. */
+#define MAX_BIAS_CHANGE_DPS 5.0f
+
+static void window_add(float const gyro[3], float const accel[3]) {
+    for (int i = 0; i < 6; i++) {
+        float const v = i < 3 ? gyro[i] : accel[i - 3];
+        if (window.n == 0U) {
+            window.first[i] = v;
+            window.sum[i] = 0.0f;
+            window.sumSq[i] = 0.0f;
+        }
+        float const d = v - window.first[i];
+        window.sum[i] += d;
+        window.sumSq[i] += d * d;
+    }
+    window.n++;
+}
+
+static float window_mean(int i) {
+    return window.first[i] + window.sum[i] / (float)window.n;
+}
+
+static bool window_still(void) {
+    for (int i = 0; i < 6; i++) {
+        float const m = window.sum[i] / (float)window.n;
+        float const limit = i < 3 ? STILL_GYRO_SD_DPS : STILL_ACCEL_SD_G;
+        if (window.sumSq[i] / (float)window.n - m * m > limit * limit) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* imu_calibrate() asks, the IMU task measures. The window is left in place
+   for the caller, who reads it while the state is DONE. */
+typedef enum { CAL_IDLE, CAL_REQUESTED, CAL_RUNNING, CAL_DONE, CAL_FAILED } CalState;
+static volatile CalState calState;
+
+static void boot_bias_step(void) {
+    if (window.n < BOOT_WINDOW_SAMPLES) {
+        return;
+    }
+    bool ok = window_still();
+    for (int i = 0; i < 3 && ok; i++) {
+        float const m = window_mean(i);
+        float const reference = axes.calibrated ? savedBias[i] : 0.0f;
+        float const limit = axes.calibrated ? MAX_BIAS_CHANGE_DPS : MAX_BIAS_DPS;
+        ok = (m - reference) < limit && (m - reference) > -limit;
+    }
+    if (ok) {
+        for (int i = 0; i < 3; i++) {
+            bias[i] = window_mean(i);
+        }
+        biasMeasured = true;
+    }
+    window.n = 0U; /* moved: try again */
+}
+
+static void calibration_step(bool readOk, float const gyro[3], float const accel[3]) {
+    static uint16_t skipped;
+
+    switch (calState) {
+    case CAL_REQUESTED:
+        window.n = 0U;
+        calState = CAL_RUNNING;
+        /* fall through */
+    case CAL_RUNNING:
+        if (!readOk) {
+            calState = CAL_FAILED;
+            return;
+        }
+        window_add(gyro, accel);
+        if (window.n >= CALIBRATE_WINDOW_SAMPLES) {
+            calState = CAL_DONE;
+        }
+        return;
+    case CAL_DONE:
+    case CAL_FAILED:
+        return; /* the caller has the window */
+    case CAL_IDLE:
+        break;
+    }
+
+    if (biasMeasured) {
+        return;
+    }
+    if (!readOk) {
+        window.n = 0U;
+        return;
+    }
+    if (skipped < BOOT_SKIP_SAMPLES) {
+        skipped++;
+        return;
+    }
+    window_add(gyro, accel);
+    boot_bias_step();
+}
+
+#if HELM_FEATURE_PARAMS_PERSIST
+static uint32_t rounded(float v) {
+    return (uint32_t)(int32_t)(v < 0.0f ? v - 0.5f : v + 0.5f);
+}
+
+static ImuCalibrateResult calibrate_from_window(void) {
+    if (!window_still()) {
+        return IMU_CALIBRATE_MOVING;
+    }
+
+    float g[3]; /* specific force, board axes */
+    for (int r = 0; r < 3; r++) {
+        g[r] = 0.0f;
+        for (int c = 0; c < 3; c++) {
+            g[r] += kChipToBoard[r][c] * window_mean(3 + c);
+        }
+    }
+    float const magnitude = sqrtf(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]);
+    if (magnitude < 0.8f || magnitude > 1.2f) {
+        return IMU_CALIBRATE_BAD_READING;
+    }
+    if (-g[IMU_DOWN] < 0.866f * magnitude) {
+        return IMU_CALIBRATE_TILTED;
+    }
+
+    /* Whole params-sized units, so what's applied now is exactly what's
+       loaded after a reboot. */
+    uint32_t values[6];
+    for (int i = 0; i < 3; i++) {
+        float const m = window_mean(i);
+        if (m > MAX_BIAS_DPS || m < -MAX_BIAS_DPS) {
+            return IMU_CALIBRATE_BAD_READING;
+        }
+        values[i] = rounded(m * 1000.0f);
+    }
+    float const pitch = atan2f(g[IMU_FORWARD], sqrtf(g[IMU_RIGHT] * g[IMU_RIGHT] + g[IMU_DOWN] * g[IMU_DOWN]));
+    float const roll = atan2f(-g[IMU_RIGHT], -g[IMU_DOWN]);
+    values[3] = rounded(pitch / IMU_RAD_PER_DEG * 100.0f);
+    values[4] = rounded(roll / IMU_RAD_PER_DEG * 100.0f);
+    values[5] = 1U;
+    if (!param_set_range(PARAM_IMU_GYRO_X, values, 6U)) {
+        return IMU_CALIBRATE_NOT_SAVED;
+    }
+    load_calibration();
+    biasMeasured = true;
+    return IMU_CALIBRATE_OK;
+}
+
+ImuCalibrateResult imu_calibrate(void) {
+    if (calState != CAL_IDLE) {
+        return IMU_CALIBRATE_NO_DATA;
+    }
+    calState = CAL_REQUESTED;
+    for (uint32_t waited = 0; waited < 3000U; waited += 50U) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        if (calState == CAL_DONE || calState == CAL_FAILED) {
+            break;
+        }
+    }
+    ImuCalibrateResult const result = calState == CAL_DONE ? calibrate_from_window() : IMU_CALIBRATE_NO_DATA;
+    window.n = 0U;
+    calState = CAL_IDLE;
+    return result;
+}
+#else
+ImuCalibrateResult imu_calibrate(void) {
+    return IMU_CALIBRATE_NOT_SAVED;
+}
+#endif
+
+char const *imu_calibrate_result_name(ImuCalibrateResult result) {
+    switch (result) {
+    case IMU_CALIBRATE_OK:
+        return "ok";
+    case IMU_CALIBRATE_MOVING:
+        return "REJECTED -- moving";
+    case IMU_CALIBRATE_TILTED:
+        return "REJECTED -- more than 30 degrees from upright";
+    case IMU_CALIBRATE_NO_DATA:
+        return "FAILED -- no IMU data";
+    case IMU_CALIBRATE_BAD_READING:
+        return "FAILED -- implausible reading";
+    case IMU_CALIBRATE_NOT_SAVED:
+        return "FAILED -- not saved";
+    }
+    return "FAILED";
+}
+
+bool imu_bias_measured(void) {
+    return biasMeasured;
+}
+
+void imu_get_bias(float bias_dps[3]) {
+    for (int i = 0; i < 3; i++) {
+        bias_dps[i] = bias[i];
+    }
+}
 
 static void imu_task(void *arg) {
     (void)arg;
@@ -40,7 +349,18 @@ static void imu_task(void *arg) {
         vTaskDelay(pdMS_TO_TICKS(IMU_TASK_PERIOD_MS));
 
         ImuSample sample = {0};
-        if (chipReady && imu_chip_read(sample.accel_g, sample.gyro_dps)) {
+        float accel[3];
+        float gyro[3];
+        bool const readOk = chipReady && imu_chip_read(accel, gyro);
+        calibration_step(readOk, gyro, accel);
+        if (readOk) {
+            for (int r = 0; r < 3; r++) {
+                for (int c = 0; c < 3; c++) {
+                    sample.accel_g[r] += axes.rotation[r][c] * accel[c];
+                    sample.gyro_dps[r] += axes.rotation[r][c] * (gyro[c] - bias[c]);
+                }
+            }
+            sample.calibrated = axes.calibrated;
             sample.status = SENSOR_STATUS_OK;
         } else {
             /* Either init never succeeded, or this tick's read failed --
@@ -54,6 +374,7 @@ static void imu_task(void *arg) {
 }
 
 void imu_start(void) {
+    load_calibration();
     imu_queue = xQueueCreate(1, sizeof(ImuSample));
 
     /* Seed the queue before anything downstream can peek it -- a
