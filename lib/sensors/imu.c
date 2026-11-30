@@ -4,6 +4,7 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "supervisor.h"
 
 /* 20ms period: comfortably slower than any of this project's real onboard
@@ -13,7 +14,6 @@
    tiers still aren't decided, so this is a placeholder value, not one
    picked against a designed control-loop rate yet. */
 #define IMU_TASK_PERIOD_MS 20
-#define IMU_TASK_PRIORITY 1
 
 static QueueHandle_t imu_queue;
 
@@ -63,7 +63,7 @@ void imu_start(void) {
     initial.status = SENSOR_STATUS_FAILED;
     xQueueOverwrite(imu_queue, &initial);
 
-    xTaskCreate(imu_task, "imu", configMINIMAL_STACK_SIZE, NULL, IMU_TASK_PRIORITY, NULL);
+    xTaskCreate(imu_task, "imu", configMINIMAL_STACK_SIZE, NULL, TASK_PRIO_SENSORS, NULL);
 }
 
 void imu_get_latest(ImuSample *out) {

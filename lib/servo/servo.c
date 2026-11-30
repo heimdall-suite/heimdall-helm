@@ -4,7 +4,9 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "supervisor.h"
+#include "pipeline.h"
 #include "output.h"
 
 #if defined(STM32H7)
@@ -24,17 +26,8 @@
    usb_cdc/stm32f1.c now declare it the same way). */
 extern void Error_Handler(void);
 
-/* See mapping.c's own comment -- same placeholder-period-and-priority
-   reasoning applies to every stage in this chain (issue #7). Real timing
-   requirement now exists one layer down (the PWM hardware itself runs
-   its own 50Hz frame autonomously, independent of this task's period) --
-   this task's job is just to read output.c's latest values and write
-   them into CCR often enough that a stale command doesn't linger,
-   comfortably faster than a hobby servo can physically respond to a
-   changed command anyway (control-loops.md's own "full-scale move in
-   ~2.5ms" note). */
-#define SERVO_TASK_PERIOD_MS 20
-#define SERVO_TASK_PRIORITY 1
+/* Runs when Output has published (#78): the compare registers are
+   preloaded, so what it writes goes out at the next frame. */
 
 /* Issue #31's own spec: 50Hz frame (the standard hobby PWM servo rate) by
    default, or 250Hz/333Hz if PARAM_SERVO_RATE says so (servo.h's own
@@ -57,6 +50,32 @@ extern void Error_Handler(void);
 #define SERVO_PWM_NO_PULSE_US 0U
 
 static uint32_t servoPeriodUs;
+
+/* Frame clock (#78): a timer compare this long before every frame edge
+   wakes Control -> Output -> Servo, so the frame carries the freshest
+   input. Must be longer than the chain takes; `diag frame` measures it.
+   If the chain is late the frame just repeats the previous pulse.
+
+   matek_h743 uses TIM3, since TIM4/TIM5 have every channel on a servo.
+   afroflight32 uses TIM1's own spare channel 2 (no pin: compare only). */
+#define SERVO_FRAME_LEAD_US 1000U
+#if defined(STM32H7)
+#define FRAME_CLOCK_TIMER TIM3
+#define FRAME_CLOCK_CCR CCR1
+#define FRAME_CLOCK_FLAG TIM_SR_CC1IF
+#define FRAME_CLOCK_ENABLE TIM_DIER_CC1IE
+#define FRAME_CLOCK_IRQn TIM3_IRQn
+#define FRAME_CLOCK_IRQHandler TIM3_IRQHandler
+#elif defined(STM32F1)
+#define FRAME_CLOCK_TIMER TIM1
+#define FRAME_CLOCK_CCR CCR2
+#define FRAME_CLOCK_FLAG TIM_SR_CC2IF
+#define FRAME_CLOCK_ENABLE TIM_DIER_CC2IE
+#define FRAME_CLOCK_IRQn TIM1_CC_IRQn
+#define FRAME_CLOCK_IRQHandler TIM1_CC_IRQHandler
+#endif
+
+static ServoFrameStats frameStats;
 
 /* Exactly as many distinct physical timers as issue #31's own pin table
    needs: matek_h743 TIM4+TIM5, afroflight32 TIM1+TIM4. Bump this (and
@@ -315,6 +334,87 @@ static void servo_hw_init(void) {
     }
 }
 
+static void timer_stop_and_zero(TIM_TypeDef *timer) {
+    timer->CR1 &= ~TIM_CR1_CEN;
+    timer->EGR = TIM_EGR_UG; /* zeroes the counter and the prescaler */
+    timer->SR = 0U;
+}
+
+/* Restarts every servo timer and the frame clock together, so one lead
+   time is right for all of them (#78). They share a clock source, so they
+   stay in phase. No output has a pulse yet, so none is cut short. */
+static void start_timers_in_phase(void) {
+#if defined(STM32H7)
+    __HAL_RCC_TIM3_CLK_ENABLE();
+    FRAME_CLOCK_TIMER->PSC = (timer_clock_hz(FRAME_CLOCK_TIMER) / 1000000UL) - 1UL;
+    FRAME_CLOCK_TIMER->ARR = servoPeriodUs - 1U;
+    timer_stop_and_zero(FRAME_CLOCK_TIMER);
+#endif
+    FRAME_CLOCK_TIMER->FRAME_CLOCK_CCR = servoPeriodUs - SERVO_FRAME_LEAD_US;
+
+    for (uint8_t i = 0; i < servoTimerCount; i++) {
+        timer_stop_and_zero(servoTimers[i].instance);
+    }
+
+    uint32_t const primask = __get_PRIMASK();
+    __disable_irq();
+#if defined(STM32H7)
+    FRAME_CLOCK_TIMER->CR1 |= TIM_CR1_CEN;
+#endif
+    for (uint8_t i = 0; i < servoTimerCount; i++) {
+        servoTimers[i].instance->CR1 |= TIM_CR1_CEN;
+    }
+    __set_PRIMASK(primask);
+}
+
+/* Called from servo_task, so the scheduler is running before the first
+   interrupt can wake a task. */
+static void frame_clock_enable(void) {
+    FRAME_CLOCK_TIMER->SR = ~FRAME_CLOCK_FLAG;
+    FRAME_CLOCK_TIMER->DIER |= FRAME_CLOCK_ENABLE;
+    HAL_NVIC_SetPriority(FRAME_CLOCK_IRQn, 5, 0);
+    HAL_NVIC_EnableIRQ(FRAME_CLOCK_IRQn);
+}
+
+void FRAME_CLOCK_IRQHandler(void) {
+    if ((FRAME_CLOCK_TIMER->SR & FRAME_CLOCK_FLAG) != 0U) {
+        FRAME_CLOCK_TIMER->SR = ~FRAME_CLOCK_FLAG; /* rc_w0: clears only this one */
+        pipeline_wake_from_isr(PIPELINE_STAGE_CONTROL);
+    }
+}
+
+/* Time from the compare to the last register write, on the frame clock
+   itself. Only meaningful for a pass the chain woke. */
+static void note_frame_time(bool woken) {
+    uint32_t const took = (FRAME_CLOCK_TIMER->CNT + SERVO_FRAME_LEAD_US) % servoPeriodUs;
+    taskENTER_CRITICAL();
+    if (!woken) {
+        frameStats.timeouts++;
+    } else {
+        frameStats.frames++;
+        if (took > frameStats.max_us) {
+            frameStats.max_us = took;
+        }
+        if (took >= SERVO_FRAME_LEAD_US) {
+            frameStats.late++;
+        }
+    }
+    taskEXIT_CRITICAL();
+}
+
+void servo_frame_stats(ServoFrameStats *out, bool reset) {
+    taskENTER_CRITICAL();
+    *out = frameStats;
+    if (reset) {
+        frameStats = (ServoFrameStats){0};
+    }
+    out->lead_us = SERVO_FRAME_LEAD_US;
+    out->phase_us = servoTimerCount > 1U
+                        ? (int32_t)servoTimers[1].instance->CNT - (int32_t)servoTimers[0].instance->CNT
+                        : 0;
+    taskEXIT_CRITICAL();
+}
+
 static void servo_hw_write(uint8_t slot, uint16_t pulse_us) {
     __HAL_TIM_SET_COMPARE(slotTimerHandle[slot], padConfigs[slot].channel, pulse_us);
 }
@@ -329,13 +429,15 @@ static void servo_task(void *arg) {
     }
     SupervisorHandle handle = supervisor_register("servo", servo_queue, &fallback,
                                                    sizeof(fallback),
-                                                   pdMS_TO_TICKS(SERVO_TASK_PERIOD_MS * 3));
+                                                   pdMS_TO_TICKS(PIPELINE_SUPERVISOR_LIMIT_MS));
     /* Nothing reads servo_queue's fallback back into the timers, so a
        wedged servo task can only be made safe by a reset (#80). */
     supervisor_set_reset_on_wedge(handle);
 
+    frame_clock_enable();
+
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(SERVO_TASK_PERIOD_MS));
+        bool const woken = pipeline_wait(PIPELINE_WAKE_TIMEOUT_MS);
 
         OutputFrame in;
         output_get_latest(&in);
@@ -347,6 +449,7 @@ static void servo_task(void *arg) {
         for (uint8_t i = 0; i < HELM_SERVO_COUNT; i++) {
             servo_hw_write(i, out.servos[i]);
         }
+        note_frame_time(woken);
 
         xQueueOverwrite(servo_queue, &out);
         supervisor_kick(handle);
@@ -390,9 +493,12 @@ void servo_start(void) {
     xQueueOverwrite(servo_queue, &initial);
 
     servo_hw_init();
+    start_timers_in_phase();
 
+    TaskHandle_t task = NULL;
     xTaskCreate(servo_task, "servo", configMINIMAL_STACK_SIZE, NULL,
-                SERVO_TASK_PRIORITY, NULL);
+                TASK_PRIO_FLIGHT, &task);
+    pipeline_register(PIPELINE_STAGE_SERVO, task);
 }
 
 void servo_get_latest(ServoFrame *out) {

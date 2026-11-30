@@ -1,6 +1,7 @@
 #ifndef HELM_SERVO_H
 #define HELM_SERVO_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "board_features.h"
 #include "rx.h"
@@ -62,5 +63,18 @@ typedef struct {
 
 void servo_start(void);
 void servo_get_latest(ServoFrame *out);
+
+/* Frame chain timing since these numbers were last reset (#78), for
+   `diag frame`. */
+typedef struct {
+    uint32_t frames;   /* passes woken by the chain */
+    uint32_t late;     /* of those, finished after the frame edge */
+    uint32_t timeouts; /* passes nothing woke: the chain is broken */
+    uint32_t max_us;   /* longest compare -> last register write */
+    uint32_t lead_us;
+    int32_t phase_us; /* second servo timer relative to the first */
+} ServoFrameStats;
+
+void servo_frame_stats(ServoFrameStats *out, bool reset);
 
 #endif /* HELM_SERVO_H */

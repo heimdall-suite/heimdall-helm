@@ -4,19 +4,15 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "supervisor.h"
+#include "pipeline.h"
 #include "board_features.h"
 #if HELM_FEATURE_PARAMS_PERSIST
 #include "params.h"
 #endif
 
-/* Placeholder task period/priority -- pure plumbing stub (issue #7), not
-   tuned against any real timing requirement yet: module-architecture.md's
-   priority tiers are still an open decision, and nothing in this stage
-   does time-critical work (a straight passthrough copy). Every stage in
-   this chain uses the same placeholder numbers for now. */
-#define MAPPING_TASK_PERIOD_MS 20
-#define MAPPING_TASK_PRIORITY 1
+/* Runs when RX has published (#78). */
 
 /* Which channel drives each function input is a per-vehicle setting
    since #72: `pitch.mode.ch` / `pitch.target.ch` (1..16 = CH1..CH16,
@@ -88,10 +84,10 @@ static void mapping_task(void *arg) {
     fallback.pitchTarget = RX_CHANNEL_RAW_CENTER;
     SupervisorHandle handle = supervisor_register("mapping", mapping_queue, &fallback,
                                                    sizeof(fallback),
-                                                   pdMS_TO_TICKS(MAPPING_TASK_PERIOD_MS * 3));
+                                                   pdMS_TO_TICKS(PIPELINE_SUPERVISOR_LIMIT_MS));
 
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(MAPPING_TASK_PERIOD_MS));
+        pipeline_wait(PIPELINE_WAKE_TIMEOUT_MS);
 
         RxFrame in;
         rx_get_latest(&in);
@@ -139,8 +135,10 @@ void mapping_start(void) {
     initial.pitchTarget = RX_CHANNEL_RAW_CENTER;
     xQueueOverwrite(mapping_queue, &initial);
 
+    TaskHandle_t task = NULL;
     xTaskCreate(mapping_task, "mapping", configMINIMAL_STACK_SIZE, NULL,
-                MAPPING_TASK_PRIORITY, NULL);
+                TASK_PRIO_FLIGHT, &task);
+    pipeline_register(PIPELINE_STAGE_MAPPING, task);
 }
 
 void mapping_get_latest(MappingFrame *out) {

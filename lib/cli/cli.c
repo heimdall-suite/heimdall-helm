@@ -6,6 +6,7 @@
 
 #include "FreeRTOS.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "board.h"
 #include "diag.h"
 #include "shell.h"
@@ -501,7 +502,7 @@ static void cli_task(void *arg) {
 }
 
 void cli_start(void) {
-    xTaskCreate(cli_task, "cli", configMINIMAL_STACK_SIZE * 4, NULL, 1, NULL);
+    xTaskCreate(cli_task, "cli", configMINIMAL_STACK_SIZE * 4, NULL, TASK_PRIO_BACKGROUND, NULL);
 }
 
 #endif /* HELM_FEATURE_CLI */

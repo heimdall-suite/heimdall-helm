@@ -4,7 +4,9 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "supervisor.h"
+#include "pipeline.h"
 
 #if HELM_FEATURE_PARAMS_PERSIST
 #include "params.h"
@@ -30,14 +32,11 @@
    time one, so this file (unlike sbus.c/crsf.c) has no protocol of its
    own. */
 
-/* Placeholder task period/priority -- pure plumbing stub (issue #7), not
-   tuned against any real timing requirement yet: module-architecture.md's
-   priority tiers are still an open decision, and the active driver's
-   poll() only returns fixed test data so far (real decode is #8/#9).
-   Every stage in the Input->Mapping->Control->Output->Servo chain uses
-   the same placeholder numbers for now. */
-#define RX_TASK_PERIOD_MS 20
-#define RX_TASK_PRIORITY 1
+/* RX runs when the active driver has a frame (#78), or after this long
+   without one, so signal loss is still detected -- well inside sbus.c's
+   42ms limit. Drivers without a wake (CRSF until #9, boards without an
+   SBUS UART) run on the timeout alone. */
+#define RX_WAKE_TIMEOUT_MS 10
 
 static const rx_driver_t *active_driver;
 static QueueHandle_t rx_queue;
@@ -58,12 +57,17 @@ static void rx_task(void *arg) {
     RxFrame fallback = {0};
     fallback.status = RX_STATUS_FAILSAFE;
     SupervisorHandle handle = supervisor_register("rx", rx_queue, &fallback, sizeof(fallback),
-                                                   pdMS_TO_TICKS(RX_TASK_PERIOD_MS * 3));
+                                                   pdMS_TO_TICKS(PIPELINE_SUPERVISOR_LIMIT_MS));
+
+    if (active_driver->set_wake_task != NULL) {
+        active_driver->set_wake_task(xTaskGetCurrentTaskHandle());
+    }
 
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(RX_TASK_PERIOD_MS));
+        pipeline_wait(RX_WAKE_TIMEOUT_MS);
         rx_poll();
         supervisor_kick(handle);
+        pipeline_wake(PIPELINE_STAGE_MAPPING);
     }
 }
 
@@ -101,7 +105,7 @@ void rx_start(void) {
        has actually written to it once. */
     rx_poll();
 
-    xTaskCreate(rx_task, "rx", configMINIMAL_STACK_SIZE, NULL, RX_TASK_PRIORITY, NULL);
+    xTaskCreate(rx_task, "rx", configMINIMAL_STACK_SIZE, NULL, TASK_PRIO_FLIGHT, NULL);
 }
 
 void rx_get_latest(RxFrame *out) {

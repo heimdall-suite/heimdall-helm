@@ -15,6 +15,7 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "supervisor.h"
 #include "board.h"
 #if HELM_FEATURE_PARAMS_PERSIST
@@ -27,7 +28,6 @@
                                    NMEA sentence rate (a GGA+RMC pair well under
                                    its 128-byte size), not because a fix itself
                                    updates this fast */
-#define GPS_TASK_PRIORITY 1
 
 /* NMEA sentences are <=82 chars per spec (NMEA 0183 4.10) -- some margin
    for modules that exceed it slightly. */
@@ -292,7 +292,7 @@ void gps_start(void) {
        as cli.c's own shell task (its own xTaskCreate call uses the same
        *4 multiplier for the same reason: strtoul() and friends need more
        than the heartbeat task's bare-minimum stack). */
-    xTaskCreate(gps_task, "gps", configMINIMAL_STACK_SIZE * 4, NULL, GPS_TASK_PRIORITY, NULL);
+    xTaskCreate(gps_task, "gps", configMINIMAL_STACK_SIZE * 4, NULL, TASK_PRIO_SENSORS, NULL);
 }
 
 void gps_get_latest(GpsFix *out) {

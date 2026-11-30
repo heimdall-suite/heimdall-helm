@@ -2,6 +2,8 @@
 #define HELM_RX_H
 
 #include <stdint.h>
+#include "FreeRTOS.h"
+#include "task.h"
 
 /* Common interface every RX protocol driver implements (sbus.c, crsf.c --
    both compile in on every board, see lib/README.md's addendum and
@@ -54,6 +56,9 @@ typedef struct {
 typedef struct {
     void (*init)(void);
     void (*poll)(RxFrame *out);
+    /* Optional (NULL): the driver notifies this task when a frame has
+       arrived (#78), so RX doesn't have to wait for its timeout. */
+    void (*set_wake_task)(TaskHandle_t task);
 } rx_driver_t;
 
 const rx_driver_t *rx_sbus_driver(void);

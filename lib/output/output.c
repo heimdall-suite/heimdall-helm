@@ -4,17 +4,16 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "supervisor.h"
+#include "pipeline.h"
 #include "mapping.h"
 #include "control.h"
 #if HELM_FEATURE_PARAMS_PERSIST
 #include "params.h"
 #endif
 
-/* See mapping.c's own comment -- same placeholder-period-and-priority
-   reasoning applies to every stage in this chain (issue #7). */
-#define OUTPUT_TASK_PERIOD_MS 20
-#define OUTPUT_TASK_PRIORITY 1
+/* Runs when Control has published (#78). */
 
 /* Real per-servo physical units (issue #31): standard hobby PWM servo
    range, microseconds, ready to write into servo.c's own timer CCR
@@ -473,10 +472,10 @@ static void output_task(void *arg) {
     fallback.status = RX_STATUS_FAILSAFE;
     SupervisorHandle handle = supervisor_register("output", output_queue, &fallback,
                                                    sizeof(fallback),
-                                                   pdMS_TO_TICKS(OUTPUT_TASK_PERIOD_MS * 3));
+                                                   pdMS_TO_TICKS(PIPELINE_SUPERVISOR_LIMIT_MS));
 
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(OUTPUT_TASK_PERIOD_MS));
+        pipeline_wait(PIPELINE_WAKE_TIMEOUT_MS);
 
         /* Re-read trim from the param store every tick, not just
            once at output_start() -- otherwise a `param set` (CLI, #39,
@@ -522,6 +521,7 @@ static void output_task(void *arg) {
 
         xQueueOverwrite(output_queue, &out);
         supervisor_kick(handle);
+        pipeline_wake(PIPELINE_STAGE_SERVO);
     }
 }
 
@@ -551,8 +551,10 @@ void output_start(void) {
     }
     xQueueOverwrite(output_queue, &initial);
 
+    TaskHandle_t task = NULL;
     xTaskCreate(output_task, "output", configMINIMAL_STACK_SIZE, NULL,
-                OUTPUT_TASK_PRIORITY, NULL);
+                TASK_PRIO_FLIGHT, &task);
+    pipeline_register(PIPELINE_STAGE_OUTPUT, task);
 }
 
 void output_get_latest(OutputFrame *out) {

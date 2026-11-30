@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include "FreeRTOS.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "board.h"
 #include "telemetry.h"
 #if HELM_FEATURE_PARAMS_PERSIST
@@ -235,18 +236,6 @@ static int32_t sport_encode_value(SportEncodeKind encode, float value) {
 #define SPORT_DLE_XOR 0x20
 #define SPORT_DATA_FRAME 0x10
 #define SPORT_MAX_STUFFED_BYTES 16 /* worst case: 8 raw bytes, every one stuffed to 2 */
-
-/* Placeholder priority -- same as every other stub-chain task (RX,
-   mapping, ...), all still priority 1: module-architecture.md's
-   priority tiers aren't numerically decided yet, see that doc's "Open /
-   not yet decided" list. Real spec margin is generous regardless: this
-   task only has to wake and respond somewhere inside S.Port's ~6.5ms
-   per-poll slack (ArduPilot's AP_Frsky_SPort.cpp, cross-checked on
-   aoa-boat-controller's own bench at 5us reaction latency for a
-   materially similar dispatch path) -- a FreeRTOS task-notification
-   wake at priority 1, with nothing else on this board doing multi-
-   millisecond-long work, is comfortably inside that. */
-#define SPORT_TASK_PRIORITY 1
 
 /* Appends `byte` to `bytes`, stuffed if it collides with a reserved
    value, and folds the raw (unstuffed) value into `checksum` -- matches
@@ -501,7 +490,7 @@ static void sport_task(void *arg) {
 
 void sport_start(void) {
     TaskHandle_t task;
-    xTaskCreate(sport_task, "sport", configMINIMAL_STACK_SIZE, NULL, SPORT_TASK_PRIORITY, &task);
+    xTaskCreate(sport_task, "sport", configMINIMAL_STACK_SIZE, NULL, TASK_PRIO_LINK, &task);
 
     /* Must be registered before board_sport_uart_init() enables RXNE --
        otherwise a poll byte could arrive before the ISR has a task to

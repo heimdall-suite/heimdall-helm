@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <string.h>
 #include "task.h"
+#include "task_priorities.h"
 #include "board_features.h"
 
 /* board_iwdg_init()/board_iwdg_refresh() (board.h) are register-level per
@@ -25,15 +26,6 @@ extern void Error_Handler(void);
    module's numbers, see module-architecture.md's "Open / not yet
    decided" list. */
 #define SUPERVISOR_POLL_PERIOD_MS 10
-
-/* Placeholder priority -- module-architecture.md leaves the supervisor's
-   exact tier as an open decision in its own priority-tiers section.
-   Picked above the "best-effort" tier (telemetry/logging/CLI/heartbeat,
-   currently priority 1 for all of them) since a stalled safety mechanism
-   is worse than a stalled log line, but below where time-critical I/O
-   will eventually land -- revisit once real modules with real priorities
-   exist to compare against. */
-#define SUPERVISOR_TASK_PRIORITY 2
 
 typedef struct {
     const char *name;
@@ -152,5 +144,5 @@ static void supervisor_task(void *arg) {
 
 void supervisor_start(void) {
     xTaskCreate(supervisor_task, "supervisor", configMINIMAL_STACK_SIZE, NULL,
-                SUPERVISOR_TASK_PRIORITY, NULL);
+                TASK_PRIO_SUPERVISOR, NULL);
 }
