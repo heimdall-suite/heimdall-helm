@@ -111,11 +111,13 @@ one place the way an earlier version of this doc described:
   need any failsafe-awareness of their own for this path.
 - **Every output has its own failsafe** (`out<N>.fs`, #66, live),
   whatever its source, used whenever that source has nothing valid: `0` =
-  hold the last position (no pulses until there has been one since boot),
-  `1` = no pulses (default), `2` = the position in `out<N>.fs_value` (sent
+  hold the last position (default; no pulses until there has been one since boot),
+  `1` = no pulses, `2` = the position in `out<N>.fs_value` (sent
   from boot; kept inside the slot's min/max on a function output).
-  **Never hold on a throttle.** The default is no pulses because the
-  firmware can't tell which output is one.
+  **A throttle must be `2`, at its idle position.** Without pulses a
+  throttle servo goes limp and stays where it was, so neither hold nor
+  no pulses closes it. The firmware can't tell which output is a throttle,
+  so set it before driving.
 - **The receiver only says *that* the link is lost.** Its own Hold, Custom
   or No Pulses values are never output. Raw 0 on a channel (an X8R's "No
   Pulses") counts as failsafe for the outputs and functions using it.

@@ -257,7 +257,7 @@ static void load_slot_trim(void) {
         param_get_u32(param_output_slot_id(i, PARAM_OUTPUT_FIELD_REVERSED), &value);
         slotTrim[i].reversed = (value != 0U);
 
-        value = OUTPUT_FS_NO_PULSE;
+        value = OUTPUT_FS_HOLD;
         param_get_u32(param_output_fs_id(i), &value);
         slotTrim[i].fs = (uint8_t)value;
 
@@ -272,7 +272,7 @@ static void load_slot_trim(void) {
         slotTrim[i].center = slotConfigs[i].outputCenter;
         slotTrim[i].max = slotConfigs[i].outputMax;
         slotTrim[i].reversed = slotConfigs[i].reversed;
-        slotTrim[i].fs = OUTPUT_FS_NO_PULSE;
+        slotTrim[i].fs = OUTPUT_FS_HOLD;
         slotTrim[i].fsValue = OUTPUT_SERVO_CENTER_US;
 #endif
     }
