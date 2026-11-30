@@ -5,11 +5,11 @@
 #include "queue.h"
 #include "task.h"
 #include "supervisor.h"
+#include "pipeline.h"
 #include "mapping.h"
 
-/* See mapping.c's own comment -- same placeholder-period-and-priority
-   reasoning applies to every stage in this chain (issue #7). */
-#define CONTROL_TASK_PERIOD_MS 20
+/* Woken by the frame clock just before each servo frame (servo.c, #78).
+   Priority: #77. */
 #define CONTROL_TASK_PRIORITY 1
 
 static QueueHandle_t control_queue;
@@ -56,10 +56,10 @@ static void control_task(void *arg) {
     fallback.status = RX_STATUS_FAILSAFE;
     SupervisorHandle handle = supervisor_register("control", control_queue, &fallback,
                                                    sizeof(fallback),
-                                                   pdMS_TO_TICKS(CONTROL_TASK_PERIOD_MS * 3));
+                                                   pdMS_TO_TICKS(PIPELINE_SUPERVISOR_LIMIT_MS));
 
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(CONTROL_TASK_PERIOD_MS));
+        pipeline_wait(PIPELINE_WAKE_TIMEOUT_MS);
 
         MappingFrame in;
         mapping_get_latest(&in);
@@ -98,6 +98,7 @@ static void control_task(void *arg) {
 
         xQueueOverwrite(control_queue, &out);
         supervisor_kick(handle);
+        pipeline_wake(PIPELINE_STAGE_OUTPUT);
     }
 }
 
@@ -108,8 +109,10 @@ void control_start(void) {
     initial.status = RX_STATUS_FAILSAFE;
     xQueueOverwrite(control_queue, &initial);
 
+    TaskHandle_t task = NULL;
     xTaskCreate(control_task, "control", configMINIMAL_STACK_SIZE, NULL,
-                CONTROL_TASK_PRIORITY, NULL);
+                CONTROL_TASK_PRIORITY, &task);
+    pipeline_register(PIPELINE_STAGE_CONTROL, task);
 }
 
 void control_get_latest(ControlFrame *out) {

@@ -1,6 +1,7 @@
 #ifndef HELM_PIPELINE_H
 #define HELM_PIPELINE_H
 
+#include <stdbool.h>
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -17,6 +18,9 @@
    before the stage runs give one pass. */
 typedef enum {
     PIPELINE_STAGE_MAPPING,
+    PIPELINE_STAGE_CONTROL,
+    PIPELINE_STAGE_OUTPUT,
+    PIPELINE_STAGE_SERVO,
     PIPELINE_STAGE_COUNT,
 } PipelineStage;
 
@@ -33,7 +37,11 @@ void pipeline_register(PipelineStage stage, TaskHandle_t task);
 /* Wakes a stage, from a task. No effect if it isn't registered. */
 void pipeline_wake(PipelineStage stage);
 
-/* Blocks the calling task until it's woken or the timeout has passed. */
-void pipeline_wait(uint32_t timeout_ms);
+/* Same, from an interrupt at a priority that may call FreeRTOS. */
+void pipeline_wake_from_isr(PipelineStage stage);
+
+/* Blocks the calling task until it's woken (true) or the timeout has
+   passed (false). */
+bool pipeline_wait(uint32_t timeout_ms);
 
 #endif /* HELM_PIPELINE_H */

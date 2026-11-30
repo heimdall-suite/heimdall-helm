@@ -12,6 +12,14 @@ void pipeline_wake(PipelineStage stage) {
     }
 }
 
-void pipeline_wait(uint32_t timeout_ms) {
-    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(timeout_ms));
+void pipeline_wake_from_isr(PipelineStage stage) {
+    if (stageTasks[stage] != NULL) {
+        BaseType_t higherPriorityTaskWoken = pdFALSE;
+        vTaskNotifyGiveFromISR(stageTasks[stage], &higherPriorityTaskWoken);
+        portYIELD_FROM_ISR(higherPriorityTaskWoken);
+    }
+}
+
+bool pipeline_wait(uint32_t timeout_ms) {
+    return ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(timeout_ms)) != 0U;
 }

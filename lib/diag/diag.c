@@ -115,6 +115,19 @@ static void diag_control(void) {
 #endif
 }
 
+/* `frame`: how long Control -> Output -> Servo takes against its lead
+   time (#78). Reading it restarts the count. */
+static void diag_frame(void) {
+    ServoFrameStats stats;
+    servo_frame_stats(&stats, true);
+
+    char line[120];
+    snprintf(line, sizeof(line), "frame: frames=%lu late=%lu timeouts=%lu max_us=%lu lead_us=%lu phase_us=%ld\r\n",
+             (unsigned long)stats.frames, (unsigned long)stats.late, (unsigned long)stats.timeouts,
+             (unsigned long)stats.max_us, (unsigned long)stats.lead_us, (long)stats.phase_us);
+    shell_print(line);
+}
+
 /* Deliberately never yields or blocks -- see diag_wedge()'s comment
    below for what this proves. */
 static void wedge_task(void *arg) {
@@ -362,6 +375,8 @@ void diag_dispatch(const char *args) {
         diag_mapping();
     } else if (strcmp(args, "control") == 0) {
         diag_control();
+    } else if (strcmp(args, "frame") == 0) {
+        diag_frame();
     } else if (strcmp(args, "wedge") == 0) {
         diag_wedge();
     } else if (strncmp(args, "wedge ", 6) == 0) {
@@ -385,7 +400,7 @@ void diag_dispatch(const char *args) {
         diag_gps();
 #endif
     } else {
-        shell_print("usage: diag <subcommand> -- available: pipeline, rx, mapping, control, wedge, telemetry"
+        shell_print("usage: diag <subcommand> -- available: pipeline, rx, mapping, control, frame, wedge, telemetry"
 #if HELM_HAS_SPORT_UART
                     ", sport"
 #endif
