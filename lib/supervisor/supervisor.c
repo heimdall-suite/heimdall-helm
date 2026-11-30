@@ -15,6 +15,9 @@
 #include "board.h"
 #endif
 
+/* Defined in src/main.c, same explicit declaration as servo.c's. */
+extern void Error_Handler(void);
+
 /* Poll period for the supervisor's own liveness sweep. Deliberately
    short relative to the kind of max_period_ticks a time-critical-I/O
    module would register (tens of ms) so detection latency stays well
@@ -38,6 +41,7 @@ typedef struct {
     uint8_t fallback_value[SUPERVISOR_MAX_VALUE_BYTES];
     TickType_t max_period_ticks;
     volatile TickType_t last_kick_tick;
+    volatile bool reset_on_wedge;
     volatile bool in_use;
 } SupervisorEntry;
 
@@ -47,6 +51,7 @@ SupervisorHandle supervisor_register(const char *name, QueueHandle_t output_queu
                                       const void *fallback_value, size_t fallback_size,
                                       TickType_t max_period_ticks) {
     if (fallback_size > SUPERVISOR_MAX_VALUE_BYTES) {
+        Error_Handler();
         return SUPERVISOR_INVALID_HANDLE;
     }
 
@@ -71,6 +76,9 @@ SupervisorHandle supervisor_register(const char *name, QueueHandle_t output_queu
     }
     taskEXIT_CRITICAL();
 
+    if (handle == SUPERVISOR_INVALID_HANDLE) {
+        Error_Handler();
+    }
     return handle;
 }
 
@@ -84,6 +92,13 @@ void supervisor_kick(SupervisorHandle handle) {
        same critical section supervisor_register()'s multi-field insert
        does. */
     entries[handle].last_kick_tick = xTaskGetTickCount();
+}
+
+void supervisor_set_reset_on_wedge(SupervisorHandle handle) {
+    if (handle < 0 || handle >= SUPERVISOR_MAX_MODULES) {
+        return;
+    }
+    entries[handle].reset_on_wedge = true;
 }
 
 static void supervisor_task(void *arg) {
@@ -100,6 +115,7 @@ static void supervisor_task(void *arg) {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(SUPERVISOR_POLL_PERIOD_MS));
 
+        bool feed = true;
         TickType_t now = xTaskGetTickCount();
         for (int i = 0; i < SUPERVISOR_MAX_MODULES; i++) {
             if (!entries[i].in_use) {
@@ -110,6 +126,9 @@ static void supervisor_task(void *arg) {
                bug. */
             if ((TickType_t)(now - entries[i].last_kick_tick) > entries[i].max_period_ticks) {
                 xQueueOverwrite(entries[i].output_queue, entries[i].fallback_value);
+                if (entries[i].reset_on_wedge) {
+                    feed = false;
+                }
             }
         }
 
@@ -122,7 +141,11 @@ static void supervisor_task(void *arg) {
            hooks in main.c halt with interrupts disabled, which also
            stops the tick that lets this task run at all), the feed
            simply stops and IWDG resets the MCU on its own. */
-        board_iwdg_refresh();
+        if (feed) {
+            board_iwdg_refresh();
+        }
+#else
+        (void)feed;
 #endif
     }
 }

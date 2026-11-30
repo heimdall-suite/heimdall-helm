@@ -142,6 +142,19 @@ static void diag_wedge(void) {
     xTaskCreate(wedge_task, "wedge", configMINIMAL_STACK_SIZE, NULL, configMAX_PRIORITIES - 1, NULL);
 }
 
+/* `wedge <task>` (#80): suspends one task, so a single stuck stage can be
+   tried without starving the supervisor. Only a reset undoes it. */
+static void diag_wedge_one(const char *name) {
+    TaskHandle_t const task = strlen(name) < configMAX_TASK_NAME_LEN ? xTaskGetHandle(name) : NULL;
+    if (task == NULL) {
+        shell_print("wedge: no such task\r\n");
+        return;
+    }
+    shell_print("suspending task, reset to undo\r\n");
+    vTaskDelay(pdMS_TO_TICKS(50));
+    vTaskSuspend(task);
+}
+
 /* No default case (issue #33) -- same "-Wswitch catches a forgotten
    field" reasoning as telemetry.c's own sensor_status_to_telemetry_status(),
    so adding a TelemetryField without a name here is a build warning, not
@@ -346,6 +359,8 @@ void diag_dispatch(const char *args) {
         diag_control();
     } else if (strcmp(args, "wedge") == 0) {
         diag_wedge();
+    } else if (strncmp(args, "wedge ", 6) == 0) {
+        diag_wedge_one(args + 6);
     } else if (strcmp(args, "telemetry") == 0) {
         diag_telemetry();
 #if HELM_HAS_SPORT_UART

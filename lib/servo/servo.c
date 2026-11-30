@@ -330,6 +330,9 @@ static void servo_task(void *arg) {
     SupervisorHandle handle = supervisor_register("servo", servo_queue, &fallback,
                                                    sizeof(fallback),
                                                    pdMS_TO_TICKS(SERVO_TASK_PERIOD_MS * 3));
+    /* Nothing reads servo_queue's fallback back into the timers, so a
+       wedged servo task can only be made safe by a reset (#80). */
+    supervisor_set_reset_on_wedge(handle);
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(SERVO_TASK_PERIOD_MS));

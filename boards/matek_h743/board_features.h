@@ -134,4 +134,8 @@
    same as every other pin/count fact carried over from that project. */
 #define HELM_SERVO_COUNT 8
 
+/* Size of the supervisor's module table (#80): 9 register today. Too small stops the
+   board at boot (supervisor_register()). */
+#define HELM_SUPERVISOR_MAX_MODULES 12
+
 #endif /* HELM_BOARD_FEATURES_H */
