@@ -333,7 +333,9 @@ static void imu_task(void *arg) {
        supervisor_register()'s header comment: concurrent module tasks
        registering after the scheduler starts is exactly the race its
        critical section protects against. */
-    ImuSample fallback = {0};
+    /* Static here and below: afroflight32's task has 384 bytes of stack,
+       and the I2C read alone needs about 200 of them. */
+    static ImuSample fallback;
     fallback.status = SENSOR_STATUS_FAILED;
     SupervisorHandle handle = supervisor_register("imu", imu_queue, &fallback, sizeof(fallback),
                                                    pdMS_TO_TICKS(IMU_TASK_PERIOD_MS * 3));
@@ -348,9 +350,10 @@ static void imu_task(void *arg) {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(IMU_TASK_PERIOD_MS));
 
-        ImuSample sample = {0};
-        float accel[3];
-        float gyro[3];
+        static ImuSample sample;
+        static float accel[3];
+        static float gyro[3];
+        sample = (ImuSample){0};
         bool const readOk = chipReady && imu_chip_read(accel, gyro);
         calibration_step(readOk, gyro, accel);
         if (readOk) {
