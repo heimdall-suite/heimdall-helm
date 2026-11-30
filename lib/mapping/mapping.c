@@ -4,6 +4,7 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "supervisor.h"
 #include "pipeline.h"
 #include "board_features.h"
@@ -11,8 +12,7 @@
 #include "params.h"
 #endif
 
-/* Runs when RX has published (#78). Priority: #77. */
-#define MAPPING_TASK_PRIORITY 1
+/* Runs when RX has published (#78). */
 
 /* Which channel drives each function input is a per-vehicle setting
    since #72: `pitch.mode.ch` / `pitch.target.ch` (1..16 = CH1..CH16,
@@ -137,7 +137,7 @@ void mapping_start(void) {
 
     TaskHandle_t task = NULL;
     xTaskCreate(mapping_task, "mapping", configMINIMAL_STACK_SIZE, NULL,
-                MAPPING_TASK_PRIORITY, &task);
+                TASK_PRIO_FLIGHT, &task);
     pipeline_register(PIPELINE_STAGE_MAPPING, task);
 }
 

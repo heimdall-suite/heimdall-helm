@@ -137,7 +137,7 @@ static void wedge_task(void *arg) {
 }
 
 /* `wedge`: created at the highest FreeRTOS priority so it starves every
-   other task in the system, including the supervisor (priority 2, see
+   other task in the system, including the supervisor (task_priorities.h, see
    lib/supervisor/supervisor.c), of any CPU time at all -- the "wedged
    task that stops the supervisor's pass" failure mode
    .docs/architecture/module-architecture.md's "Crash safety" section

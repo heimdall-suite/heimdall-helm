@@ -4,6 +4,7 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "supervisor.h"
 #include "pipeline.h"
 
@@ -34,9 +35,8 @@
 /* RX runs when the active driver has a frame (#78), or after this long
    without one, so signal loss is still detected -- well inside sbus.c's
    42ms limit. Drivers without a wake (CRSF until #9, boards without an
-   SBUS UART) run on the timeout alone. Priority: #77. */
+   SBUS UART) run on the timeout alone. */
 #define RX_WAKE_TIMEOUT_MS 10
-#define RX_TASK_PRIORITY 1
 
 static const rx_driver_t *active_driver;
 static QueueHandle_t rx_queue;
@@ -105,7 +105,7 @@ void rx_start(void) {
        has actually written to it once. */
     rx_poll();
 
-    xTaskCreate(rx_task, "rx", configMINIMAL_STACK_SIZE, NULL, RX_TASK_PRIORITY, NULL);
+    xTaskCreate(rx_task, "rx", configMINIMAL_STACK_SIZE, NULL, TASK_PRIO_FLIGHT, NULL);
 }
 
 void rx_get_latest(RxFrame *out) {

@@ -4,13 +4,12 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "supervisor.h"
 #include "pipeline.h"
 #include "mapping.h"
 
-/* Woken by the frame clock just before each servo frame (servo.c, #78).
-   Priority: #77. */
-#define CONTROL_TASK_PRIORITY 1
+/* Woken by the frame clock just before each servo frame (servo.c, #78). */
 
 static QueueHandle_t control_queue;
 
@@ -111,7 +110,7 @@ void control_start(void) {
 
     TaskHandle_t task = NULL;
     xTaskCreate(control_task, "control", configMINIMAL_STACK_SIZE, NULL,
-                CONTROL_TASK_PRIORITY, &task);
+                TASK_PRIO_FLIGHT, &task);
     pipeline_register(PIPELINE_STAGE_CONTROL, task);
 }
 

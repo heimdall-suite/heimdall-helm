@@ -4,6 +4,7 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "supervisor.h"
 #include "pipeline.h"
 #include "output.h"
@@ -26,8 +27,7 @@
 extern void Error_Handler(void);
 
 /* Runs when Output has published (#78): the compare registers are
-   preloaded, so what it writes goes out at the next frame. Priority: #77. */
-#define SERVO_TASK_PRIORITY 1
+   preloaded, so what it writes goes out at the next frame. */
 
 /* Issue #31's own spec: 50Hz frame (the standard hobby PWM servo rate) by
    default, or 250Hz/333Hz if PARAM_SERVO_RATE says so (servo.h's own
@@ -497,7 +497,7 @@ void servo_start(void) {
 
     TaskHandle_t task = NULL;
     xTaskCreate(servo_task, "servo", configMINIMAL_STACK_SIZE, NULL,
-                SERVO_TASK_PRIORITY, &task);
+                TASK_PRIO_FLIGHT, &task);
     pipeline_register(PIPELINE_STAGE_SERVO, task);
 }
 

@@ -10,6 +10,7 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "supervisor.h"
 #include "board.h"
 
@@ -40,7 +41,6 @@
                                        than baro.c's own 1000ms precedent suggests --
                                        a bit faster here since battery level is more
                                        safety-relevant than pressure/temperature */
-#define BATTERY_TASK_PRIORITY 1
 
 static QueueHandle_t battery_queue;
 
@@ -93,7 +93,7 @@ void battery_start(void) {
        activity from the commit that added this call onward, root-caused
        by bisecting back to a known-good commit and comparing stack
        depth against cli_task's own already-precedented exception. */
-    xTaskCreate(battery_task, "battery", configMINIMAL_STACK_SIZE * 4, NULL, BATTERY_TASK_PRIORITY, NULL);
+    xTaskCreate(battery_task, "battery", configMINIMAL_STACK_SIZE * 4, NULL, TASK_PRIO_SENSORS, NULL);
 }
 
 void battery_get_latest(BatterySample *out) {

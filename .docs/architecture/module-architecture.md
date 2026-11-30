@@ -3,8 +3,7 @@
 Status: implemented — module lifecycle, pull-only queues, and the
 supervisor/fault-isolation model below are real and bench-verified on
 `matek_h743` and `afroflight32` (`nexus_xr` blocked on hardware, see
-[.docs/hardware.md](../hardware.md)). Only the exact numeric priority
-tiers (see "Open / not yet decided" below) remain undecided. See
+[.docs/hardware.md](../hardware.md)). See
 [README.md](README.md) for how this page fits with the rest of the
 architecture docs. Unlike the other pages here, this one isn't a signal
 chain — it's the cross-cutting convention every chain (starting with
@@ -80,18 +79,22 @@ feeding the IWDG and the MCU resets.
 
 ## Priority tiers
 
-Currently every task in the tree runs at priority 1 (`configMAX_PRIORITIES`
-is 7 on all three boards, 0 reserved for idle, 4 reserved by FreeRTOS for
-`configTIMER_TASK_PRIORITY`). That's fine for a heartbeat and a CLI; it
-won't be once real modules exist. Tiers, highest to lowest:
+Decided in #77, defined in `lib/supervisor/task_priorities.h`. A higher
+number is more important (interrupt priorities go the other way). Most
+important first:
 
-1. Time-critical I/O — RX decode, servo output. Has to keep up with
-   frame/PWM timing or the "latest value" it hands downstream goes stale.
-2. Control loops.
-3. Best-effort — telemetry, logging, CLI, heartbeat.
+| Name | Tasks | Number |
+|---|---|---|
+| `TASK_PRIO_SUPERVISOR` | supervisor | 5 |
+| `TASK_PRIO_FLIGHT` | RX, Mapping, Control, Output, Servo | 4 |
+| `TASK_PRIO_LINK` | S.Port | 3 |
+| `TASK_PRIO_SENSORS` | IMU, baro, battery, GPS, telemetry gather | 2 |
+| `TASK_PRIO_BACKGROUND` | CLI, heartbeat | 1 |
 
-The supervisor's own tier, and exact numeric priorities per tier, aren't
-decided yet — flagged as open rather than guessed at.
+All flight stages share one level: they run in sequence, and at equal
+priority a stage stuck in a loop can't starve the others, so the
+supervisor's fallback still reaches the servos. The supervisor sits above
+them to be able to notice.
 
 ## Crash safety
 
@@ -157,7 +160,6 @@ subsystem's `shared/` folder.
 
 ## Open / not yet decided
 
-- Exact numeric priorities per tier, and where the supervisor sits.
 - Supervisor poll period — detection latency vs. overhead tradeoff.
 - The logging/telemetry multi-item queue pattern flagged above.
 - Whether a wedged (not crashed) task should be individually recoverable

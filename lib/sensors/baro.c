@@ -4,6 +4,7 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "supervisor.h"
 
 /* 1000ms period -- matches both real chip drivers' own configured
@@ -15,7 +16,6 @@
    temperature change slowly -- there is no reason to poll faster than
    the chip itself actually produces new samples. */
 #define BARO_TASK_PERIOD_MS 1000
-#define BARO_TASK_PRIORITY 1
 
 static QueueHandle_t baro_queue;
 
@@ -62,7 +62,7 @@ void baro_start(void) {
     initial.status = SENSOR_STATUS_FAILED;
     xQueueOverwrite(baro_queue, &initial);
 
-    xTaskCreate(baro_task, "baro", configMINIMAL_STACK_SIZE, NULL, BARO_TASK_PRIORITY, NULL);
+    xTaskCreate(baro_task, "baro", configMINIMAL_STACK_SIZE, NULL, TASK_PRIO_SENSORS, NULL);
 }
 
 void baro_get_latest(BaroSample *out) {

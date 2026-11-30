@@ -4,6 +4,7 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 #include "supervisor.h"
 #include "pipeline.h"
 #include "mapping.h"
@@ -12,8 +13,7 @@
 #include "params.h"
 #endif
 
-/* Runs when Control has published (#78). Priority: #77. */
-#define OUTPUT_TASK_PRIORITY 1
+/* Runs when Control has published (#78). */
 
 /* Real per-servo physical units (issue #31): standard hobby PWM servo
    range, microseconds, ready to write into servo.c's own timer CCR
@@ -553,7 +553,7 @@ void output_start(void) {
 
     TaskHandle_t task = NULL;
     xTaskCreate(output_task, "output", configMINIMAL_STACK_SIZE, NULL,
-                OUTPUT_TASK_PRIORITY, &task);
+                TASK_PRIO_FLIGHT, &task);
     pipeline_register(PIPELINE_STAGE_OUTPUT, task);
 }
 

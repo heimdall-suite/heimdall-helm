@@ -3,6 +3,7 @@
 #include "board_features.h"
 #include "FreeRTOS.h"
 #include "task.h"
+#include "task_priorities.h"
 
 #if HELM_HAS_DEBUG_LED
 #include "board.h"
@@ -21,5 +22,5 @@ static void heartbeat_task(void *arg) {
 }
 
 void debug_heartbeat_start(void) {
-    xTaskCreate(heartbeat_task, "heartbeat", configMINIMAL_STACK_SIZE, NULL, 1, NULL);
+    xTaskCreate(heartbeat_task, "heartbeat", configMINIMAL_STACK_SIZE, NULL, TASK_PRIO_BACKGROUND, NULL);
 }

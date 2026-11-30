@@ -4,6 +4,7 @@
 #include "FreeRTOS.h"
 #include "queue.h"
 #include "task.h"
+#include "task_priorities.h"
 
 #if HELM_HAS_BARO
 #include "baro.h"
@@ -25,7 +26,6 @@
    telemetry.h's header comment on why this module skips supervisor
    registration). */
 #define TELEMETRY_GATHER_PERIOD_MS 100
-#define TELEMETRY_GATHER_PRIORITY 1
 
 /* COMPAT SHIM, tracked in issue #63 -- full pitch-target slider travel
    reported as [0, this] degrees, aoa-boat-controller's own
@@ -152,7 +152,7 @@ void telemetry_start(void) {
     }
 
     xTaskCreate(telemetry_gather_task, "telemetry", configMINIMAL_STACK_SIZE, NULL,
-                TELEMETRY_GATHER_PRIORITY, NULL);
+                TASK_PRIO_SENSORS, NULL);
 }
 
 void telemetry_set(TelemetryField field, float value, TelemetryStatus status) {
