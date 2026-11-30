@@ -244,7 +244,7 @@ output** unless the ESC is known to pull down itself. Software can't
 cover this: no code runs yet.
 
 After a reset or power-up an output sends no pulses until it has had a
-real value (#80). Exception: a function output with its failsafe set to
+real value (#80). Exception: an output with its failsafe set to
 a value (`out<N>.fs` = 2, #66) sends that at once.
 
 ## Toolchain (decided)

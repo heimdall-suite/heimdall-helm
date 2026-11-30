@@ -1,7 +1,5 @@
 #include "rx.h"
 
-#include <string.h>
-
 #include "board_features.h"
 #include "FreeRTOS.h"
 #include "queue.h"
@@ -51,36 +49,24 @@ static QueueHandle_t rx_queue;
 #define RX_SETTLE_MS 200
 
 static void rx_settle(RxFrame *frame) {
-    static bool clear;   /* flag clear since clearSince */
+    static bool clear;   /* no failsafe since clearSince */
     static bool settled; /* ...for RX_SETTLE_MS */
-    static bool wasLive; /* settled at least once since frames started arriving */
     static TickType_t clearSince;
-    static uint16_t receiverFailsafe[RX_MAX_CHANNELS];
 
-    if (!frame->link) {
-        clear = settled = wasLive = false;
-        frame->status = RX_STATUS_FAILSAFE;
-    } else if (frame->status == RX_STATUS_FAILSAFE) {
+    if (frame->status == RX_STATUS_FAILSAFE) {
         clear = settled = false;
-        memcpy(receiverFailsafe, frame->channels, sizeof(receiverFailsafe));
-    } else {
-        if (!clear) {
-            clear = true;
-            clearSince = xTaskGetTickCount();
-        }
-        if (!settled && (xTaskGetTickCount() - clearSince) >= pdMS_TO_TICKS(RX_SETTLE_MS)) {
-            settled = wasLive = true;
-        }
-        if (!settled) {
-            frame->status = RX_STATUS_FAILSAFE;
-            if (wasLive) {
-                /* Coming back from a receiver failsafe: keep its values
-                   until the live ones can be trusted. */
-                memcpy(frame->channels, receiverFailsafe, sizeof(receiverFailsafe));
-            }
-        }
+        return;
     }
-    frame->channels_valid = wasLive;
+    if (!clear) {
+        clear = true;
+        clearSince = xTaskGetTickCount();
+    }
+    if (!settled && (xTaskGetTickCount() - clearSince) >= pdMS_TO_TICKS(RX_SETTLE_MS)) {
+        settled = true;
+    }
+    if (!settled) {
+        frame->status = RX_STATUS_FAILSAFE;
+    }
 }
 
 void rx_poll(void) {

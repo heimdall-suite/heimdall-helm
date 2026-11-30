@@ -131,7 +131,8 @@ typedef enum {
     PARAM_PITCH_TARGET_CH,
 
     /* Issue #66 -- failsafe per output: `out<N>.fs` (PARAM_FS_*), then
-       `out<N>.fs_value` (us). Function slots only, applied live. */
+       `out<N>.fs_value` (us). Every slot, applied live. NO PULSE by default: firmware
+       can't tell which output is a throttle, and one must never hold. */
     PARAM_OUTPUT_FS_BASE,
     PARAM_OUTPUT_FS_VALUE_BASE = PARAM_OUTPUT_FS_BASE + HELM_PARAMS_MAX_OUTPUT_SLOTS,
     PARAM_OUTPUT_FS_VALUE_LAST = PARAM_OUTPUT_FS_VALUE_BASE + HELM_PARAMS_MAX_OUTPUT_SLOTS - 1,

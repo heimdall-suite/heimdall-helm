@@ -93,12 +93,10 @@ static void mapping_task(void *arg) {
         rx_get_latest(&in);
 
         /* channels[] stays a straight passthrough copy regardless of
-           status: in failsafe they are the receiver's own values, and
-           channelsValid says whether output may use them (#66). */
+           status: each output applies its own failsafe (#66). */
         MappingFrame out;
         memcpy(out.channels, in.channels, sizeof(out.channels));
         out.status = in.status;
-        out.channelsValid = in.channels_valid;
 
         /* Raw 0 on an assigned channel is the receiver's "no pulses", and
            is seen for a moment when a link returns (#66). Never live. */

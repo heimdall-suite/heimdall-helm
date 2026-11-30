@@ -45,8 +45,8 @@ static bool src_is_channel(uint8_t src) {
     return src >= OUTPUT_SRC_CHANNEL_FIRST && src <= OUTPUT_SRC_CHANNEL_LAST;
 }
 
-/* `out<N>.fs` (#66), same numbers as params.h's PARAM_FS_*. Function
-   slots only: on passthrough the receiver decides. */
+/* `out<N>.fs` (#66), same numbers as params.h's PARAM_FS_*. Every slot,
+   whatever its source. */
 #define OUTPUT_FS_HOLD 0U     /* last position; no pulses before the first */
 #define OUTPUT_FS_NO_PULSE 1U
 #define OUTPUT_FS_VALUE 2U    /* out<N>.fs_value us, sent from boot */
@@ -257,7 +257,7 @@ static void load_slot_trim(void) {
         param_get_u32(param_output_slot_id(i, PARAM_OUTPUT_FIELD_REVERSED), &value);
         slotTrim[i].reversed = (value != 0U);
 
-        value = OUTPUT_FS_HOLD;
+        value = OUTPUT_FS_NO_PULSE;
         param_get_u32(param_output_fs_id(i), &value);
         slotTrim[i].fs = (uint8_t)value;
 
@@ -272,7 +272,7 @@ static void load_slot_trim(void) {
         slotTrim[i].center = slotConfigs[i].outputCenter;
         slotTrim[i].max = slotConfigs[i].outputMax;
         slotTrim[i].reversed = slotConfigs[i].reversed;
-        slotTrim[i].fs = OUTPUT_FS_HOLD;
+        slotTrim[i].fs = OUTPUT_FS_NO_PULSE;
         slotTrim[i].fsValue = OUTPUT_SERVO_CENTER_US;
 #endif
     }
@@ -380,11 +380,12 @@ static uint16_t clamp_to_travel(const OutputSlotTrim *trim, uint16_t value) {
     return value;
 }
 
-/* Resolves one slot's final output value. Passthrough: what the receiver
-   sends, or no pulses if it sends nothing usable. Function: its own
-   failsafe (out<N>.fs) if the function has nothing valid, else the value
-   scaled through the slot's trim with reverse folded in. A failsafe VALUE
-   is a literal position: no scaling or reverse, only the travel limits. Also updates lastGoodValue[
+/* Resolves one slot's final output value. Its own failsafe
+   (out<N>.fs) if the source has nothing valid, whatever the source is.
+   Else the raw channel (passthrough), or the function's value scaled
+   through the slot's trim with reverse folded in. A failsafe VALUE is a
+   literal position: no scaling or reverse, and on a function slot kept
+   within the travel limits. Also updates lastGoodValue[
    slot] with the final value actually produced, whenever the source IS
    valid, so a later failsafe drop holds the real last physical position,
    not a stale substituted one. */
@@ -399,25 +400,26 @@ static uint16_t resolve_slot(uint8_t slot, bool sourceValid, uint16_t rawValue) 
         return 0U;
     }
 
-    /* Passthrough means whatever comes in goes out (owner's rule,
-       2026-10-14): no min/center/max, no reverse -- endpoints, subtrim,
-       reverse and expo for throttle/rudder/pipe channels all live in the
-       transmitter, where the pilot wants symmetric authority. That goes
-       for failsafe too (#66): the receiver's own values pass. Raw 0 is how
-       it says "no pulses" over SBUS. */
-    if (src_is_channel(slotSrc[slot])) {
-        return (sourceValid && rawValue != 0U) ? passthrough_us(rawValue) : 0U;
-    }
-
     if (!sourceValid) {
         switch (trim->fs) {
         case OUTPUT_FS_VALUE:
-            return clamp_to_travel(trim, trim->fsValue);
+            return src_is_channel(slotSrc[slot]) ? trim->fsValue : clamp_to_travel(trim, trim->fsValue);
         case OUTPUT_FS_HOLD:
             return lastGoodValue[slot];
         default:
             return 0U;
         }
+    }
+
+    /* Passthrough means whatever comes in goes out (owner's rule,
+       2026-10-14): no min/center/max, no reverse -- endpoints, subtrim,
+       reverse and expo for throttle/rudder/pipe channels all live in the
+       transmitter, where the pilot wants symmetric authority. Only the
+       failsafe above and the absolute electrical guard apply. */
+    if (src_is_channel(slotSrc[slot])) {
+        uint16_t const pulse = passthrough_us(rawValue);
+        lastGoodValue[slot] = pulse;
+        return pulse;
     }
 
     uint16_t srcMin = RX_CHANNEL_RAW_MIN;
@@ -506,8 +508,9 @@ static void output_task(void *arg) {
                 rawValue = control.testOutput;
 #endif
             } else if (src_is_channel(slotSrc[i])) {
-                sourceValid = mapping.channelsValid;
                 rawValue = mapping.channels[slotSrc[i] - OUTPUT_SRC_CHANNEL_FIRST];
+                /* Raw 0 is never live, see mapping.c (#66). */
+                sourceValid = (mapping.status == RX_STATUS_OK && rawValue != 0U);
             } else {
                 sourceValid = false; /* off -- resolve_slot() returns 0 first */
                 rawValue = 0U;

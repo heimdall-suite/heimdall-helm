@@ -109,21 +109,19 @@ one place the way an earlier version of this doc described:
   using the exact same "Off produces no output" behavior that already
   exists for a pilot deliberately selecting `Off` — control loops don't
   need any failsafe-awareness of their own for this path.
-- **Function outputs: each output has its own failsafe** (`out<N>.fs`,
-  #66, live), used whenever the function has nothing valid to say: `0` =
-  hold the last position (no pulses until there has been one), `1` = no
-  pulses, `2` = the position in `out<N>.fs_value` (kept inside the slot's
-  min/max, sent from boot).
-- **Passthrough outputs: the receiver decides** (#66), nothing to set in
-  Helm. Its Hold or Custom values pass through, and raw 0 (an X8R's "No
-  Pulses") becomes no pulses. With no frames at all, or RX or Mapping
-  hung, there are no pulses. **Set the throttle channel's failsafe on the
-  receiver to stop or No Pulses, never Hold.**
+- **Every output has its own failsafe** (`out<N>.fs`, #66, live),
+  whatever its source, used whenever that source has nothing valid: `0` =
+  hold the last position (no pulses until there has been one since boot),
+  `1` = no pulses (default), `2` = the position in `out<N>.fs_value` (sent
+  from boot; kept inside the slot's min/max on a function output).
+  **Never hold on a throttle.** The default is no pulses because the
+  firmware can't tell which output is one.
+- **The receiver only says *that* the link is lost.** Its own Hold, Custom
+  or No Pulses values are never output. Raw 0 on a channel (an X8R's "No
+  Pulses") counts as failsafe for the outputs and functions using it.
 - **A returning signal has to settle first** (200 ms after the flag clears,
-  `rx.c`): an X8R's first frames carry wrong channel values with the flag
-  clear. Until then passthrough keeps the receiver's failsafe values, or
-  no pulses if there hasn't been a live link since frames started (power-
-  up, reset, SBUS lead off).
+  `rx.c`), also at boot: an X8R's first frames carry wrong channel values
+  with the flag clear.
 
 The **servo driver** stays failsafe-unaware either way — it doesn't know
 or care whether a value came from passthrough or a control loop, and by
@@ -173,7 +171,7 @@ faster, bit-based detection. The bit-parsing itself stays entirely inside
 
 Maps named signals — passthrough channels or a control loop's output — to
 physical servo slots. Configurable the same way the input mapping is.
-Also where each function output's failsafe is applied (see "Failsafe"
+Also where each output's failsafe is applied (see "Failsafe"
 above).
 
 Example table:
@@ -219,8 +217,8 @@ slot a signal lands on.
   full 0–2047 → 880–2159, letting extended transmitter endpoints through).
   Channels that want symmetric authority (throttle, rudder, pipe
   adjustment) are passthrough and get their endpoints, subtrim, reverse
-  and expo in the transmitter. Only an absolute 500–2500 µs electrical guard
-  applies. min/center/max/reverse
+  and expo in the transmitter. Only the slot's failsafe and an absolute
+  500–2500 µs electrical guard apply. min/center/max/reverse
   (the `out<N>.*` params) only affect function-fed slots, such as Pitch.
 - **Each slot's source is a setting** (`out<N>.src`, #72, reboot-only):
   `0` = off (no pulses: a 0 µs pulse keeps the line low, so a servo goes

@@ -16,10 +16,9 @@
    receiver-to-servo.md's "Servo driver" section already describes.
 
    Also owns, per slot (output.c's own comment for the full reasoning):
-   - failsafe (#66): hold, no pulses or a set value (`out<N>.fs`) for a
-     function slot whose function has no valid value. A passthrough slot
-     has no setting: the receiver's failsafe values pass through, and with
-     no frames it gets no pulses.
+   - failsafe (#66): hold, no pulses or a set value (`out<N>.fs`) for any
+     slot whose source (a channel or a function) has no valid value. The
+     receiver's own failsafe values are never used.
    - direction/reverse: some physical servos are mounted such that a
      normal command drives them backwards from what's intended.
    - endpoint/subtrim trim (issue #37): a piecewise min/center/max
