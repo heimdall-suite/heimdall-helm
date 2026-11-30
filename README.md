@@ -39,7 +39,7 @@ flags themselves.
 ## Features
 
 Which subsystem is real (a bench-confirmed driver, not the
-fixed-test-data/stub fallback) on which target — same data as
+stub fallback) on which target — same data as
 [.docs/hardware.md](.docs/hardware.md)'s feature matrix, kept here too
 for a quick glance without leaving this page. Badge color: green =
 closed issue, bench-verified on real hardware; yellow = code merged to
@@ -142,7 +142,7 @@ end to end with a real receiver and transmitter, both the explicit SBUS
 failsafe bit and the receive-timeout backstop correctly reporting
 `FAILSAFE` and recovering back to `OK`. `afroflight32`/`nexus_xr` don't
 have a confirmed SBUS UART wiring yet ([#29](https://github.com/heimdall-suite/heimdall-helm/issues/29))
-and still use the fixed-test-data stub; CRSF decode is a stub on every
+and use a stub that always reports failsafe; so does CRSF, on every
 board ([#9](https://github.com/heimdall-suite/heimdall-helm/issues/9)).
 Mapping, output mapping (with per-slot failsafe/reverse/endpoint
 trim), and the PWM servo driver are shared code that runs

@@ -94,8 +94,8 @@
    is implemented and bench-confirmed -- USART6/PC7 ("RX6" silk), see
    board.h's own comment for the full provenance (issue #8). Gates
    lib/rx/sbus.c's real decode path; 0 on boards without a confirmed SBUS
-   UART wiring yet (falls back to sbus.c's fixed-test-data stub instead,
-   same as every driver was before #8). */
+   UART wiring yet (falls back to sbus.c's stub instead, which always
+   reports FAILSAFE). */
 #define HELM_HAS_SBUS_UART 1
 
 /* HELM_HAS_SPORT_UART: this board's real S.Port UART wiring
