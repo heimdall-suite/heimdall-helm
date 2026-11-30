@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "board_features.h"
 #include "rx.h"
 
 /* Control loop stage (issue #35) -- plumbs mapping.c's Pitch mode/target
@@ -35,6 +36,12 @@
 typedef struct {
     bool pitchActive;
     uint16_t pitchOutput;
+#if HELM_FEATURE_TEST_FUNCTION
+    /* Bench-only (#79): Pitch's input, offset and delayed by a known
+       amount -- see control.c's test_function_step(). */
+    bool testActive;
+    uint16_t testOutput;
+#endif
     uint16_t channels[RX_MAX_CHANNELS];
     RxStatus status;
 } ControlFrame;

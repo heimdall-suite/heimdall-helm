@@ -53,7 +53,12 @@
 #define CHOICES_CHANNELS                                                                             \
     "1=CH1,2=CH2,3=CH3,4=CH4,5=CH5,6=CH6,7=CH7,8=CH8,9=CH9,10=CH10,11=CH11,12=CH12,13=CH13,14=CH14," \
     "15=CH15,16=CH16"
-#define CHOICES_OUTPUT_SRC "0=off," CHOICES_CHANNELS ",32=Pitch" /* PARAM_SRC_* (params.h) */
+/* PARAM_SRC_* (params.h); Test is bench-only (#79) */
+#if HELM_FEATURE_TEST_FUNCTION
+#define CHOICES_OUTPUT_SRC "0=off," CHOICES_CHANNELS ",32=Pitch,33=Test"
+#else
+#define CHOICES_OUTPUT_SRC "0=off," CHOICES_CHANNELS ",32=Pitch"
+#endif
 #define CHOICES_CHANNEL "0=none," CHOICES_CHANNELS               /* PARAM_CH_NONE + CH1..16 */
 
 ParamDef const g_paramDefs[PARAM_COUNT] = {

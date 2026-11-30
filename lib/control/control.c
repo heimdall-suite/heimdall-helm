@@ -14,6 +14,41 @@
 
 static QueueHandle_t control_queue;
 
+#if HELM_FEATURE_TEST_FUNCTION
+/* Bench-only (#79). Adds an offset, so a pulse shows it came through a
+   function, and delays it by a known number of control cycles, to check
+   the latency measurement itself (#78). A history buffer rather than a
+   blocking wait: blocking here would delay Pitch too. 164 raw ticks =
+   100us at the default 1000/1500/2000 trim (820 ticks per 500us). */
+#define TEST_FUNCTION_OFFSET_RAW 164U
+#define TEST_FUNCTION_DELAY_CYCLES 5U
+
+static void test_function_step(bool rxOk, uint16_t input, ControlFrame *out) {
+    static uint16_t history[TEST_FUNCTION_DELAY_CYCLES];
+    static uint8_t next;
+    static uint8_t filled;
+
+    out->testActive = false;
+    out->testOutput = 0U;
+
+    if (!rxOk) {
+        /* Never replay pre-failsafe values once the signal returns. */
+        next = 0U;
+        filled = 0U;
+        return;
+    }
+
+    if (filled == TEST_FUNCTION_DELAY_CYCLES) {
+        out->testActive = true;
+        out->testOutput = (uint16_t)(history[next] + TEST_FUNCTION_OFFSET_RAW);
+    } else {
+        filled++;
+    }
+    history[next] = input;
+    next = (uint8_t)((next + 1U) % TEST_FUNCTION_DELAY_CYCLES);
+}
+#endif
+
 static void control_task(void *arg) {
     (void)arg;
 
@@ -56,6 +91,10 @@ static void control_task(void *arg) {
            OK-vs-FAILSAFE still does. */
         out.pitchActive = (in.status == RX_STATUS_OK);
         out.pitchOutput = in.pitchTarget;
+
+#if HELM_FEATURE_TEST_FUNCTION
+        test_function_step(in.status == RX_STATUS_OK, in.pitchTarget, &out);
+#endif
 
         xQueueOverwrite(control_queue, &out);
         supervisor_kick(handle);
