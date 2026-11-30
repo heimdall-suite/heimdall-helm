@@ -244,8 +244,8 @@ output** unless the ESC is known to pull down itself. Software can't
 cover this: no code runs yet.
 
 After a reset or power-up an output sends no pulses until it has had a
-real value (#80). Exception: a slot with a FIXED failsafe (S3 / OUT1,
-1550 us) sends that at once, so don't put the throttle there until #66.
+real value (#80). Exception: a function output with its failsafe set to
+a value (`out<N>.fs` = 2, #66) sends that at once.
 
 ## Toolchain (decided)
 

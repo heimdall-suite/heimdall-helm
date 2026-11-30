@@ -93,14 +93,20 @@ static void mapping_task(void *arg) {
         rx_get_latest(&in);
 
         /* channels[] stays a straight passthrough copy regardless of
-           status -- see mapping.h's own comment on why passthrough
-           failsafe substitution doesn't happen here anymore (#36 owns
-           it, per physical output slot). */
+           status: in failsafe they are the receiver's own values, and
+           channelsValid says whether output may use them (#66). */
         MappingFrame out;
         memcpy(out.channels, in.channels, sizeof(out.channels));
         out.status = in.status;
+        out.channelsValid = in.channels_valid;
 
-        if (in.status == RX_STATUS_FAILSAFE || pitchModeCh == MAPPING_CH_NONE || pitchTargetCh == MAPPING_CH_NONE) {
+        /* Raw 0 on an assigned channel is the receiver's "no pulses", and
+           is seen for a moment when a link returns (#66). Never live. */
+        out.pitchValid = in.status == RX_STATUS_OK &&
+                         (pitchModeCh == MAPPING_CH_NONE || in.channels[pitchModeCh - 1U] != 0U) &&
+                         (pitchTargetCh == MAPPING_CH_NONE || in.channels[pitchTargetCh - 1U] != 0U);
+
+        if (!out.pitchValid || pitchModeCh == MAPPING_CH_NONE || pitchTargetCh == MAPPING_CH_NONE) {
             /* Mode/target function failsafe substitution -- this stage's
                own job (mapping.h's header comment), unlike passthrough. */
             out.pitchMode = PITCH_MODE_OFF;

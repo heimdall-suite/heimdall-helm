@@ -3,6 +3,9 @@
 
 #include "board_features.h"
 
+#include "FreeRTOS.h"
+#include "task.h"
+
 #include <stddef.h>
 #include <string.h>
 
@@ -48,6 +51,10 @@
     P_NUM("out" #N ".max", 2000U, PARAM_OUTPUT_PULSE_MIN_US, PARAM_OUTPUT_PULSE_MAX_US, PARAM_UNIT_US, 0U), \
     P_BOOL("out" #N ".reversed", (rev), 0U)
 
+#define P_FS_VALUE(N)                                                                                \
+    P_NUM("out" #N ".fs_value", 1500U, PARAM_OUTPUT_PULSE_MIN_US, PARAM_OUTPUT_PULSE_MAX_US, PARAM_UNIT_US, 0U)
+
+#define CHOICES_FS "0=hold,1=no pulses,2=value" /* PARAM_FS_* */
 #define CHOICES_INPUT_PROTOCOL "0=SBUS,1=CRSF"     /* RX_INPUT_MODE_* (rx.h) */
 #define CHOICES_SOURCE "0=none,1=direct,2=onboard" /* ParamPortSource */
 #define CHOICES_CHANNELS                                                                             \
@@ -238,6 +245,24 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_ENUM("out7.src", 8U, CHOICES_OUTPUT_SRC, PARAM_FLAG_REBOOT),
     P_ENUM("pitch.mode.ch", 9U, CHOICES_CHANNEL, PARAM_FLAG_REBOOT),
     P_ENUM("pitch.target.ch", 12U, CHOICES_CHANNEL, PARAM_FLAG_REBOOT),
+
+    /* Issue #66 */
+    P_ENUM("out0.fs", PARAM_FS_HOLD, CHOICES_FS, 0U),
+    P_ENUM("out1.fs", PARAM_FS_HOLD, CHOICES_FS, 0U),
+    P_ENUM("out2.fs", PARAM_FS_HOLD, CHOICES_FS, 0U),
+    P_ENUM("out3.fs", PARAM_FS_HOLD, CHOICES_FS, 0U),
+    P_ENUM("out4.fs", PARAM_FS_HOLD, CHOICES_FS, 0U),
+    P_ENUM("out5.fs", PARAM_FS_HOLD, CHOICES_FS, 0U),
+    P_ENUM("out6.fs", PARAM_FS_HOLD, CHOICES_FS, 0U),
+    P_ENUM("out7.fs", PARAM_FS_HOLD, CHOICES_FS, 0U),
+    P_FS_VALUE(0),
+    P_FS_VALUE(1),
+    P_FS_VALUE(2),
+    P_FS_VALUE(3),
+    P_FS_VALUE(4),
+    P_FS_VALUE(5),
+    P_FS_VALUE(6),
+    P_FS_VALUE(7),
 };
 
 /* magic+version+CRC-validated record, same convention as
@@ -268,14 +293,30 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
 #define PARAMS_HEADER_LEN 4U
 #define PARAMS_RECORD_LEN(n) (PARAMS_HEADER_LEN + (4U * (uint32_t)(n)) + 1U)
 
-/* 4 + 4*PARAM_COUNT + 1 must fit the backend's region. 256 bytes holds
-   62 params; past that, grow PARAMS_REGION_SIZE -- mind that the F1
-   backend's read-modify-write buffer is that size on the writer's stack
-   (the CLI task on afroflight32). */
+/* 4 + 4*PARAM_COUNT + 1 must fit the backend's region: 512 bytes holds
+   126 params. Firmware from before #66 (256 bytes) can't read a record
+   this long and starts on defaults. */
 _Static_assert(PARAMS_RECORD_LEN(PARAM_COUNT) <= PARAMS_REGION_SIZE,
                "param record has outgrown PARAMS_REGION_SIZE -- grow the backend's reserved region");
 
-static uint32_t s_cache[PARAM_COUNT];
+/* The record, built around the cache: it has to be in RAM as one piece to
+   be programmed, and is too big for a writer's stack (S.Port's task has
+   512 bytes). Padded to a multiple of 32 for H7's FLASHWORD. */
+#define PARAMS_RECORD_WORDS (((PARAMS_RECORD_LEN(PARAM_COUNT) + 31U) / 32U) * 8U)
+static uint32_t s_record[PARAMS_RECORD_WORDS];
+static uint32_t *const s_cache = &s_record[PARAMS_HEADER_LEN / 4U];
+
+/* Two tasks can write (CLI, S.Port). A write that starts during another is
+   refused: it would change the record while it's being programmed. */
+static bool s_writing;
+
+static bool write_begin(void) {
+    taskENTER_CRITICAL();
+    bool const ok = !s_writing;
+    s_writing = true;
+    taskEXIT_CRITICAL();
+    return ok;
+}
 
 /* Simple CRC-8 (polynomial 0x07) -- same algorithm aoa-boat-controller's
    *ConfigStore records use. Incremental, so params_init() can check a
@@ -348,28 +389,31 @@ bool param_set_u32(ParamId id, uint32_t value) {
         return false;
     }
 
+    if (!write_begin()) {
+        return false;
+    }
     uint32_t const previous = s_cache[id];
     s_cache[id] = value;
 
     /* Whole record, every write (params.c's layout comment above). */
-    uint8_t record[PARAMS_RECORD_LEN(PARAM_COUNT)];
+    uint8_t *const record = (uint8_t *)s_record;
+    uint32_t const len = PARAMS_RECORD_LEN(PARAM_COUNT);
     record[0] = PARAMS_MAGIC;
     record[1] = PARAMS_VERSION;
     record[2] = (uint8_t)(PARAM_COUNT & 0xFFU);
     record[3] = (uint8_t)((uint32_t)PARAM_COUNT >> 8);
-    memcpy(&record[PARAMS_HEADER_LEN], s_cache, sizeof(s_cache));
-    record[sizeof(record) - 1U] = crc8_update(0U, record, sizeof(record) - 1U);
+    record[len - 1U] = crc8_update(0U, record, len - 1U);
 
-    if (!params_backend_write(0, record, sizeof(record))) {
+    bool const ok = params_backend_write(s_record, len);
+    if (!ok) {
         /* Roll the cache back -- a failed flash write must not leave the
            in-RAM value claiming success (params_backend_write()'s own
            comment: this is the exact failure mode issue #32 exists to
            close off). */
         s_cache[id] = previous;
-        return false;
     }
-
-    return true;
+    s_writing = false;
+    return ok;
 }
 
 /* Walks a "0=SBUS,1=CRSF" choices string for `value` -- only the

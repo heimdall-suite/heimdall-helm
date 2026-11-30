@@ -130,6 +130,12 @@ typedef enum {
     PARAM_PITCH_MODE_CH = PARAM_OUTPUT_SRC_BASE + HELM_PARAMS_MAX_OUTPUT_SLOTS,
     PARAM_PITCH_TARGET_CH,
 
+    /* Issue #66 -- failsafe per output: `out<N>.fs` (PARAM_FS_*), then
+       `out<N>.fs_value` (us). Function slots only, applied live. */
+    PARAM_OUTPUT_FS_BASE,
+    PARAM_OUTPUT_FS_VALUE_BASE = PARAM_OUTPUT_FS_BASE + HELM_PARAMS_MAX_OUTPUT_SLOTS,
+    PARAM_OUTPUT_FS_VALUE_LAST = PARAM_OUTPUT_FS_VALUE_BASE + HELM_PARAMS_MAX_OUTPUT_SLOTS - 1,
+
     PARAM_COUNT,
 } ParamId;
 
@@ -151,6 +157,19 @@ typedef enum {
 
 static inline ParamId param_output_src_id(uint8_t slot) {
     return (ParamId)(PARAM_OUTPUT_SRC_BASE + (uint32_t)slot);
+}
+
+/* `out<N>.fs` values (#66). */
+#define PARAM_FS_HOLD 0U
+#define PARAM_FS_NO_PULSE 1U
+#define PARAM_FS_VALUE 2U
+
+static inline ParamId param_output_fs_id(uint8_t slot) {
+    return (ParamId)(PARAM_OUTPUT_FS_BASE + (uint32_t)slot);
+}
+
+static inline ParamId param_output_fs_value_id(uint8_t slot) {
+    return (ParamId)(PARAM_OUTPUT_FS_VALUE_BASE + (uint32_t)slot);
 }
 
 /* Which physical transport a `<subsystem>.port` claim needs -- selects

@@ -1,6 +1,7 @@
 #ifndef HELM_RX_H
 #define HELM_RX_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "FreeRTOS.h"
 #include "task.h"
@@ -40,6 +41,12 @@ typedef enum {
 typedef struct {
     uint16_t channels[RX_MAX_CHANNELS];
     RxStatus status;
+
+    /* Driver -> rx.c: frames are arriving, failsafe flag or not. */
+    bool link;
+    /* Set by rx.c (#66): passthrough may output channels[] -- also in
+       FAILSAFE, where they are the receiver's own failsafe values. */
+    bool channels_valid;
 
     /* Diagnostic only -- for logging/telemetry (link-quality, frame-loss
        rate), not control-relevant. Nothing in the mapping stage or below

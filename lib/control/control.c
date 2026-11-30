@@ -81,18 +81,14 @@ static void control_task(void *arg) {
            control-loops.md's "Off produces no output" line has been
            updated to match: no *correction*, not "no output at all".
 
-           pitchActive tracks RX status, NOT pitchMode -- mirrors
-           output.c's own passthrough slots (sourceValid = mapping.status
-           == RX_STATUS_OK). Needed so a genuine RX failsafe still goes
-           false here and falls through to output.c's configured
-           failsafe policy (HOLD/FIXED) for the pitch slot, exactly as
-           before this issue -- only Off-vs-Active stopped mattering,
-           OK-vs-FAILSAFE still does. */
-        out.pitchActive = (in.status == RX_STATUS_OK);
+           pitchActive tracks whether Pitch's inputs are valid, NOT
+           pitchMode: when they aren't, output.c applies the failsafe set
+           for the slot (out<N>.fs, #66). */
+        out.pitchActive = in.pitchValid;
         out.pitchOutput = in.pitchTarget;
 
 #if HELM_FEATURE_TEST_FUNCTION
-        test_function_step(in.status == RX_STATUS_OK, in.pitchTarget, &out);
+        test_function_step(in.pitchValid, in.pitchTarget, &out);
 #endif
 
         xQueueOverwrite(control_queue, &out);

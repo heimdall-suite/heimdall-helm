@@ -131,6 +131,8 @@ static void sbus_poll(RxFrame *out) {
     latest.last_frame_age_ms =
         (xTaskGetTickCount() - timeout_watchdog.last_valid_frame_tick) * portTICK_PERIOD_MS;
 
+    latest.link = !rx_timeout_has_expired(&timeout_watchdog);
+
     *out = latest;
 }
 

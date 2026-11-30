@@ -1,6 +1,7 @@
 #ifndef HELM_MAPPING_H
 #define HELM_MAPPING_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "rx.h"
 
@@ -18,9 +19,8 @@
 
    Failsafe substitution for pitchMode/pitchTarget happens here (mode
    forces to Off, target forces to a safe centered setpoint) --
-   deliberately NOT true for passthrough channels anymore, which get
-   their own per-physical-slot hold-vs-fixed-preset substitution at the
-   output mapping stage (#36) instead. See receiver-to-servo.md's
+   deliberately NOT true for passthrough channels, where the receiver
+   decides (#66). See receiver-to-servo.md's
    "Failsafe" section for why the split, not one stage owning all of it.
 
    Reuses RxStatus -- the same two-tier OK/FAILSAFE concept
@@ -38,6 +38,8 @@ typedef struct {
     uint16_t pitchTarget;               /* from pitch.target.ch, forced to a safe centered
                                             setpoint on failsafe */
     RxStatus status;
+    bool channelsValid; /* RxFrame.channels_valid */
+    bool pitchValid;    /* false: Pitch's output goes to its slot's failsafe */
 } MappingFrame;
 
 void mapping_start(void);

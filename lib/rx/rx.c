@@ -1,5 +1,7 @@
 #include "rx.h"
 
+#include <string.h>
+
 #include "board_features.h"
 #include "FreeRTOS.h"
 #include "queue.h"
@@ -41,9 +43,50 @@
 static const rx_driver_t *active_driver;
 static QueueHandle_t rx_queue;
 
+/* After a start-up, a lost link or a receiver failsafe, wait this long
+   after the first frame without the failsafe flag before trusting it
+   (#66): an X8R's first frames carry wrong channels with the flag clear
+   (one restart measured: 45ms for CH9-16, 126ms for CH4). Only a new
+   failsafe restarts it, so a weak link can't hold it off forever. */
+#define RX_SETTLE_MS 200
+
+static void rx_settle(RxFrame *frame) {
+    static bool clear;   /* flag clear since clearSince */
+    static bool settled; /* ...for RX_SETTLE_MS */
+    static bool wasLive; /* settled at least once since frames started arriving */
+    static TickType_t clearSince;
+    static uint16_t receiverFailsafe[RX_MAX_CHANNELS];
+
+    if (!frame->link) {
+        clear = settled = wasLive = false;
+        frame->status = RX_STATUS_FAILSAFE;
+    } else if (frame->status == RX_STATUS_FAILSAFE) {
+        clear = settled = false;
+        memcpy(receiverFailsafe, frame->channels, sizeof(receiverFailsafe));
+    } else {
+        if (!clear) {
+            clear = true;
+            clearSince = xTaskGetTickCount();
+        }
+        if (!settled && (xTaskGetTickCount() - clearSince) >= pdMS_TO_TICKS(RX_SETTLE_MS)) {
+            settled = wasLive = true;
+        }
+        if (!settled) {
+            frame->status = RX_STATUS_FAILSAFE;
+            if (wasLive) {
+                /* Coming back from a receiver failsafe: keep its values
+                   until the live ones can be trusted. */
+                memcpy(frame->channels, receiverFailsafe, sizeof(receiverFailsafe));
+            }
+        }
+    }
+    frame->channels_valid = wasLive;
+}
+
 void rx_poll(void) {
     RxFrame frame;
     active_driver->poll(&frame);
+    rx_settle(&frame);
     xQueueOverwrite(rx_queue, &frame);
 }
 

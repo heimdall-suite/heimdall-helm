@@ -33,14 +33,10 @@ void params_backend_read(uint32_t offset, void *dest, uint32_t len) {
     memcpy(dest, (void const *)(kSectorBase + offset), len);
 }
 
-bool params_backend_write(uint32_t offset, void const *src, uint32_t len) {
-    /* Read-modify-write against the small logical region, not the whole
-       physical sector -- preserves every other byte already in it
-       (there's only one param today, but this store is meant to grow),
-       same shape ConfigFlash::writeBytes() uses on this same chip. */
-    uint8_t buffer[PARAMS_REGION_SIZE];
-    params_backend_read(0, buffer, PARAMS_REGION_SIZE);
-    memcpy(buffer + offset, src, len);
+bool params_backend_write(uint32_t const *src, uint32_t len) {
+    if (len > PARAMS_REGION_SIZE) {
+        return false;
+    }
 
     HAL_FLASH_Unlock();
     /* Per-bank error flags on H7 (dual-bank flash) -- there's no single
@@ -66,8 +62,8 @@ bool params_backend_write(uint32_t offset, void const *src, uint32_t len) {
        skipped (params_backend.h's own comment). */
     bool ok = (HAL_FLASHEx_Erase(&eraseInit, &sectorError) == HAL_OK) && (sectorError == 0xFFFFFFFFU);
 
-    for (uint32_t i = 0; ok && i < PARAMS_REGION_SIZE; i += 32U) {
-        ok = HAL_FLASH_Program(FLASH_TYPEPROGRAM_FLASHWORD, kSectorBase + i, (uint32_t)(buffer + i)) == HAL_OK;
+    for (uint32_t i = 0; ok && i < len; i += 32U) {
+        ok = HAL_FLASH_Program(FLASH_TYPEPROGRAM_FLASHWORD, kSectorBase + i, (uint32_t)src + i) == HAL_OK;
     }
 
     HAL_FLASH_Lock();
