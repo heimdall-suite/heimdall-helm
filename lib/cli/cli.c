@@ -185,7 +185,7 @@ static void param_print_reject_detail(ParamId id, ParamResult result) {
     if (result == PARAM_ERR_RANGE) {
         char lo[16];
         char hi[16];
-        snprintf(detail, sizeof(detail), " (%s-%s%s)", param_format(id, def->min, lo, sizeof(lo)),
+        snprintf(detail, sizeof(detail), " (%s..%s%s)", param_format(id, def->min, lo, sizeof(lo)),
                  param_format(id, def->max, hi, sizeof(hi)), kUnitNames[def->unit]);
         shell_print(detail);
     } else if (result == PARAM_ERR_CHOICE) {

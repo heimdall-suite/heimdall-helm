@@ -18,6 +18,29 @@ tracking, given that board's tight RAM budget. See
 per-board breakdown, and [README.md](README.md) for how this page fits
 with the rest of the architecture docs.
 
+## IMU axes and calibration
+
+Decided in #75. `imu_get_latest()` gives the boat's own axes (forward,
+right, down), with bias and mounting removed. Gyro positive: roll right,
+bow up, turn right. Accel is specific force: level and still is
+(0, 0, -1) g.
+
+- **Chip on the PCB**: a fact per board, `HELM_IMU_CHIP_TO_BOARD` in
+  `board_features.h`.
+- **Board in the boat**: `imu.mount`, the board's arrow clockwise from the
+  bow in 90° steps. Upside down and on edge aren't supported.
+- **`imu calibrate`**, boat still and level: saves the gyro bias
+  (`imu.gyro.*`, chip axes), the board's tilt (`imu.level.*`) and
+  `imu.calibrated`. The tilt is a rotation applied to accel and gyro alike,
+  so a board that sits crooked doesn't turn yaw into pitch.
+- **Every boot**: the bias is measured again if the boat lies still for 1 s,
+  in RAM only. Until then the saved one is used, so a reset while driving
+  waits for nothing. A slow, steady turn also looks still, so a bias more
+  than 5 °/s from the saved one is ignored.
+- `ImuSample.calibrated` is false until `imu calibrate` has been run.
+
+## Consumers
+
 Three independent consumers read sensor data, each at its own rate: a
 [control loop](control-loops.md), [blackbox/logging](logging.md), and
 [telemetry feedback](telemetry.md). This works because every driver

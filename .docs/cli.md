@@ -102,6 +102,7 @@ Open either in any serial terminal once connected.
 | `status` | Prints the board name and uptime |
 | `dfu` | Only on boards with `HELM_HAS_ROM_BOOTLOADER_JUMP` set (`matek_h743`, `afroflight32`) — reboots into the chip's ROM bootloader (USB DFU on matek_h743, plain UART/AN3155 on afroflight32), ready for `pio run -t upload` with no manual BOOT0-strap needed |
 | `reboot` | Plain system reset ([#69](https://github.com/heimdall-suite/heimdall-helm/issues/69)). Applies params marked reboot-only (`servo_rate`, `input.*`, `gps.*`, ...) — `param set` prints `(takes effect after reboot)` for those. The USB port disappears during the reset; reconnect afterwards |
+| `imu calibrate` | Measures gyro bias and level and saves them (#75). The boat must be still and level; takes about 2 s and says why if it refuses. See [sensors.md](architecture/sensors.md#imu-axes-and-calibration) |
 | `cfg info` / `cfg params` / `cfg set <name> <value>` | Only with `HELM_FEATURE_PARAMS_PERSIST` — the machine-readable interface for the [web configurator](https://github.com/heimdall-suite/heimdall-configurator) (#69). JSON lines, see [Machine interface](#machine-interface-cfg) below |
 | `diag pipeline` | Shows the RX→Mapping→Control→Output→Servo chain's final stage output (status + channel values) |
 | `diag rx` | Dumps the Input stage's own frame -- status, `last_frame_age_ms`, `frame_loss_count`, all 16 raw channels. Tells "receiver sending frames with its own failsafe bit set" (age stays ~0) apart from "no frames at all" (age keeps growing), which `pipeline`/`mapping` can't: both show the same FAILSAFE fallback either way |
@@ -159,8 +160,8 @@ bumping `proto`.
 
 | Field | Meaning |
 |---|---|
-| `kind` | `number` (has `min`/`max`), `bool` (0/1), `enum` (has `choices`: `[value, label]` pairs), `port` (value is a letter or `"none"`; has `transport`, matching `info`'s `uart`/`i2c`) |
-| `unit` | Present only when there is one (`us`) |
+| `kind` | `number` (has `min`/`max`; may be negative when `min` is, #75), `bool` (0/1), `enum` (has `choices`: `[value, label]` pairs), `port` (value is a letter or `"none"`; has `transport`, matching `info`'s `uart`/`i2c`) |
+| `unit` | Present only when there is one: `us`, `mdps` (m°/s), `cdeg` (1/100°) |
 | `apply` | `live` (takes effect immediately) or `reboot` (send `reboot`) |
 | `hidden` | `true` for legacy/test/not-yet-consumed params (`test_counter`, `input_mode`, `mag.*`) — don't show by default |
 
