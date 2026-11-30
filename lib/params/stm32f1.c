@@ -37,13 +37,11 @@ void params_backend_read(uint32_t offset, void *dest, uint32_t len) {
     memcpy(dest, (void const *)(kPageBase + offset), len);
 }
 
-bool params_backend_write(uint32_t offset, void const *src, uint32_t len) {
-    /* Read-modify-write against the small logical region, not blindly
-       trusting the rest of the page -- same shape stm32h7.c uses,
-       scaled to this chip's own (much smaller) physical erase unit. */
-    uint8_t buffer[PARAMS_REGION_SIZE];
-    params_backend_read(0, buffer, PARAMS_REGION_SIZE);
-    memcpy(buffer + offset, src, len);
+bool params_backend_write(uint32_t const *src, uint32_t len) {
+    if (len > PARAMS_REGION_SIZE) {
+        return false;
+    }
+    uint16_t const *halfwords = (uint16_t const *)src;
 
     HAL_FLASH_Unlock();
     /* F1 (this specific part, non-dual-bank) has no combined "all
@@ -68,14 +66,8 @@ bool params_backend_write(uint32_t offset, void const *src, uint32_t len) {
        (params_backend.h's flash-safety requirement). */
     bool ok = (HAL_FLASHEx_Erase(&eraseInit, &pageError) == HAL_OK) && (pageError == 0xFFFFFFFFU);
 
-    for (uint32_t i = 0; ok && i < PARAMS_REGION_SIZE; i += 2U) {
-        uint16_t halfword;
-        /* memcpy, not a cast-and-dereference -- buffer + i isn't
-           guaranteed 2-byte aligned for every i, and this core does not
-           need an unaligned-access fault to prove that assumption
-           wrong. */
-        memcpy(&halfword, buffer + i, sizeof(halfword));
-        ok = HAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD, kPageBase + i, halfword) == HAL_OK;
+    for (uint32_t i = 0; ok && i < len; i += 2U) {
+        ok = HAL_FLASH_Program(FLASH_TYPEPROGRAM_HALFWORD, kPageBase + i, halfwords[i / 2U]) == HAL_OK;
     }
 
     HAL_FLASH_Lock();

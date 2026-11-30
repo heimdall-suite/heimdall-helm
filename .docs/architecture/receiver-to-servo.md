@@ -109,20 +109,21 @@ one place the way an earlier version of this doc described:
   using the exact same "Off produces no output" behavior that already
   exists for a pilot deliberately selecting `Off` — control loops don't
   need any failsafe-awareness of their own for this path.
-- **Passthrough channels: substituted at the output mapping stage
-  instead**, per physical servo slot, each independently configured to
-  either hold its last known value or snap to a fixed configured preset.
-  Deliberate departure from "the mapping stage is the only place that
-  knows enough": a passthrough channel carries no semantic meaning for
-  input mapping to substitute *against* in the first place, and input
-  mapping doesn't even know which physical slot(s) a passthrough channel
-  will eventually land on (`lib/output/`'s own table decides that) — so
-  "what's safe here" is a property of the physical actuator output
-  mapping already owns the assignment for, not of the raw input channel.
-  This does mean output mapping (and, for a control-loop-fed slot, that
-  loop's own output) needs failsafe-awareness after all, unlike the
-  "nothing downstream needs it" framing this section used to have for
-  every path uniformly.
+- **Every output has its own failsafe** (`out<N>.fs`, #66, live),
+  whatever its source, used whenever that source has nothing valid: `0` =
+  hold the last position (default; no pulses until there has been one since boot),
+  `1` = no pulses, `2` = the position in `out<N>.fs_value` (sent
+  from boot; kept inside the slot's min/max on a function output).
+  **A throttle must be `2`, at its idle position.** Without pulses a
+  throttle servo goes limp and stays where it was, so neither hold nor
+  no pulses closes it. The firmware can't tell which output is a throttle,
+  so set it before driving.
+- **The receiver only says *that* the link is lost.** Its own Hold, Custom
+  or No Pulses values are never output. Raw 0 on a channel (an X8R's "No
+  Pulses") counts as failsafe for the outputs and functions using it.
+- **A returning signal has to settle first** (200 ms after the flag clears,
+  `rx.c`), also at boot: an X8R's first frames carry wrong channel values
+  with the flag clear.
 
 The **servo driver** stays failsafe-unaware either way — it doesn't know
 or care whether a value came from passthrough or a control loop, and by
@@ -168,26 +169,12 @@ belongs once in `lib/rx/` as shared internal code, used by `crsf.c` as its
 faster, bit-based detection. The bit-parsing itself stays entirely inside
 `sbus.c` — CRSF has no equivalent, so there's nothing to share there.
 
-Resuming: once RX status returns to `OK`, the mapping stage presumably
-goes back to passing real values through immediately — no separate
-"recovery" state currently planned, but worth confirming once this gets
-built.
-
-**Not yet decided**: the actual failsafe *values* — what mode is safe per
-axis, what a passthrough channel's per-slot preset value should be. Hold-
-last vs. fixed preset is no longer an either/or architecture question
-(above: both exist, configured per physical slot), but which one a given
-slot should actually use, and what the preset value is, is still a real
-per-function, per-boat decision — flagged here as open rather than
-guessed at.
-
 ## Output mapping
 
 Maps named signals — passthrough channels or a control loop's output — to
 physical servo slots. Configurable the same way the input mapping is.
-Also where passthrough failsafe substitution happens (see "Failsafe"
-above) — each physical slot fed by a passthrough channel carries its own
-hold-last-vs-fixed-preset config, independent of every other slot.
+Also where each output's failsafe is applied (see "Failsafe"
+above).
 
 Example table:
 
@@ -232,8 +219,8 @@ slot a signal lands on.
   full 0–2047 → 880–2159, letting extended transmitter endpoints through).
   Channels that want symmetric authority (throttle, rudder, pipe
   adjustment) are passthrough and get their endpoints, subtrim, reverse
-  and expo in the transmitter. Only the slot's failsafe policy and an
-  absolute 500–2500 µs electrical guard apply. min/center/max/reverse
+  and expo in the transmitter. Only the slot's failsafe and an absolute
+  500–2500 µs electrical guard apply. min/center/max/reverse
   (the `out<N>.*` params) only affect function-fed slots, such as Pitch.
 - **Each slot's source is a setting** (`out<N>.src`, #72, reboot-only):
   `0` = off (no pulses: a 0 µs pulse keeps the line low, so a servo goes
@@ -249,7 +236,7 @@ slot a signal lands on.
   function-fed slot may instead declare its own real source range, so
   its value gets scaled correctly rather than silently misread as if it
   were in the RX channel's raw range.
-- A slot's **fixed failsafe value is a literal physical position** in
+- A slot's **failsafe value (`out<N>.fs_value`) is a literal physical position** in
   that slot's own output range, not a source-range value run through the
   normal scale/reverse pipeline — the whole point of a fixed failsafe
   value is "snap to this known-safe physical spot," independent of

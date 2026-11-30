@@ -41,9 +41,38 @@
 static const rx_driver_t *active_driver;
 static QueueHandle_t rx_queue;
 
+/* After a start-up, a lost link or a receiver failsafe, wait this long
+   after the first frame without the failsafe flag before trusting it
+   (#66): an X8R's first frames carry wrong channels with the flag clear
+   (one restart measured: 45ms for CH9-16, 126ms for CH4). Only a new
+   failsafe restarts it, so a weak link can't hold it off forever. */
+#define RX_SETTLE_MS 200
+
+static void rx_settle(RxFrame *frame) {
+    static bool clear;   /* no failsafe since clearSince */
+    static bool settled; /* ...for RX_SETTLE_MS */
+    static TickType_t clearSince;
+
+    if (frame->status == RX_STATUS_FAILSAFE) {
+        clear = settled = false;
+        return;
+    }
+    if (!clear) {
+        clear = true;
+        clearSince = xTaskGetTickCount();
+    }
+    if (!settled && (xTaskGetTickCount() - clearSince) >= pdMS_TO_TICKS(RX_SETTLE_MS)) {
+        settled = true;
+    }
+    if (!settled) {
+        frame->status = RX_STATUS_FAILSAFE;
+    }
+}
+
 void rx_poll(void) {
     RxFrame frame;
     active_driver->poll(&frame);
+    rx_settle(&frame);
     xQueueOverwrite(rx_queue, &frame);
 }
 

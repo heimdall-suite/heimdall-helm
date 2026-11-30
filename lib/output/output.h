@@ -16,11 +16,9 @@
    receiver-to-servo.md's "Servo driver" section already describes.
 
    Also owns, per slot (output.c's own comment for the full reasoning):
-   - failsafe substitution: hold-last vs. a fixed configured preset,
-     for a slot whose source (a passthrough channel, or a control loop)
-     currently has no valid value -- moved here from mapping.c (#34) since
-     this is the stage that actually knows which physical slot(s) a
-     signal lands on.
+   - failsafe (#66): hold, no pulses or a set value (`out<N>.fs`) for any
+     slot whose source (a channel or a function) has no valid value. The
+     receiver's own failsafe values are never used.
    - direction/reverse: some physical servos are mounted such that a
      normal command drives them backwards from what's intended.
    - endpoint/subtrim trim (issue #37): a piecewise min/center/max

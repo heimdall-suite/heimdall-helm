@@ -22,14 +22,9 @@
    split aoa-boat-controller's ConfigFlash uses on H743 (that project's
    kRegionSize), scaled down here since this store currently holds one
    test param, not that project's five real config records. */
-/* Grown 64->256 for issue #39 (output.c's per-slot trim params --
-   35 total params today, needing 148 bytes; 256 keeps a multiple of
-   32 -- H7's stm32h7.c backend requires that for its FLASHWORD program
-   granularity, see that file's own _Static_assert -- with real headroom
-   for whatever gets added next, still trivially smaller than either
-   chip's real physical erase unit (128KB sector on H743, 1KB page on
-   F103, both checked by each backend's own _Static_assert too). */
-#define PARAMS_REGION_SIZE 256U
+/* Grown 256->512 for #66 (73 params, 297 bytes). Keep it a multiple of
+   32 (H7's FLASHWORD). */
+#define PARAMS_REGION_SIZE 512U
 
 /* Reads len bytes starting at offset (0-based into the logical region
    above, not an absolute flash address) into dest. Flash is directly
@@ -41,9 +36,9 @@ void params_backend_read(uint32_t offset, void *dest, uint32_t len);
 
 /* Erases the whole reserved physical region (unavoidably page/sector-
    granular -- see each chip file's own comment for its actual erase
-   unit) and reprograms PARAMS_REGION_SIZE bytes starting from a local
-   read-modify-write buffer with src patched in at offset, preserving
-   every other byte in the region.
+   unit) and programs `len` bytes of src at its start. The rest of the
+   region is left erased. src must be readable up to the next multiple
+   of 32 bytes (H7 programs whole FLASHWORDs).
 
    Returns false, and leaves flash in whatever state the failing HAL call
    left it, if EITHER the erase or any individual program call reports
@@ -57,6 +52,6 @@ void params_backend_read(uint32_t offset, void *dest, uint32_t len);
    flashing" bug there (flash left in a bad state by an earlier silent
    failure). Every backend implementation must check every one of these
    calls. */
-bool params_backend_write(uint32_t offset, void const *src, uint32_t len);
+bool params_backend_write(uint32_t const *src, uint32_t len);
 
 #endif /* HELM_PARAMS_BACKEND_H */
