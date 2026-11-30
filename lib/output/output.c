@@ -35,9 +35,11 @@
 #define OUTPUT_SRC_CHANNEL_FIRST 1U
 #define OUTPUT_SRC_CHANNEL_LAST RX_MAX_CHANNELS
 #define OUTPUT_SRC_PITCH 32U
+#define OUTPUT_SRC_TEST 33U /* bench-only (#79), unknown to normal builds */
 #if HELM_FEATURE_PARAMS_PERSIST
 _Static_assert(OUTPUT_SRC_OFF == PARAM_SRC_OFF && OUTPUT_SRC_CHANNEL_FIRST == PARAM_SRC_CHANNEL_FIRST &&
-                   OUTPUT_SRC_CHANNEL_LAST == PARAM_SRC_CHANNEL_LAST && OUTPUT_SRC_PITCH == PARAM_SRC_PITCH,
+                   OUTPUT_SRC_CHANNEL_LAST == PARAM_SRC_CHANNEL_LAST && OUTPUT_SRC_PITCH == PARAM_SRC_PITCH &&
+                   OUTPUT_SRC_TEST == PARAM_SRC_TEST,
                "output.c's source encoding must match params.h's PARAM_SRC_*");
 #endif
 
@@ -299,7 +301,10 @@ static void load_slot_src(void) {
 #if HELM_FEATURE_PARAMS_PERSIST
         param_get_u32(param_output_src_id(i), &value);
 #endif
-        bool const known = value == OUTPUT_SRC_OFF || value == OUTPUT_SRC_PITCH || src_is_channel((uint8_t)value);
+        bool known = value == OUTPUT_SRC_OFF || value == OUTPUT_SRC_PITCH || src_is_channel((uint8_t)value);
+#if HELM_FEATURE_TEST_FUNCTION
+        known = known || value == OUTPUT_SRC_TEST;
+#endif
         slotSrc[i] = (known && value <= 0xFFU) ? (uint8_t)value : OUTPUT_SRC_OFF;
     }
 }
@@ -503,6 +508,11 @@ static void output_task(void *arg) {
             if (slotSrc[i] == OUTPUT_SRC_PITCH) {
                 sourceValid = control.pitchActive;
                 rawValue = control.pitchOutput;
+#if HELM_FEATURE_TEST_FUNCTION
+            } else if (slotSrc[i] == OUTPUT_SRC_TEST) {
+                sourceValid = control.testActive;
+                rawValue = control.testOutput;
+#endif
             } else if (src_is_channel(slotSrc[i])) {
                 sourceValid = (mapping.status == RX_STATUS_OK);
                 rawValue = mapping.channels[slotSrc[i] - OUTPUT_SRC_CHANNEL_FIRST];
@@ -561,5 +571,10 @@ bool output_slot_info(uint8_t slot, OutputSlotInfo *out) {
     out->isPassthrough = src_is_channel(src);
     out->channelIndex = out->isPassthrough ? (uint8_t)(src - OUTPUT_SRC_CHANNEL_FIRST) : 0U;
     out->function = out->isPassthrough ? NULL : (src == OUTPUT_SRC_PITCH ? "pitch" : "off");
+#if HELM_FEATURE_TEST_FUNCTION
+    if (src == OUTPUT_SRC_TEST) {
+        out->function = "test";
+    }
+#endif
     return true;
 }

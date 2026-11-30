@@ -108,6 +108,11 @@ static void diag_control(void) {
              frame.status == RX_STATUS_OK ? "OK" : "FAILSAFE", frame.pitchActive ? "yes" : "no",
              frame.pitchOutput);
     shell_print(line);
+#if HELM_FEATURE_TEST_FUNCTION
+    snprintf(line, sizeof(line), "control: test_active=%s test_output=%u\r\n", frame.testActive ? "yes" : "no",
+             frame.testOutput);
+    shell_print(line);
+#endif
 }
 
 /* Deliberately never yields or blocks -- see diag_wedge()'s comment

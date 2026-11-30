@@ -134,4 +134,9 @@
    same as every other pin/count fact carried over from that project. */
 #define HELM_SERVO_COUNT 8
 
+/* Bench-only Test function (#79). Only [env:matek_h743_test] turns it on. */
+#ifndef HELM_FEATURE_TEST_FUNCTION
+#define HELM_FEATURE_TEST_FUNCTION 0
+#endif
+
 #endif /* HELM_BOARD_FEATURES_H */

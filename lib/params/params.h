@@ -143,6 +143,7 @@ typedef enum {
 #define PARAM_SRC_CHANNEL_LAST 16U
 #define PARAM_SRC_FUNCTION_BASE 32U
 #define PARAM_SRC_PITCH 32U
+#define PARAM_SRC_TEST 33U /* bench-only (#79); value stays reserved in every build */
 
 /* Function-input channel params (`pitch.mode.ch`, ...): 1..16 = CH1..CH16,
    0 = not assigned (the function then behaves as in failsafe). */
