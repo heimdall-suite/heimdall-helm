@@ -119,6 +119,12 @@ static uint8_t sbusCaptureBuf[SBUS_UART_FRAME_LEN];
 static uint8_t sbusLatestFrame[SBUS_UART_FRAME_LEN];
 static volatile bool sbusFrameReady = false;
 
+static TaskHandle_t sbusRxTask;
+
+void board_sbus_uart_set_rx_task(TaskHandle_t task) {
+    sbusRxTask = task;
+}
+
 /* Re-arms one capture: up to SBUS_UART_FRAME_LEN bytes, stopping early on
    an idle-line gap. Called after every completed or discarded capture --
    HAL_UARTEx_ReceiveToIdle_DMA is one-shot, it doesn't auto-continue.
@@ -149,6 +155,11 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t size) {
     if (size == SBUS_UART_FRAME_LEN) {
         memcpy(sbusLatestFrame, sbusCaptureBuf, SBUS_UART_FRAME_LEN);
         sbusFrameReady = true;
+        if (sbusRxTask != NULL) {
+            BaseType_t higherPriorityTaskWoken = pdFALSE;
+            vTaskNotifyGiveFromISR(sbusRxTask, &higherPriorityTaskWoken);
+            portYIELD_FROM_ISR(higherPriorityTaskWoken);
+        }
     }
     /* A short capture (idle fired early) is silently dropped -- see
        board_sbus_uart_take_frame()'s own header comment in board.h for

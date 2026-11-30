@@ -154,6 +154,9 @@ static void sbus_poll(RxFrame *out) {
 static const rx_driver_t driver = {
     .init = sbus_init,
     .poll = sbus_poll,
+#if HELM_HAS_SBUS_UART
+    .set_wake_task = board_sbus_uart_set_rx_task,
+#endif
 };
 
 const rx_driver_t *rx_sbus_driver(void) {

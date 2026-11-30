@@ -70,6 +70,10 @@ void board_sbus_uart_init(void);
    state machine of its own. */
 bool board_sbus_uart_take_frame(uint8_t out[SBUS_UART_FRAME_LEN]);
 
+/* Registers the task to notify when a complete frame has been captured
+   (#78). The frame is still pulled with board_sbus_uart_take_frame(). */
+void board_sbus_uart_set_rx_task(TaskHandle_t task);
+
 /* S.Port UART -- UART7/PE8 (silk-labeled "TX7" on this board), single-
    wire half-duplex, register-level LL driver, no HAL_UART_HandleTypeDef
    involved for this peripheral at all. Ported from aoa-boat-controller's
