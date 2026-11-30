@@ -18,8 +18,7 @@
 
 /* Real per-servo physical units (issue #31): standard hobby PWM servo
    range, microseconds, ready to write into servo.c's own timer CCR
-   registers with no further conversion -- servo.c's own SERVO_PWM_
-   SAFE_CENTER_US matches OUTPUT_SERVO_CENTER_US here deliberately.
+   registers with no further conversion.
    Replaces the placeholder raw-tick-like convention every output range
    used before this issue (output.h's own comment already flagged this
    as deferred to #31). */
@@ -311,10 +310,8 @@ static QueueHandle_t output_queue;
    out, NOT the pre-scale raw source value (#36's own original
    implementation) -- "hold" means "repeat the last real physical
    position," which only the post-scale value actually represents once
-   slots have their own real endpoints. Seeded to each slot's own
-   outputCenter at start (output_start()), same "safe centered default
-   until a real value exists" reasoning mapping.c's own failsafe setpoint
-   uses. */
+   slots have their own real endpoints. 0 (no pulses) until the slot has
+   had a valid value since boot (#80). */
 static uint16_t lastGoodValue[HELM_SERVO_COUNT];
 
 /* Piecewise linear scale (issue #37): sourceMin->outputMin,
@@ -373,8 +370,7 @@ static uint16_t passthrough_us(uint16_t raw) {
 
 /* Issue #47 backstop: min/max are the slot's physical travel limits, and
    trim is runtime-settable (CLI/S.Port, #39/#42) -- a center set outside
-   [min, max] must not be able to command over-travel, neither through
-   scaling nor through OUTPUT_FAILSAFE_HOLD's boot-time center seed.
+   [min, max] must not be able to command over-travel through scaling.
    Order-agnostic in case min > max was set. */
 static uint16_t clamp_to_travel(const OutputSlotTrim *trim, uint16_t value) {
     uint16_t const lo = trim->min < trim->max ? trim->min : trim->max;
@@ -537,9 +533,10 @@ void output_start(void) {
     OutputFrame initial = {0};
     initial.status = RX_STATUS_FAILSAFE;
     for (uint8_t i = 0; i < HELM_SERVO_COUNT; i++) {
-        lastGoodValue[i] = src_is_channel(slotSrc[i])
-                               ? passthrough_us(RX_CHANNEL_RAW_CENTER)
-                               : clamp_to_travel(&slotTrim[i], slotTrim[i].center);
+        /* No pulses until this slot has had a real value since boot
+           (#80): a HOLD slot has nothing to hold yet, and centre is half
+           throttle on a one-way ESC. A FIXED slot still gets its value. */
+        lastGoodValue[i] = 0U;
         initial.servos[i] = resolve_slot(i, false, 0);
     }
     xQueueOverwrite(output_queue, &initial);
