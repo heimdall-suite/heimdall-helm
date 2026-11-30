@@ -21,8 +21,7 @@
    frame-lost/failsafe bits, and layering RxTimeoutWatchdog underneath
    them as a backstop -- see .docs/architecture/receiver-to-servo.md's
    Failsafe section. Boards without a confirmed wiring yet (afroflight32,
-   nexus_xr) fall back to the fixed-test-data stub every driver used to be
-   before this issue, unchanged.
+   nexus_xr) get a stub that always reports FAILSAFE.
 
    Byte-level layout and the 11-bit channel unpacking are a direct port of
    this project's sibling aoa-boat-controller's lib/Sbus/H743/
@@ -138,15 +137,15 @@ static void sbus_poll(RxFrame *out) {
 #else /* !HELM_HAS_SBUS_UART */
 
 /* No confirmed SBUS UART wiring on this board yet -- see
-   board_features.h's own comment on HELM_HAS_SBUS_UART. Same fixed-test-
-   data stub every RX driver was before issue #8, so the #7 pipeline stays
-   bench-verifiable here unchanged. */
+   board_features.h's own comment on HELM_HAS_SBUS_UART. FAILSAFE, never
+   OK: with no receiver, OK would send made-up channel values to the
+   servos. */
 static void sbus_init(void) {
 }
 
 static void sbus_poll(RxFrame *out) {
     *out = (RxFrame){0};
-    out->status = RX_STATUS_OK;
+    out->status = RX_STATUS_FAILSAFE;
 }
 
 #endif /* HELM_HAS_SBUS_UART */

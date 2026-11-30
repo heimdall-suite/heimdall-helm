@@ -124,8 +124,7 @@
 /* HELM_HAS_SBUS_UART: no confirmed SBUS UART wiring on this board yet --
    see the #8 kickoff notes (which UART/pin isn't decided here, unlike
    matek_h743's bench-confirmed USART6/PC7). Not blocking: lib/rx/sbus.c
-   falls back to its fixed-test-data stub when this is 0, same behavior
-   the #7 pipeline was already bench-verified against on this board. */
+   falls back to a stub that always reports FAILSAFE when this is 0. */
 #define HELM_HAS_SBUS_UART 0
 
 /* HELM_HAS_SPORT_UART: no ported S.Port UART transport on this board --

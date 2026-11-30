@@ -15,7 +15,7 @@ multi-target build approach):
 ## Feature / board matrix
 
 Which subsystem is real (compiled with a bench-confirmed driver, not the
-fixed-test-data/stub fallback) on which board. Badge color: green =
+stub fallback) on which board. Badge color: green =
 closed issue, bench-verified on real hardware; yellow = code merged to
 `main` but the issue stays open pending bench-verification (this
 project's convention — see repo root README's Status section); blue =
