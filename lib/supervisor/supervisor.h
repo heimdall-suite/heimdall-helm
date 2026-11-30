@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "board_features.h"
 #include "FreeRTOS.h"
 #include "queue.h"
 
@@ -40,7 +41,7 @@
 
 /* Fixed upper bound on registered modules -- same fixed-size-table
    reasoning as SUPERVISOR_MAX_VALUE_BYTES. */
-#define SUPERVISOR_MAX_MODULES 8
+#define SUPERVISOR_MAX_MODULES HELM_SUPERVISOR_MAX_MODULES /* per board, board_features.h */
 
 typedef int SupervisorHandle;
 #define SUPERVISOR_INVALID_HANDLE (-1)
@@ -56,11 +57,10 @@ typedef int SupervisorHandle;
    - `max_period_ticks`: how long the module has after this call (or its
      last supervisor_kick()) before it's treated as wedged.
 
-   Returns a handle to pass to supervisor_kick(), or
-   SUPERVISOR_INVALID_HANDLE if the table is full or fallback_size is too
-   large -- callers should treat either as a build-time-visible
-   configuration bug (raise the relevant cap above), not a runtime
-   condition to recover from. */
+   Returns a handle to pass to supervisor_kick(). A full table or a too
+   large fallback_size is a configuration bug (raise the relevant cap
+   above) and stops in Error_Handler(): an unsupervised module must never
+   pass silently (#80). */
 SupervisorHandle supervisor_register(const char *name, QueueHandle_t output_queue,
                                       const void *fallback_value, size_t fallback_size,
                                       TickType_t max_period_ticks);
@@ -69,6 +69,13 @@ SupervisorHandle supervisor_register(const char *name, QueueHandle_t output_queu
    not it produced fresh output this pass. A no-op on an invalid
    handle. */
 void supervisor_kick(SupervisorHandle handle);
+
+/* Marks a registered module as one whose wedge must reset the MCU (#80):
+   while it is past its period, the supervisor stops feeding the IWDG.
+   For a module at the end of the chain, whose fallback value nothing
+   reads -- servo, which would otherwise leave every output frozen at its
+   last pulse. No effect on boards without HELM_HAS_IWDG. */
+void supervisor_set_reset_on_wedge(SupervisorHandle handle);
 
 /* Starts the supervisor task. Call once from main(), after board_init()
    and before any module that will register with it -- unconditional,

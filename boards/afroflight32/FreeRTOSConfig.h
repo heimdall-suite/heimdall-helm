@@ -52,6 +52,7 @@
 #define INCLUDE_xTaskGetSchedulerState 1
 #define INCLUDE_xTaskGetCurrentTaskHandle 1
 #define INCLUDE_uxTaskGetStackHighWaterMark 1
+#define INCLUDE_xTaskGetHandle 1 /* `diag wedge <task>` (#80) */
 
 /* Cortex-M3 port handlers: same renaming trick as the H743 config -- see
    that file's comment. SysTick_Handler is NOT renamed; src/main.c
