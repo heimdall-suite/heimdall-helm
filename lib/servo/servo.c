@@ -200,12 +200,8 @@ static void enable_gpio_port_clock(GPIO_TypeDef *port) {
 }
 
 /* The real timer clock this specific instance runs at, right now, on
-   this specific chip -- NOT a compile-time constant on matek_h743:
-   board.c's own system_clock_config() picks PLLN based on a runtime
-   silicon-revision check (Rev V: 480MHz sysclk -> 240MHz APB1 timer
-   clock; older: 400MHz sysclk -> 200MHz), so the real value can only be
-   known at runtime, not assumed at compile time. HAL_RCC_GetPCLK1Freq()
-   reflects whichever revision this exact chip actually is; the *2 is
+   this specific chip -- read from the clock tree on matek_h743 (200MHz,
+   board.c). The *2 is
    this project's own clock config's APB1 prescaler (RCC_APB1_DIV2,
    board.c), which per the standard STM32 rule doubles the TIMER clock
    specifically (not the peripheral bus clock reported by
