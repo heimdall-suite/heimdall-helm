@@ -45,7 +45,9 @@ control-loop math (PID/attitude hold) is still future work. Confirm further arch
 user before building those out.
 
 Build: `pio run -e <matek_h743|afroflight32|nexus_xr>` (from repo root;
-`nexus_xr` fails intentionally). No lint/test commands yet.
+`nexus_xr` fails intentionally). `python scripts/ci_check.py` runs what CI
+runs: all three builds plus size and stack limits (`.docs/ci.md`). No
+lint/test commands yet.
 
 ## Layout
 
