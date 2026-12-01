@@ -78,7 +78,8 @@ static void mapping_task(void *arg) {
        supervisor_register()'s header comment: concurrent module tasks
        registering after the scheduler starts is exactly the race its
        critical section protects against. */
-    MappingFrame fallback = {0};
+    /* Static: afroflight32's 384-byte stack had 4 bytes left (#91). */
+    static MappingFrame fallback;
     fallback.status = RX_STATUS_FAILSAFE;
     fallback.pitchMode = PITCH_MODE_OFF;
     fallback.pitchTarget = RX_CHANNEL_RAW_CENTER;
