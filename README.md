@@ -133,8 +133,8 @@ original stub) has real logic end to end on both buildable boards, not
 just plumbing — each stage its own FreeRTOS task/queue, registered with
 a module-liveness supervisor whose lifecycle/fault-isolation model is
 now actually designed and implemented, not just sketched (see
-[.docs/architecture/module-architecture.md](.docs/architecture/module-architecture.md);
-only the exact numeric priority tiers remain open). On `matek_h743`, the
+[.docs/architecture/module-architecture.md](.docs/architecture/module-architecture.md)).
+On `matek_h743`, the
 RX stage's SBUS driver does real UART/DMA decode rather than returning
 fixed test data: USART6/PC7, DMA with idle-line detection, the STM32H7
 hardware RX-invert bit instead of an external inverter — bench-verified
