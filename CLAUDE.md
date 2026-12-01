@@ -46,8 +46,8 @@ user before building those out.
 
 Build: `pio run -e <matek_h743|afroflight32|nexus_xr>` (from repo root;
 `nexus_xr` fails intentionally). `python scripts/ci_check.py` runs what CI
-runs: all three builds plus size and stack limits (`.docs/ci.md`). No
-lint/test commands yet.
+runs: all three builds plus size and stack limits (`.docs/ci.md`).
+Tests on the PC: `python scripts/run_tests.py` (gcc).
 
 ## Layout
 
