@@ -115,6 +115,10 @@
                                           sport_encode_gps_coord()'s own comment */
 #define SPORT_GPS_ALT_DATA_ID 0x0820  /* FSSP_DATAID_GPS_ALT -- centimeters */
 #define SPORT_SPEED_DATA_ID 0x0830    /* FSSP_DATAID_SPEED -- knots * 1000 */
+/* T2 ("Tmp2" on the radio). S.Port has no ID for satellites. Plain
+   count; AoA packed fix and quality into the same ID, but no radio script
+   reads it (#63). */
+#define SPORT_GPS_SATS_DATA_ID 0x0410
 
 /* How to turn a telemetry.h field's raw physical-unit value (volts,
    amps, degrees, meters, m/s -- see each TELEM_FIELD_* comment) into
@@ -140,9 +144,8 @@ typedef enum {
    below does the same. TELEM_FIELD_GPS_LATITUDE/_LONGITUDE deliberately
    share SPORT_LATLONG_DATA_ID -- that's the real FrSky protocol shape
    (one ID, alternating meaning), not a mistake; sport_encode_value()
-   below is what tells them apart. TELEM_FIELD_GPS_SATELLITES has no
-   entry here -- no native S.Port slot exists for it (telemetry.h's own
-   comment), CLI diag only. */
+   below is what tells them apart. TELEM_FIELD_GPS_SATELLITES is
+   sent without a fix too, the others aren't. */
 static const struct {
     TelemetryField field;
     uint16_t dataId;
@@ -161,6 +164,7 @@ static const struct {
     {TELEM_FIELD_GPS_LONGITUDE, SPORT_LATLONG_DATA_ID, SPORT_ENCODE_GPS_LON},
     {TELEM_FIELD_GPS_ALTITUDE, SPORT_GPS_ALT_DATA_ID, SPORT_ENCODE_ALT_CM},
     {TELEM_FIELD_GPS_SPEED, SPORT_SPEED_DATA_ID, SPORT_ENCODE_SPEED_KNOTS_X1000},
+    {TELEM_FIELD_GPS_SATELLITES, SPORT_GPS_SATS_DATA_ID, SPORT_ENCODE_RAW},
 #endif
 };
 #define SPORT_FIELD_COUNT (sizeof(sport_fields) / sizeof(sport_fields[0]))
@@ -447,10 +451,9 @@ void sport_get_push_counters(uint32_t *applied, uint32_t *rejected) {
     *rejected = sportPushRejectedCount;
 }
 
-/* Round-robin index into sport_fields[] -- advances exactly once per poll
-   addressed to us, regardless of whether that poll's chosen field ends
-   up sending a frame (see below), so one persistently FAILED field can't
-   starve the rotation by getting re-picked every time. */
+/* Round-robin index into sport_fields[]. A FAILED field is passed over for
+   the next valid one within the same poll: the poll addresses the whole
+   device, and the receiver polls a device that stays silent less often. */
 static uint8_t sportFieldIndex;
 
 static void sport_task(void *arg) {
@@ -466,17 +469,17 @@ static void sport_task(void *arg) {
         while (board_sport_uart_available()) {
             uint8_t const b = board_sport_uart_read_byte();
             if (sport_receive_byte(b)) {
-                uint8_t const fieldIndex = sportFieldIndex;
-                sportFieldIndex = (uint8_t)((sportFieldIndex + 1) % SPORT_FIELD_COUNT);
-
                 TelemetryEntry entry;
-                telemetry_get(sport_fields[fieldIndex].field, &entry);
+                uint8_t fieldIndex;
+                uint8_t tried = 0;
+                do {
+                    fieldIndex = sportFieldIndex;
+                    sportFieldIndex = (uint8_t)((sportFieldIndex + 1) % SPORT_FIELD_COUNT);
+                    telemetry_get(sport_fields[fieldIndex].field, &entry);
+                } while (entry.status == TELEM_STATUS_FAILED && ++tried < SPORT_FIELD_COUNT);
 
-                /* Skip this poll's response entirely rather than send a
-                   fabricated value -- a real device not answering every
-                   single poll is normal S.Port behavior, unlike lying
-                   about a field's value would be (baro.h's own comment
-                   on this same discipline). */
+                /* Nothing valid at all: stay silent rather than send a
+                   made-up value. */
                 if (entry.status != TELEM_STATUS_FAILED) {
                     int32_t const wireValue = sport_encode_value(sport_fields[fieldIndex].encode, entry.value);
                     uint8_t frame[SPORT_MAX_STUFFED_BYTES];
