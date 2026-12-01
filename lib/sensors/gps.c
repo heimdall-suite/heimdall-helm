@@ -313,7 +313,8 @@ void gps_get_latest(GpsFix *out) {
     xQueuePeek(gps_queue, out, 0);
 }
 
-void gps_get_counters(uint32_t *bytesReceived, uint32_t *validSentences) {
+void gps_get_counters(uint32_t *bytesReceived, uint32_t *validSentences, uint32_t *bytesDropped) {
+    *bytesDropped = board_gps_uart_dropped();
     *bytesReceived = bytesReceivedCount;
     *validSentences = validSentenceCount;
 }

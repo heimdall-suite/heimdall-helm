@@ -59,6 +59,6 @@ void gps_get_latest(GpsFix *out);
    only ever update from a GGA/RMC sentence that's already counted here
    first). Lets `diag gps` answer "is the GPS module talking at all" on
    a bench with no sky view to ever produce a real fix. */
-void gps_get_counters(uint32_t *bytesReceived, uint32_t *validSentences);
+void gps_get_counters(uint32_t *bytesReceived, uint32_t *validSentences, uint32_t *bytesDropped);
 
 #endif /* HELM_GPS_H */

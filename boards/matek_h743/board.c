@@ -806,11 +806,13 @@ uint16_t board_battery_adc_read_curr_raw(void) {
    initialized/has its RXNE armed at a time, so there's no concurrent-
    writer risk between USART2_IRQHandler()/USART3_IRQHandler() below. */
 
-#define GPS_UART_RING_SIZE 128
+/* 115200 baud is 1150 bytes per 100 ms (GPS_TASK_PERIOD_MS). */
+#define GPS_UART_RING_SIZE 2048
 
 static volatile uint8_t gpsRxBuf[GPS_UART_RING_SIZE];
-static volatile uint8_t gpsRxHead;
-static volatile uint8_t gpsRxTail;
+static volatile uint16_t gpsRxHead;
+static volatile uint16_t gpsRxTail;
+static volatile uint32_t gpsRxDropped;
 
 /* Common tail end of both ports' init -- HAL_UART_Init purely to reach a
    correctly-configured peripheral (real baud-rate math against the
@@ -905,27 +907,30 @@ bool board_gps_uart_init(uint8_t portIndex) {
     }
 }
 
+uint32_t board_gps_uart_dropped(void) {
+    return gpsRxDropped;
+}
+
 bool board_gps_uart_available(void) {
     return gpsRxHead != gpsRxTail;
 }
 
 uint8_t board_gps_uart_read_byte(void) {
     uint8_t const b = gpsRxBuf[gpsRxTail];
-    gpsRxTail = (uint8_t)((gpsRxTail + 1) % GPS_UART_RING_SIZE);
+    gpsRxTail = (uint16_t)((gpsRxTail + 1) % GPS_UART_RING_SIZE);
     return b;
 }
 
-/* A full buffer drops the byte rather than overwriting unread data --
-   same choice board_sport_uart's own ring buffer makes; gps.c's task
-   drains this every GPS_TASK_PERIOD_MS, comfortably faster than 128
-   bytes could fill at 115200 baud's realistic NMEA sentence rate (a
-   full GGA+RMC pair is well under 128 bytes). Shared by both ports
-   below -- see this section's own top comment for why that's safe. */
+/* A full buffer drops the byte rather than overwriting unread data. Shared
+   by both ports below -- see this section's own top comment for why that's
+   safe. */
 static void gps_ring_push(uint8_t b) {
-    uint8_t const nextHead = (uint8_t)((gpsRxHead + 1) % GPS_UART_RING_SIZE);
+    uint16_t const nextHead = (uint16_t)((gpsRxHead + 1) % GPS_UART_RING_SIZE);
     if (nextHead != gpsRxTail) {
         gpsRxBuf[gpsRxHead] = b;
         gpsRxHead = nextHead;
+    } else {
+        gpsRxDropped++;
     }
 }
 
