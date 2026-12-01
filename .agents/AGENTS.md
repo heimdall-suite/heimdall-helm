@@ -32,7 +32,7 @@ explicitly listed in `lib_extra_dirs`). `boards/<target>/board.c` only
 decides which driver instances a board wires up.
 
 `pio run -e <target>` builds each env individually from repo root (no
-lint/test commands yet). `matek_h743` is now flashed/bench-verified on
+lint/test commands yet; CI and its size/stack limits: `.docs/ci.md`). `matek_h743` is now flashed/bench-verified on
 real hardware: `pio run -e matek_h743 -t upload` goes out over its ROM
 USB DFU bootloader (dfu-util) — no ST-Link/CubeProgrammer involved, and
 none is used for any target in this project. Once firmware with
