@@ -490,7 +490,9 @@ static void sport_task(void *arg) {
 
 void sport_start(void) {
     TaskHandle_t task;
-    xTaskCreate(sport_task, "sport", configMINIMAL_STACK_SIZE, NULL, TASK_PRIO_LINK, &task);
+    /* Twice the minimum: a pushed setting is saved from this task, and
+       erasing the flash goes deep (#91). */
+    xTaskCreate(sport_task, "sport", configMINIMAL_STACK_SIZE * 2, NULL, TASK_PRIO_LINK, &task);
 
     /* Must be registered before board_sport_uart_init() enables RXNE --
        otherwise a poll byte could arrive before the ISR has a task to
