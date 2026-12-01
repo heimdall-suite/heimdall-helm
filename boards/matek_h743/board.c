@@ -8,8 +8,8 @@
    uses; implicit declarations are a build error now (platformio.ini). */
 extern void Error_Handler(void);
 
-/* Clock tree: 8MHz HSE, PLL1 -> 480MHz (REV_ID_V silicon) or 400MHz
-   (older silicon), HCLK = sysclk/2, APB1-4 = HCLK/2.
+/* Clock tree: 8MHz HSE, PLL1 -> 400MHz, HCLK = sysclk/2, APB1-4 =
+   HCLK/2, on every silicon revision: the most VOS1 allows (#95).
 
    Ported from aoa-boat-controller's src/H743/clock_config.cpp
    (SystemClock_Config() override for devebox_h743vitx's own template,
@@ -20,10 +20,8 @@ extern void Error_Handler(void);
      firmware targets for this exact board (ArduPilot's MatekH743/
      hwdef.dat: OSCILLATOR_HZ 8000000; Betaflight's top-level Makefile:
      HSE_VALUE ?= 8000000).
-   - Silicon-revision-gated 480MHz/400MHz split, FLASH_LATENCY_2, and the
-     HSI48+CRS USB clock approach: all Betaflight's real, working values
-     for this MCU family (STM32H743/H750/H757), not independently derived.
-   - The PLL M/N/P divider values themselves (M=1, N=60 or 50, P=1) ARE
+   - HSI48+CRS for USB: Betaflight's values for this MCU family.
+   - The PLL M/N/P divider values themselves (M=1, N=50, P=1) ARE
      this project's own arithmetic for an 8MHz input -- not sourced from a
      working reference. Bench-confirmed on aoa-boat-controller's H743 unit
      (HAL_RCC_GetSysClockFreq() read back correctly, per its decisions.md),
@@ -31,10 +29,10 @@ extern void Error_Handler(void);
 static void system_clock_config(void) {
     HAL_PWREx_ConfigSupply(PWR_LDO_SUPPLY);
 
-    bool const isRevV = (HAL_GetREVID() == REV_ID_V);
-
-    __HAL_PWR_VOLTAGESCALING_CONFIG(isRevV ? PWR_REGULATOR_VOLTAGE_SCALE0
-                                            : PWR_REGULATOR_VOLTAGE_SCALE1);
+    /* The voltage macro writes to SYSCFG, which is off after reset: the
+       write is lost without this (#95). */
+    __HAL_RCC_SYSCFG_CLK_ENABLE();
+    __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
     while (!__HAL_PWR_GET_FLAG(PWR_FLAG_VOSRDY)) {
         /* wait for the regulator to settle at the new voltage scale */
     }
@@ -47,7 +45,7 @@ static void system_clock_config(void) {
     oscInit.PLL.PLLState = RCC_PLL_ON;
     oscInit.PLL.PLLSource = RCC_PLLSOURCE_HSE;
     oscInit.PLL.PLLM = 1;
-    oscInit.PLL.PLLN = isRevV ? 60 : 50;
+    oscInit.PLL.PLLN = 50;
     oscInit.PLL.PLLP = 1;
     oscInit.PLL.PLLQ = 2;
     oscInit.PLL.PLLR = 2;
@@ -569,10 +567,8 @@ void board_imu_spi_init(void) {
        the reset value of RCC_D2CCIP1R_SPI123SEL -- confirmed against
        this project's own copy of stm32h7xx_hal_rcc_ex.h; nothing in
        system_clock_config() overrides it, so this is the actual clock
-       feeding SPI1 today). PLL1Q = VCO/PLLQ = 480MHz/2 = 240MHz on
-       Rev.V silicon (60/1 N/M) or 400MHz/2 = 200MHz on older silicon
-       (50/1 N/M) -- see system_clock_config()'s own PLL comment.
-       BaudRatePrescaler /256 lands at ~940kHz/~781kHz respectively --
+       feeding SPI1 today). PLL1Q = VCO/PLLQ = 400MHz/2 = 200MHz.
+       BaudRatePrescaler /256 lands at ~781kHz --
        this project's own arithmetic (not sourced from a working
        reference the way the register map below is), picked to land
        comfortably under the ICM42688P's real 24MHz SPI max for a first
@@ -632,12 +628,9 @@ void board_imu_spi_read_regs(uint8_t startReg, uint8_t *buf, uint8_t len) {
    D2PCLK1 (APB1, confirmed against this project's own copy of
    stm32h7xx_hal_rcc_ex.h: RCC_I2C123CLKSOURCE_D2PCLK1 is the reset
    value, so nothing in system_clock_config() needs to override it),
-   which is 120MHz on Rev.V silicon (PCLK1 = HCLK/2 = 240MHz/2) or 100MHz
-   on older silicon (200MHz/2) -- same isRevV split system_clock_config()
-   already makes for the PLL. Results: 0x20F91940 (120MHz) /
-   0x20C71435 (100MHz), both for 400kHz with no extra digital filter
+   which is 100MHz (PCLK1 = HCLK/2 = 200MHz/2). Result: 0x20C71435 for
+   400kHz with no extra digital filter
    (dfcoeff=0, matching Betaflight's own AnalogFilter-only default). */
-#define I2C2_TIMING_120MHZ_400KHZ 0x20F91940U
 #define I2C2_TIMING_100MHZ_400KHZ 0x20C71435U
 
 static I2C_HandleTypeDef baroI2c;
@@ -659,10 +652,8 @@ void board_i2c2_init(void) {
     gpioInit.Alternate = GPIO_AF4_I2C2;
     HAL_GPIO_Init(GPIOB, &gpioInit);
 
-    bool const isRevV = (HAL_GetREVID() == REV_ID_V);
-
     baroI2c.Instance = I2C2;
-    baroI2c.Init.Timing = isRevV ? I2C2_TIMING_120MHZ_400KHZ : I2C2_TIMING_100MHZ_400KHZ;
+    baroI2c.Init.Timing = I2C2_TIMING_100MHZ_400KHZ;
     baroI2c.Init.OwnAddress1 = 0;
     baroI2c.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
     baroI2c.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
