@@ -182,7 +182,8 @@ that firmware (stored sensors + `aoamon.lua`) reads Helm correctly:
 | `0x5106` | baro pressure, whole Pa |
 | `0x5102`-`0x5105`, `0x5107` | unused on purpose -- that radio setup reads its own meaning into them |
 
-Native IDs in use: `0x0400` (T1, baro temp), `0x0210` (VFAS), `0x0200`
+Native IDs in use: `0x0400` (T1, baro temp), `0x0410` (T2, GPS satellites,
+sent without a fix too), `0x0210` (VFAS), `0x0200`
 (current), `0x0800`/`0x0820`/`0x0830` (GPS lat-lon/alt/speed). Pick any
 new DIY ID against #63 first -- a collision shows up on the radio as a
 plausible-looking wrong value, not an error. The `aoa-boat-controller` `aoamon.lua`-style

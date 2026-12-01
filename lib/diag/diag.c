@@ -308,12 +308,12 @@ static void diag_sport(void) {
    talking at all" on a bench with no sky view to ever produce a real
    fix (gps_lat/etc. in `diag telemetry` stay FAILED regardless). */
 static void diag_gps(void) {
-    uint32_t bytesReceived, validSentences;
-    gps_get_counters(&bytesReceived, &validSentences);
+    uint32_t bytesReceived, validSentences, bytesDropped;
+    gps_get_counters(&bytesReceived, &validSentences, &bytesDropped);
 
-    char line[64];
-    snprintf(line, sizeof(line), "gps: bytes=%lu valid_sentences=%lu\r\n", (unsigned long)bytesReceived,
-             (unsigned long)validSentences);
+    char line[96];
+    snprintf(line, sizeof(line), "gps: bytes=%lu valid_sentences=%lu dropped=%lu\r\n", (unsigned long)bytesReceived,
+             (unsigned long)validSentences, (unsigned long)bytesDropped);
     shell_print(line);
 }
 #endif

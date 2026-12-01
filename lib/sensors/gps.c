@@ -32,10 +32,15 @@
 /* NMEA sentences are <=82 chars per spec (NMEA 0183 4.10) -- some margin
    for modules that exceed it slightly. */
 #define GPS_LINE_MAX_LEN 96
+
+/* No GGA for this long: unplugged, unpowered or a dead link. The last fix
+   must not stay OK then. Modules send GGA at 1 Hz or faster. */
+#define GPS_SILENT_MS 2500
 #define GPS_MAX_FIELDS 20
 
 static QueueHandle_t gps_queue;
 static GpsFix latestFix;
+static TickType_t lastGgaTick;
 
 static char lineBuf[GPS_LINE_MAX_LEN];
 static uint8_t lineLen;
@@ -114,6 +119,11 @@ static uint8_t split_fields(char *sentence, char *fields[], uint8_t maxFields) {
    lat/lon field -- a module can emit GGA before it has resolved a
    position at all) means FAILED, never a stale/zeroed OK. */
 static void parse_gga(char *fields[]) {
+    /* Before the fix check: "3 satellites, no fix yet" is worth seeing. */
+    latestFix.satellites = (uint8_t)strtoul(fields[7], NULL, 10);
+    latestFix.alive = true;
+    lastGgaTick = xTaskGetTickCount();
+
     uint32_t const fixQuality = strtoul(fields[6], NULL, 10);
     if (fixQuality == 0 || fields[2][0] == '\0' || fields[4][0] == '\0') {
         latestFix.status = SENSOR_STATUS_FAILED;
@@ -122,7 +132,6 @@ static void parse_gga(char *fields[]) {
 
     latestFix.latitude_deg = nmea_to_decimal_degrees(fields[2], fields[3][0]);
     latestFix.longitude_deg = nmea_to_decimal_degrees(fields[4], fields[5][0]);
-    latestFix.satellites = (uint8_t)strtoul(fields[7], NULL, 10);
     latestFix.altitude_m = (float)strtod(fields[9], NULL);
     latestFix.status = SENSOR_STATUS_OK;
 }
@@ -275,6 +284,11 @@ static void gps_task(void *arg) {
             }
         }
 
+        if (latestFix.alive && xTaskGetTickCount() - lastGgaTick > pdMS_TO_TICKS(GPS_SILENT_MS)) {
+            latestFix.alive = false;
+            latestFix.status = SENSOR_STATUS_FAILED;
+        }
+
         xQueueOverwrite(gps_queue, &latestFix);
         supervisor_kick(handle);
     }
@@ -299,7 +313,8 @@ void gps_get_latest(GpsFix *out) {
     xQueuePeek(gps_queue, out, 0);
 }
 
-void gps_get_counters(uint32_t *bytesReceived, uint32_t *validSentences) {
+void gps_get_counters(uint32_t *bytesReceived, uint32_t *validSentences, uint32_t *bytesDropped) {
+    *bytesDropped = board_gps_uart_dropped();
     *bytesReceived = bytesReceivedCount;
     *validSentences = validSentenceCount;
 }

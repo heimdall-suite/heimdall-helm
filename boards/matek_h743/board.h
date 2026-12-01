@@ -276,5 +276,6 @@ uint16_t board_battery_adc_read_curr_raw(void);
 bool board_gps_uart_init(uint8_t portIndex);
 bool board_gps_uart_available(void);
 uint8_t board_gps_uart_read_byte(void);
+uint32_t board_gps_uart_dropped(void); /* bytes lost to a full ring, or 0 */
 
 #endif /* HELM_BOARD_MATEK_H743_H */

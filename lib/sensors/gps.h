@@ -1,6 +1,7 @@
 #ifndef HELM_GPS_H
 #define HELM_GPS_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "sensors.h"
 
@@ -38,7 +39,9 @@ typedef struct {
     float altitude_m;    /* MSL altitude, meters -- only meaningful when status is OK */
     float speed_mps;     /* ground speed, m/s -- only meaningful when status is OK, and
                              only ever set from a valid RMC sentence (see gps.c) */
-    uint8_t satellites;  /* satellites used in fix -- only meaningful when status is OK */
+    uint8_t satellites;  /* as reported by GGA, also while there is no fix -- only
+                             meaningful while alive is true */
+    bool alive;          /* GGA is arriving; says nothing about whether there is a fix */
     SensorStatus status; /* driven by GGA's own fix-quality field -- RMC only contributes
                              speed_mps on top, it never sets status itself (see gps.c) */
 } GpsFix;
@@ -56,6 +59,6 @@ void gps_get_latest(GpsFix *out);
    only ever update from a GGA/RMC sentence that's already counted here
    first). Lets `diag gps` answer "is the GPS module talking at all" on
    a bench with no sky view to ever produce a real fix. */
-void gps_get_counters(uint32_t *bytesReceived, uint32_t *validSentences);
+void gps_get_counters(uint32_t *bytesReceived, uint32_t *validSentences, uint32_t *bytesDropped);
 
 #endif /* HELM_GPS_H */

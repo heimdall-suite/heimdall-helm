@@ -111,7 +111,8 @@ static void telemetry_gather_task(void *arg) {
         telemetry_set(TELEM_FIELD_GPS_LONGITUDE, gpsFix.longitude_deg, gpsStatus);
         telemetry_set(TELEM_FIELD_GPS_ALTITUDE, gpsFix.altitude_m, gpsStatus);
         telemetry_set(TELEM_FIELD_GPS_SPEED, gpsFix.speed_mps, gpsStatus);
-        telemetry_set(TELEM_FIELD_GPS_SATELLITES, (float)gpsFix.satellites, gpsStatus);
+        telemetry_set(TELEM_FIELD_GPS_SATELLITES, (float)gpsFix.satellites,
+                      gpsFix.alive ? TELEM_STATUS_OK : TELEM_STATUS_FAILED);
 #endif
 
         /* Issue #63 -- same per-mode reinterpretation aoa-boat-controller's

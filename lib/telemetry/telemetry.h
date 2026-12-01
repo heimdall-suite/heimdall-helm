@@ -61,9 +61,7 @@ typedef enum {
     TELEM_FIELD_GPS_LONGITUDE,  /* decimal degrees, +E/-W */
     TELEM_FIELD_GPS_ALTITUDE,   /* MSL altitude, meters */
     TELEM_FIELD_GPS_SPEED,      /* ground speed, m/s */
-    TELEM_FIELD_GPS_SATELLITES, /* satellites used in fix -- CLI diag only, no
-                                    native S.Port slot exists for this (sport.c's
-                                    own comment), not sent over the air */
+    TELEM_FIELD_GPS_SATELLITES, /* OK whenever GPS is talking, fix or not */
 
     /* Issue #63 -- mapping stage's pitch mode/target (mapping_get_latest()),
        always present (no sensor behind it). Exists for sport.c's
