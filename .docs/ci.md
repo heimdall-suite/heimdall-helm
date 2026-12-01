@@ -13,6 +13,11 @@ path:
 - **Stack frames:** a limit per function in our own code (not ST's HAL).
   Functions that run only at startup or on a large stack are named
   exceptions with their own ceiling.
+- **Stack per task** (#91): the worst call chain plus what a task switch
+  saves, against the task's stack, HAL and C library included
+  (`scripts/stack_check.py`). At least 16 bytes must be left: FreeRTOS takes
+  a write to the last 16 as an overflow. Function pointers are listed by
+  hand, and an unlisted one fails.
 - **Firmware:** each run keeps the `.bin` and `.elf` files. Never flash
   `matek_h743_test` onto a board that goes in a boat.
 
@@ -21,10 +26,11 @@ the PR's own commit, so `cfg info` names a real one.
 
 ## What a green check doesn't say
 
-- **Not that a task's stack is enough.** A frame is one function; the check
-  doesn't add up what it calls. It would not have caught the overflow in
-  #75, where `imu_task` itself used 144 bytes. Measure the high-water mark
-  on the board.
+- **Not what interrupts need.** They run on the main stack, which isn't
+  checked.
+- **Not that the stack figures are exact.** They are a worst case, usually
+  above what the board measures. A wrong list of function pointers can make
+  them too low, so measure the high-water mark on the board all the same.
 - **Nothing about timing, pins or signals.** That takes the bench.
 
 ## Versions

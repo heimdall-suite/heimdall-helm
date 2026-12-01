@@ -15,6 +15,8 @@ import shutil
 import subprocess
 import sys
 
+import stack_check
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # Highest allowed share of RAM and flash, percent. afroflight32's RAM is
@@ -46,8 +48,9 @@ SIZE = re.compile(r"^(RAM|Flash):.*\(used (\d+) bytes from (\d+) bytes\)", re.M)
 def build(env, project, out, stack):
     e = dict(os.environ, PLATFORMIO_BUILD_DIR=str(out), PYTHONUTF8="1")
     if stack:
-        # Only writes .su files next to the objects; same code.
-        e["PLATFORMIO_BUILD_FLAGS"] = "-fstack-usage"
+        # For the stack checks. Writes .su files next to the objects, and
+        # keeps relocations in the .elf; the code is the same.
+        e["PLATFORMIO_BUILD_FLAGS"] = "-fstack-usage -Wl,--emit-relocs"
     r = subprocess.run(["pio", "run", "-e", env, "-d", str(project)], env=e, text=True,
                        encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT)
@@ -79,6 +82,7 @@ def main():
 
     failures = []
     rows = ["| Board | RAM | Flash | Largest frames |", "|---|---|---|---|"]
+    chains = ["| Board | Task | Bytes left | Stack | Worst chain |", "|---|---|---|---|---|"]
     # Old objects would leave .su files of code that no longer exists. Only
     # the two folders made here, whatever --out points at.
     for sub in ("head", "base"):
@@ -118,7 +122,12 @@ def main():
         cells.append(", ".join(f"`{f}` {s}" for _, f, s, _ in top))
         rows.append(f"| {env} | " + " | ".join(cells) + " |")
 
-    report = "\n".join(["## Size and stack", "", *rows, ""]
+        tasks, problems, _ = stack_check.check(env, args.out / "head" / env)
+        failures += [f"{env}: {p}" for p in problems]
+        chains += [f"| {env} | `{name}` | {left} | {stack} | {' > '.join(chain)} |"
+                   for left, name, stack, chain in tasks]
+
+    report = "\n".join(["## Size and stack", "", *rows, "", *chains, ""]
                        + [f"- **FAILED** {f}" for f in failures]
                        + ([] if failures else ["All within limits."])) + "\n"
     print(report)
