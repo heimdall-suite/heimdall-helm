@@ -33,6 +33,9 @@
 #define P_NUM(n, def, lo, hi, u, fl)                                                                 \
     {.name = (n), .type = PARAM_TYPE_U32, .defaultValue = (def), .min = (lo), .max = (hi),            \
      .choices = NULL, .kind = PARAM_KIND_NUMBER, .unit = (u), .flags = (fl)}
+#define P_INT(n, def, lo, hi, u, fl)                                                                 \
+    {.name = (n), .type = PARAM_TYPE_I32, .defaultValue = (uint32_t)(def), .min = (uint32_t)(lo),     \
+     .max = (uint32_t)(hi), .choices = NULL, .kind = PARAM_KIND_NUMBER, .unit = (u), .flags = (fl)}
 #define P_BOOL(n, def, fl)                                                                           \
     {.name = (n), .type = PARAM_TYPE_U32, .defaultValue = (def), .min = 0U, .max = 1U,                \
      .choices = NULL, .kind = PARAM_KIND_BOOL, .unit = PARAM_UNIT_NONE, .flags = (fl)}
@@ -263,6 +266,15 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_FS_VALUE(5),
     P_FS_VALUE(6),
     P_FS_VALUE(7),
+
+    /* Issue #75 */
+    P_ENUM("imu.mount", 0U, "0=0,1=90,2=180,3=270", PARAM_FLAG_REBOOT),
+    P_INT("imu.gyro.x", 0, -20000, 20000, PARAM_UNIT_MDPS, PARAM_FLAG_REBOOT),
+    P_INT("imu.gyro.y", 0, -20000, 20000, PARAM_UNIT_MDPS, PARAM_FLAG_REBOOT),
+    P_INT("imu.gyro.z", 0, -20000, 20000, PARAM_UNIT_MDPS, PARAM_FLAG_REBOOT),
+    P_INT("imu.level.pitch", 0, -3000, 3000, PARAM_UNIT_CDEG, PARAM_FLAG_REBOOT),
+    P_INT("imu.level.roll", 0, -3000, 3000, PARAM_UNIT_CDEG, PARAM_FLAG_REBOOT),
+    P_BOOL("imu.calibrated", 0U, PARAM_FLAG_REBOOT),
 };
 
 /* magic+version+CRC-validated record, same convention as
@@ -384,16 +396,26 @@ bool param_get_u32(ParamId id, uint32_t *outValue) {
     return true;
 }
 
-bool param_set_u32(ParamId id, uint32_t value) {
-    if (id >= PARAM_COUNT) {
+static void swap_values(ParamId first, uint32_t *values, uint16_t count) {
+    for (uint16_t i = 0; i < count; i++) {
+        uint32_t const previous = s_cache[first + i];
+        s_cache[first + i] = values[i];
+        values[i] = previous;
+    }
+}
+
+#define PARAM_SET_RANGE_MAX 8U
+
+bool param_set_range(ParamId first, uint32_t const *values, uint16_t count) {
+    uint32_t swap[PARAM_SET_RANGE_MAX];
+    if (count > PARAM_SET_RANGE_MAX || (uint32_t)first + count > PARAM_COUNT) {
         return false;
     }
-
     if (!write_begin()) {
         return false;
     }
-    uint32_t const previous = s_cache[id];
-    s_cache[id] = value;
+    memcpy(swap, values, count * sizeof(swap[0]));
+    swap_values(first, swap, count);
 
     /* Whole record, every write (params.c's layout comment above). */
     uint8_t *const record = (uint8_t *)s_record;
@@ -410,10 +432,14 @@ bool param_set_u32(ParamId id, uint32_t value) {
            in-RAM value claiming success (params_backend_write()'s own
            comment: this is the exact failure mode issue #32 exists to
            close off). */
-        s_cache[id] = previous;
+        swap_values(first, swap, count);
     }
     s_writing = false;
     return ok;
+}
+
+bool param_set_u32(ParamId id, uint32_t value) {
+    return param_set_range(id, &value, 1U);
 }
 
 /* Walks a "0=SBUS,1=CRSF" choices string for `value` -- only the
@@ -446,6 +472,10 @@ ParamResult param_value_allowed(ParamId id, uint32_t value) {
     ParamDef const *def = &g_paramDefs[id];
     switch ((ParamKind)def->kind) {
     case PARAM_KIND_NUMBER:
+        if (def->type == PARAM_TYPE_I32) {
+            return ((int32_t)value < (int32_t)def->min || (int32_t)value > (int32_t)def->max) ? PARAM_ERR_RANGE
+                                                                                              : PARAM_OK;
+        }
         return (value < def->min || value > def->max) ? PARAM_ERR_RANGE : PARAM_OK;
     case PARAM_KIND_BOOL:
         return value > 1U ? PARAM_ERR_BOOL : PARAM_OK;

@@ -22,6 +22,9 @@
 #if HELM_FEATURE_PARAMS_PERSIST
 #include "output.h"
 #include "params.h"
+#if HELM_HAS_IMU
+#include "imu.h"
+#endif
 #endif
 
 #if defined(STM32H7)
@@ -70,15 +73,23 @@ static void cmd_dfu(const char *args) {
 /* `param` command handler: list/show/set over the generic persisted-
    param store (issue #32). A real operational command, not a bench-only
    diagnostic (see .docs/cli.md's "Adding a command" section), so it
-   lives here directly rather than as a lib/diag subcommand. Only
-   PARAM_TYPE_U32 exists today (params.h) -- the %lu formatting/strtoul
-   parsing below is correct for every param except the 4 `.port` fields
+   lives here directly rather than as a lib/diag subcommand. param_format()
+   and param_apply() handle the two types (params.h), for every param except the 4 `.port` fields
    issue #54 added, which this file special-cases by ParamId (letter
    encoding, param_id_is_port_field() below) rather than by a second
    ParamType -- see params.h's own PARAM_PORT_UNSET comment for why the
    store itself still only ever sees a raw index. A real second
    ParamType would still need proper per-type dispatch here, not just a
    wider printf. */
+static char const *param_format(ParamId id, uint32_t value, char *buf, size_t len) {
+    if (g_paramDefs[id].type == PARAM_TYPE_I32) {
+        snprintf(buf, len, "%ld", (long)(int32_t)value);
+    } else {
+        snprintf(buf, len, "%lu", (unsigned long)value);
+    }
+    return buf;
+}
+
 static void param_print_value(ParamId id) {
     uint32_t value = 0;
     param_get_u32(id, &value); /* id always in range here -- every call site below already checked */
@@ -100,7 +111,8 @@ static void param_print_value(ParamId id) {
         return;
     }
 
-    snprintf(line, sizeof(line), "%s = %lu\r\n", g_paramDefs[id].name, (unsigned long)value);
+    char num[16];
+    snprintf(line, sizeof(line), "%s = %s\r\n", g_paramDefs[id].name, param_format(id, value, num, sizeof(num)));
     shell_print(line);
 }
 
@@ -154,12 +166,16 @@ static ParamResult param_apply(ParamId id, char const *valueStr) {
 
     /* Strict parse -- strtoul alone silently turned "abc" into 0. */
     char *end = NULL;
-    uint32_t const value = (uint32_t)strtoul(valueStr, &end, 0);
-    if (end == valueStr || *end != '\0' || valueStr[0] == '-') {
+    bool const isSigned = g_paramDefs[id].type == PARAM_TYPE_I32;
+    uint32_t const value =
+        isSigned ? (uint32_t)strtol(valueStr, &end, 0) : (uint32_t)strtoul(valueStr, &end, 0);
+    if (end == valueStr || *end != '\0' || (!isSigned && valueStr[0] == '-')) {
         return PARAM_ERR_FORMAT;
     }
     return param_set_checked(id, value);
 }
+
+static char const *const kUnitNames[] = {"", "us", "mdps", "cdeg"}; /* ParamUnit */
 
 /* Human-readable detail for a rejection, from the param's own metadata
    -- the `cfg` side sends the same facts as fields (`min`/`max`) instead. */
@@ -167,8 +183,10 @@ static void param_print_reject_detail(ParamId id, ParamResult result) {
     ParamDef const *def = &g_paramDefs[id];
     char detail[48];
     if (result == PARAM_ERR_RANGE) {
-        snprintf(detail, sizeof(detail), " (%lu-%lu%s)", (unsigned long)def->min, (unsigned long)def->max,
-                 def->unit == PARAM_UNIT_US ? "us" : "");
+        char lo[16];
+        char hi[16];
+        snprintf(detail, sizeof(detail), " (%s..%s%s)", param_format(id, def->min, lo, sizeof(lo)),
+                 param_format(id, def->max, hi, sizeof(hi)), kUnitNames[def->unit]);
         shell_print(detail);
     } else if (result == PARAM_ERR_CHOICE) {
         shell_print(" (");
@@ -250,13 +268,17 @@ static void json_kv_str(char const *key, char const *value) {
     shell_print("\"");
 }
 
-static void json_kv_u32(char const *key, uint32_t value) {
-    char num[16];
-    snprintf(num, sizeof(num), "%lu", (unsigned long)value);
+static void json_kv_raw(char const *key, char const *num) {
     shell_print(",\"");
     shell_print(key);
     shell_print("\":");
     shell_print(num);
+}
+
+static void json_kv_u32(char const *key, uint32_t value) {
+    char num[16];
+    snprintf(num, sizeof(num), "%lu", (unsigned long)value);
+    json_kv_raw(key, num);
 }
 
 /* A param's value as JSON: a string ("c"/"none") for ports, a number
@@ -270,7 +292,8 @@ static void json_kv_param_value(char const *key, ParamId id, uint32_t value) {
         json_kv_str(key, value == PARAM_PORT_UNSET ? "none" : letter);
         return;
     }
-    json_kv_u32(key, value);
+    char num[16];
+    json_kv_raw(key, param_format(id, value, num, sizeof(num)));
 }
 
 /* "0=SBUS,1=CRSF" -> ,"choices":[[0,"SBUS"],[1,"CRSF"]] */
@@ -311,15 +334,15 @@ static void cfg_print_param(ParamId id) {
     json_kv_param_value("value", id, value);
     json_kv_param_value("default", id, def->defaultValue);
     if (def->kind == PARAM_KIND_NUMBER) {
-        json_kv_u32("min", def->min);
-        json_kv_u32("max", def->max);
+        json_kv_param_value("min", id, def->min);
+        json_kv_param_value("max", id, def->max);
     } else if (def->kind == PARAM_KIND_ENUM) {
         json_kv_choices(def->choices);
     } else if (def->kind == PARAM_KIND_PORT) {
         json_kv_str("transport", param_port_field_transport(id) == PARAM_PORT_TRANSPORT_I2C ? "i2c" : "uart");
     }
-    if (def->unit == PARAM_UNIT_US) {
-        json_kv_str("unit", "us");
+    if (def->unit != PARAM_UNIT_NONE) {
+        json_kv_str("unit", kUnitNames[def->unit]);
     }
     json_kv_str("apply", (def->flags & PARAM_FLAG_REBOOT) ? "reboot" : "live");
     if (def->flags & PARAM_FLAG_HIDDEN) {
@@ -424,8 +447,8 @@ static void cmd_cfg(const char *args) {
             /* The limits the value broke, so the client can say so
                without a second lookup. CHOICE needs nothing extra: the
                choices are already in `cfg params`. */
-            json_kv_u32("min", g_paramDefs[id].min);
-            json_kv_u32("max", g_paramDefs[id].max);
+            json_kv_param_value("min", (ParamId)id, g_paramDefs[id].min);
+            json_kv_param_value("max", (ParamId)id, g_paramDefs[id].max);
         }
         uint32_t value = 0;
         param_get_u32((ParamId)id, &value);
@@ -448,6 +471,20 @@ static void cmd_reboot(const char *args) {
     vTaskDelay(pdMS_TO_TICKS(100));
     NVIC_SystemReset();
 }
+
+#if HELM_FEATURE_PARAMS_PERSIST && HELM_HAS_IMU
+/* `imu calibrate` (#75): boat still and level. Blocks ~2 s. */
+static void cmd_imu(const char *args) {
+    if (strcmp(args, "calibrate") != 0) {
+        shell_print("usage: imu calibrate (boat still and level)\r\n");
+        return;
+    }
+    shell_print("calibrating, keep still...\r\n");
+    shell_print("imu calibrate: ");
+    shell_print(imu_calibrate_result_name(imu_calibrate()));
+    shell_print("\r\n");
+}
+#endif
 
 /* `diag` command handler: forwards to lib/diag's own dispatch --
    `pipeline`/`wedge` and any future bench-only diagnostic live there,
@@ -492,6 +529,11 @@ static void cli_task(void *arg) {
     }
     if (!shell_register("cfg", "machine-readable (JSON lines) for the configurator -- see .docs/cli.md", cmd_cfg)) {
         shell_print("WARNING: command table full, \"cfg\" NOT registered\r\n");
+    }
+#endif
+#if HELM_FEATURE_PARAMS_PERSIST && HELM_HAS_IMU
+    if (!shell_register("imu", "imu calibrate -- gyro bias + level, boat still and level", cmd_imu)) {
+        shell_print("WARNING: command table full, \"imu\" NOT registered\r\n");
     }
 #endif
     if (!shell_register("reboot", "reset the board (applies reboot-only params)", cmd_reboot)) {

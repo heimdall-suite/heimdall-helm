@@ -1,6 +1,8 @@
 #ifndef HELM_IMU_H
 #define HELM_IMU_H
 
+#include <stdbool.h>
+
 #include "sensors.h"
 
 /* First concrete sensor built on sensors.h's shared status (issue #14's
@@ -23,11 +25,36 @@
    whose chip init failed, or one still on the pre-#26/#27 stub.c
    placeholder, always reports SENSOR_STATUS_FAILED here, never a
    stale/zeroed sample dressed up as OK. */
+
+/* Axes of a sample: the boat's own, not the chip's (#75). Gyro positive:
+   roll right, bow up, turn right. Accel is specific force: at rest and
+   level it reads (0, 0, -1) g, and bow up makes forward positive. */
+enum { IMU_FORWARD, IMU_RIGHT, IMU_DOWN };
+
 typedef struct {
-    float accel_g[3];  /* X/Y/Z, g -- only meaningful when status is OK */
-    float gyro_dps[3]; /* X/Y/Z, deg/s -- only meaningful when status is OK */
+    float accel_g[3];  /* g -- only meaningful when status is OK */
+    float gyro_dps[3]; /* deg/s, bias removed -- only meaningful when status is OK */
     SensorStatus status;
+    bool calibrated; /* `imu calibrate` has been run on this board */
 } ImuSample;
+
+typedef enum {
+    IMU_CALIBRATE_OK,
+    IMU_CALIBRATE_MOVING,
+    IMU_CALIBRATE_TILTED, /* more than 30 deg from upright */
+    IMU_CALIBRATE_NO_DATA,
+    IMU_CALIBRATE_BAD_READING, /* a bias or gravity no working chip has */
+    IMU_CALIBRATE_NOT_SAVED,
+} ImuCalibrateResult;
+
+/* Measures gyro bias and level together, saves and applies them. Blocks
+   the calling task for about 2 s. The boat must be still and level. */
+ImuCalibrateResult imu_calibrate(void);
+char const *imu_calibrate_result_name(ImuCalibrateResult result);
+
+/* Whether the bias in use was measured since boot (else the saved one). */
+bool imu_bias_measured(void);
+void imu_get_bias(float bias_dps[3]);
 
 void imu_start(void);
 void imu_get_latest(ImuSample *out);
