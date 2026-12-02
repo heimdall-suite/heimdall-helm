@@ -20,8 +20,9 @@
    output routing. MAPPING_CH_DEFAULT_* are the fallbacks for a board
    without a param store and match params.c's defaults (CH9 mode
    3-position switch, CH12 target slider: the bench transmitter setup
-   #34 first hardcoded). An unassigned or out-of-range channel leaves the
-   function in its failsafe state (mode OFF, target centered). */
+   #34 first hardcoded). No mode channel means OFF, so the target passes
+   through. No target channel leaves Pitch without a value: its output's
+   own failsafe applies (#99). */
 #define MAPPING_CH_NONE 0U
 #define MAPPING_CH_DEFAULT_PITCH_MODE 9U
 #define MAPPING_CH_DEFAULT_PITCH_TARGET 12U
@@ -101,17 +102,18 @@ static void mapping_task(void *arg) {
 
         /* Raw 0 on an assigned channel is the receiver's "no pulses", and
            is seen for a moment when a link returns (#66). Never live. */
-        out.pitchValid = in.status == RX_STATUS_OK &&
-                         (pitchModeCh == MAPPING_CH_NONE || in.channels[pitchModeCh - 1U] != 0U) &&
-                         (pitchTargetCh == MAPPING_CH_NONE || in.channels[pitchTargetCh - 1U] != 0U);
+        out.pitchValid = in.status == RX_STATUS_OK && pitchTargetCh != MAPPING_CH_NONE &&
+                         in.channels[pitchTargetCh - 1U] != 0U &&
+                         (pitchModeCh == MAPPING_CH_NONE || in.channels[pitchModeCh - 1U] != 0U);
 
-        if (!out.pitchValid || pitchModeCh == MAPPING_CH_NONE || pitchTargetCh == MAPPING_CH_NONE) {
+        if (!out.pitchValid) {
             /* Mode/target function failsafe substitution -- this stage's
                own job (mapping.h's header comment), unlike passthrough. */
             out.pitchMode = PITCH_MODE_OFF;
             out.pitchTarget = RX_CHANNEL_RAW_CENTER;
         } else {
-            out.pitchMode = pitch_mode_from_raw(in.channels[pitchModeCh - 1U]);
+            out.pitchMode =
+                pitchModeCh == MAPPING_CH_NONE ? PITCH_MODE_OFF : pitch_mode_from_raw(in.channels[pitchModeCh - 1U]);
             out.pitchTarget = in.channels[pitchTargetCh - 1U];
         }
 

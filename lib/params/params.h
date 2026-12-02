@@ -164,7 +164,8 @@ typedef enum {
 #define PARAM_SRC_TEST 33U /* bench-only (#79); value stays reserved in every build */
 
 /* Function-input channel params (`pitch.mode.ch`, ...): 1..16 = CH1..CH16,
-   0 = not assigned (the function then behaves as in failsafe). */
+   0 = not assigned. Pitch without a mode channel runs OFF; without a
+   target channel its output's failsafe applies (#99). */
 #define PARAM_CH_NONE 0U
 
 static inline ParamId param_output_src_id(uint8_t slot) {
