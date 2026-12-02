@@ -12,55 +12,37 @@
 #include "board.h"
 #endif
 
-/* SBUS driver: real UART/DMA decode (issue #8) on boards with a confirmed
-   SBUS UART wiring (HELM_HAS_SBUS_UART, board_features.h), fed from
-   board_sbus_uart_take_frame() (board.c owns the actual UART/pin/DMA --
-   see that header's own comment for the pin/inverter/DMA provenance on
-   matek_h743, the only board with one so far). This file owns everything
-   protocol-level: frame validation, the bit-unpacking math, the explicit
-   frame-lost/failsafe bits, and layering RxTimeoutWatchdog underneath
-   them as a backstop -- see .docs/architecture/receiver-to-servo.md's
-   Failsafe section. Boards without a confirmed wiring yet (afroflight32,
-   nexus_xr) get a stub that always reports FAILSAFE.
+/* SBUS driver (#8). board.c owns the UART, pin and DMA and hands over
+   whole frames (board_sbus_uart_take_frame()); this file validates them,
+   unpacks the channels, reads the frame-lost and failsafe bits, and keeps
+   a timeout underneath as a backstop
+   (.docs/architecture/receiver-to-servo.md, Failsafe). Boards without SBUS
+   wiring get a stub that always reports FAILSAFE.
 
-   Byte-level layout and the 11-bit channel unpacking are a direct port of
-   this project's sibling aoa-boat-controller's lib/Sbus/H743/
-   SbusReceiver.cpp (bench-confirmed working on this same physical
-   receiver wiring), which itself mirrors bolderflight/sbus
-   (github.com/bolderflight/sbus) -- fiddly bit-packing with a proven
-   reference, not re-derived here. One deliberate difference: that
-   version's byte-by-byte resync state machine (looking for a footer-then-
-   header pair to realign after any dropped byte) isn't ported, because it
-   solves a problem this driver doesn't have -- board_sbus_uart_take_frame()
-   already only ever hands over a capture that starts right after a real
-   idle-line gap, so a short/misaligned capture is simply discarded
-   (header/footer check below) and the next one is already realigned, no
-   persistent resync state needed. "Fast SBUS" (alternate footer byte/baud
-   variant) isn't handled, same as that reference. */
+   Channel unpacking is from aoa-boat-controller's SbusReceiver, which
+   follows bolderflight/sbus. Unlike it there's no byte-by-byte resync: a
+   frame only arrives after a real idle gap, so a misaligned one is just
+   dropped. "Fast SBUS" isn't handled. */
 
 #if HELM_HAS_SBUS_UART
 
 #define SBUS_HEADER_BYTE 0x0FU
 #define SBUS_FOOTER_BYTE 0x00U
 
-/* Bits within the 24th (flags) byte -- ch17/ch18 (bits 0/1) aren't part of
-   RxFrame's 16-channel contract (rx.h) and are intentionally dropped. */
+/* Flags byte. ch17/ch18 (bits 0/1) aren't part of RxFrame. */
 #define SBUS_FLAG_BIT_FRAME_LOST 0x04U
 #define SBUS_FLAG_BIT_FAILSAFE 0x08U
 
-/* SBUS's own nominal frame period is 14ms (this driver doesn't handle
-   "Fast SBUS" 7ms mode, see above) -- 3x that, same "a few missed periods,
-   not one" margin rx.c's own supervisor timeout already uses for its
-   placeholder period, before the backstop watchdog (not the frame's own
-   failsafe bit) declares the link dead. */
+/* 14 ms frames; three missed ones declare the link dead even without
+   the failsafe bit. */
 #define SBUS_FRAME_PERIOD_MS 14
 #define SBUS_TIMEOUT_MS (SBUS_FRAME_PERIOD_MS * 3)
 
 static RxTimeoutWatchdog timeout_watchdog;
 static RxFrame latest;
 
-/* b[0]=header, b[1..22]=16 channels x 11 bits packed LSB-first, b[23]=flags,
-   b[24]=footer -- ported unchanged from aoa-boat-controller's decode(). */
+/* b[0] header, b[1..22] 16 channels of 11 bits LSB-first, b[23] flags,
+   b[24] footer. */
 static void sbus_decode(const uint8_t *b) {
     latest.channels[0] = (uint16_t)(b[1] | ((b[2] << 8) & 0x07FF));
     latest.channels[1] = (uint16_t)((b[2] >> 3) | ((b[3] << 5) & 0x07FF));
@@ -81,11 +63,8 @@ static void sbus_decode(const uint8_t *b) {
 }
 
 static void sbus_init(void) {
-    /* No frame has ever arrived yet -- default to FAILSAFE (RX_STATUS_OK
-       is enum value 0, so this must be set explicitly rather than relying
-       on latest's static zero-init). rx_timeout_init() below still seeds
-       a startup grace period (SBUS_TIMEOUT_MS to receive a first real
-       frame) rather than the backstop tripping instantly at boot. */
+    /* FAILSAFE until a frame arrives (OK is 0, so it must be set). The
+       timeout starts now, giving the receiver SBUS_TIMEOUT_MS to start. */
     latest = (RxFrame){0};
     latest.status = RX_STATUS_FAILSAFE;
 
@@ -100,11 +79,8 @@ static void sbus_poll(RxFrame *out) {
         raw[SBUS_UART_FRAME_LEN - 1] == SBUS_FOOTER_BYTE) {
         sbus_decode(raw);
 
-        /* Any well-formed frame -- failsafe bit or not -- proves the
-           receiver-to-FC link itself is alive, so it resets the backstop
-           regardless of what the fast-path status ends up being below. A
-           cut wire or crashed receiver is the only way no more well-
-           formed frames arrive at all, bit or no bit. */
+        /* Any well-formed frame, failsafe bit or not, shows the wire and
+           receiver are alive. */
         rx_timeout_note_valid_frame(&timeout_watchdog);
 
         bool const frameLost = (raw[23] & SBUS_FLAG_BIT_FRAME_LOST) != 0;
@@ -115,19 +91,14 @@ static void sbus_poll(RxFrame *out) {
         }
         latest.status = failsafe ? RX_STATUS_FAILSAFE : RX_STATUS_OK;
     }
-    /* No new capture, or an invalid/misaligned one: channels and status
-       are left exactly as they were -- "hold last known value" is just
-       what not writing anything already looks like, per
-       .docs/architecture/receiver-to-servo.md's Failsafe section. */
+    /* No new frame, or a bad one: keep the last channels and status. */
 
-    /* Backstop: overrides the fast path above if nothing well-formed has
-       arrived for SBUS_TIMEOUT_MS, regardless of what the last frame's
-       own bit said. */
+    /* Backstop: nothing well-formed for SBUS_TIMEOUT_MS means FAILSAFE,
+       whatever the last frame said. */
     if (rx_timeout_has_expired(&timeout_watchdog)) {
         latest.status = RX_STATUS_FAILSAFE;
     }
 
-    /* Diagnostic only, per rx.h's own contract on these two fields. */
     latest.last_frame_age_ms =
         (xTaskGetTickCount() - timeout_watchdog.last_valid_frame_tick) * portTICK_PERIOD_MS;
 
@@ -136,10 +107,8 @@ static void sbus_poll(RxFrame *out) {
 
 #else /* !HELM_HAS_SBUS_UART */
 
-/* No confirmed SBUS UART wiring on this board yet -- see
-   board_features.h's own comment on HELM_HAS_SBUS_UART. FAILSAFE, never
-   OK: with no receiver, OK would send made-up channel values to the
-   servos. */
+/* No SBUS wiring on this board: FAILSAFE, never OK, or the servos
+   would get made-up values. */
 static void sbus_init(void) {
 }
 

@@ -6,9 +6,10 @@ path:
 
     python scripts/ci_check.py
 
-- **Tests** (#49): `python scripts/run_tests.py`, needs gcc. Plain C tests in
-  `tests/` of code without FreeRTOS and HAL. Linux (CI) adds the address and
-  undefined-behavior sanitizers.
+- **Tests** (#107): `python scripts/run_tests.py`, needs gcc. Plain C tests
+  in `tests/`, run on the PC. `tests/stubs/` stands in for FreeRTOS and a
+  board, so code that only uses those is tested unchanged. Linux (CI) adds
+  the address and undefined-behavior sanitizers.
 - **Build:** `matek_h743`, `matek_h743_test` and `afroflight32`. Not
   `nexus_xr`, which fails on purpose.
 - **RAM and flash:** a ceiling per board. The change against the base is in

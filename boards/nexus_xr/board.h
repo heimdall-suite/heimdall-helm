@@ -1,19 +1,22 @@
 #ifndef HELM_BOARD_NEXUS_XR_H
 #define HELM_BOARD_NEXUS_XR_H
 
+#include <stdint.h>
+
 #define HELM_BOARD_NAME "nexus_xr"
 
-/* STM32F722RET6, ICM42688P IMU, SPL06-001 baro, W25N02KVZEIR blackbox
-   flash, 9-pin servo header, 3x independent UART (Port A/B/C), XR variant
-   adds an onboard dual-SX1281 ExpressLRS receiver on its own UART5. See
-   aoa-boat-controller's docs/nexus-xr-exploration.md for the full
-   writeup -- explicitly speculative research, never bench-verified.
+/* RadioMaster Nexus-XR: STM32F722RET6, ICM42688P IMU, SPL06-001 baro,
+   W25N02KVZEIR flash, 9-pin servo header, ports A/B/C, and on the XR an
+   ExpressLRS receiver (two SX1281) on UART5.
 
-   NOT YET BUILDABLE: no board on the bench, no confirmed HSE crystal
-   value, no confirmed pin map beyond the spec-sheet-inferred servo/UART
-   layout in that doc. board.c intentionally #errors -- do not fill in
-   guessed values here, confirm against real hardware or an actual
-   schematic first. */
+   Not buildable yet: board.c #errors until the board is on the bench.
+   Pins, timers, DMA and buses come from Rotorflight's
+   RDMS-NEXUS_XR.config, the board's own reference design. The HSE crystal
+   is in no config and has to be confirmed on the board. */
 void board_init(void);
+
+/* Why the chip last restarted (#101). Same as the other boards. */
+const char *board_reset_cause(void);
+uint32_t board_reset_flags(void);
 
 #endif /* HELM_BOARD_NEXUS_XR_H */

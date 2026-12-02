@@ -8,7 +8,7 @@ multi-target build approach):
 
 | Target | MCU | Core/FPU | RAM / Flash | Status |
 |---|---|---|---|---|
-| `matek_h743` | STM32H743VIT6 | Cortex-M7, double-precision FPU | 512KB / 2MB | [![bench-verified #7](https://img.shields.io/badge/bench--verified-%237-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/7) <br />real clock config (8MHz HSE, 480MHz PLL), full bring-up chain |
+| `matek_h743` | STM32H743VIT6 | Cortex-M7, double-precision FPU | 512KB / 2MB | [![bench-verified #7](https://img.shields.io/badge/bench--verified-%237-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/7) <br />real clock config (8MHz HSE, 400MHz PLL), full bring-up chain |
 | `afroflight32` | STM32F103CB | Cortex-M3, no FPU | 20KB / 128KB | [![bench-verified #13](https://img.shields.io/badge/bench--verified-%2313-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/13) <br />real clock config (12MHz HSE, 72MHz PLL), deliberately reduced feature set — see `boards/afroflight32/board_features.h` |
 | `nexus_xr` | STM32F722RET6 | Cortex-M7, single-precision FPU | 256KB / 512KB | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) <br />structural placeholder — `board.c` intentionally `#error`s, no confirmed HSE/pin data yet |
 

@@ -1,27 +1,21 @@
 #include "board.h"
 #include "stm32f1xx_hal.h"
 
-/* Defined in src/main.c -- same explicit declaration lib/servo/servo.c
-   uses; implicit declarations are a build error now (platformio.ini). */
+#include <stddef.h>
+
+/* In src/main.c. */
 extern void Error_Handler(void);
 
-/* Clock tree: 12MHz HSE x6 PLL = 72MHz sysclk, APB1 = HCLK/2 (36MHz,
-   within the F103's 36MHz APB1 limit), APB2 = HCLK/1 (72MHz).
+/* Clock tree: 12 MHz HSE x 6 = 72 MHz, APB1 HCLK/2 (36 MHz, the F103's
+   limit), APB2 HCLK/1.
 
-   Ported from aoa-boat-controller's src/Naze32/clock_config.cpp. That
-   file's own comments carry the full provenance -- summarized here: the
-   12MHz HSE crystal is owner-confirmed (not datasheet-assumed) against
-   this exact physical board, matching how the original Cleanflight
-   firmware configures it. genericSTM32F103CB's default clock config runs
-   off the internal 8MHz HSI instead and never touches the external
-   crystal at all -- this override is what makes the real 12MHz HSE
-   actually used, which matters for anything timing-sensitive (UART baud
-   rates in particular). */
+   From aoa-boat-controller's clock_config.cpp. The owner confirmed the
+   12 MHz crystal on this board, as Cleanflight configures it. Without
+   this the chip runs on the 8 MHz HSI, which is too imprecise for UART
+   baud rates. */
 static void system_clock_config(void) {
-    /* PB4/PA15 double as NJTRST/JTDI and stay claimed by the debug port
-       at reset regardless of GPIO config, until AFIO_MAPR's SWJ_CFG bits
-       release them. This remap (JTAG off, SW-DP kept, 2-wire SWD) is what
-       makes those pins usable as plain GPIO. */
+    /* PB4 and PA15 belong to JTAG after reset. Turn JTAG off (SWD stays)
+       to use them as GPIO. */
     __HAL_RCC_AFIO_CLK_ENABLE();
     __HAL_AFIO_REMAP_SWJ_NOJTAG();
 
@@ -47,9 +41,6 @@ static void system_clock_config(void) {
     }
 }
 
-/* PB4 "CAL" LED -- see board_led_toggle()'s own comment in board.h for
-   the pin/polarity source. Freed from NJTRST by system_clock_config()'s
-   AFIO SWJ-NOJTAG remap above, which already has to run before this. */
 static void led_init(void) {
     __HAL_RCC_GPIOB_CLK_ENABLE();
 
@@ -68,36 +59,15 @@ void board_led_toggle(void) {
     HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_4);
 }
 
-/* IWDG -- issue #11, porting #5's matek_h743 (STM32H7) IWDG to this
-   board. Register-compatible in shape with the H7 (KR/PR/RLR,
-   HAL_IWDG_Init/HAL_IWDG_Refresh identical API), confirmed directly
-   against RM0008's own IWDG chapter rather than assumed identical to
-   H7's RM0433: same PR prescaler range (/4 through /256) and same
-   12-bit RLR reload (0-0xFFF, stm32f1xx_hal_iwdg.h's IS_IWDG_RELOAD), so
-   the *shape* of this calculation matches board_iwdg_init() in
-   boards/matek_h743/board.c. Unlike H7's IWDG_InitTypeDef, F1's has no
-   Window member -- window mode doesn't exist on this IWDG, not an
-   omission here.
+/* IWDG (#11). Same registers and HAL calls as the H7 (RM0008); the F1
+   has no window mode. HAL_IWDG_Init starts LSI itself.
 
-   What does NOT carry over from H7: this chip's LSI runs at a nominal
-   40kHz (LSI_VALUE, stm32f1xx_hal_conf.h / stm32f1xx_ll_rcc.h), not the
-   H7's 32kHz -- so the same /32 prescaler gives a 0.8ms tick here, not
-   H7's clean 1ms. Reload 311 (312 ticks) x 0.8ms = 249.6ms nominal
-   timeout, matching H7's own ~250ms target (roughly 25x
-   SUPERVISOR_POLL_PERIOD_MS's 10ms supervisor sweep, well under a
-   second) as closely as this LSI/prescaler combination allows -- RM0008
-   gives LSI a wide tolerance across temperature same as RM0433 does for
-   H7, so this isn't meaningfully less precise than the number it's
-   matching, just not as arithmetically clean. Like H7's IWDG1,
-   HAL_IWDG_Init's __HAL_IWDG_START forces LSI on by itself -- no RCC LSI
-   setup needed here either.
+   LSI is 40 kHz nominal here, not 32: / 32 = 0.8 ms per count, reload 311
+   gives 249.6 ms, about the H7's 250 ms (25 supervisor sweeps). LSI
+   varies a lot with temperature.
 
-   Bench-verified on this exact board (issue #11, 2026-09-19), resolving
-   the open verification question the issue started with: `diag wedge`
-   over the CLI (reachable here per #12/#13) starved the supervisor as
-   expected, and `status` afterward showed uptime had dropped from
-   31241ms to 581ms -- a fresh boot, confirming the IWDG actually reset
-   the board and not just compiled. */
+   Checked on this board: `diag wedge` stopped the supervisor, and uptime
+   in `status` went from 31241 ms to 581 ms, a reset. */
 static IWDG_HandleTypeDef iwdg;
 
 void board_iwdg_init(void) {
@@ -113,15 +83,8 @@ void board_iwdg_refresh(void) {
     HAL_IWDG_Refresh(&iwdg);
 }
 
-/* Onboard I2C2 -- SCL=PB10, SDA=PB11, shared by the onboard MPU6500 IMU
-   and (future) BMP280 baro. See board.h's own comment for pin/bus
-   provenance and the idempotent-init reasoning. 400kHz Fast Mode --
-   standard, datasheet-supported rate for both chips this bus carries,
-   not something needing the same from-real-source derivation as, say,
-   an SPI clock divider (every MPU6500/BMP280 datasheet lists 400kHz
-   Fast Mode support directly). No AFIO remap needed -- I2C2, unlike
-   I2C1, has no alternate pin mapping on this chip; PB10/PB11 are its
-   only location. */
+/* I2C2: see board.h. 400 kHz, which both chips support. PB10/PB11 is
+   I2C2's only pin choice on this chip, so no remap. */
 
 static I2C_HandleTypeDef imuI2c;
 static bool imuI2cInitialized = false;
@@ -134,9 +97,7 @@ void board_i2c2_init(void) {
     __HAL_RCC_GPIOB_CLK_ENABLE();
     __HAL_RCC_I2C2_CLK_ENABLE();
 
-    /* Open-drain AF -- I2C is a wired-AND bus, external pull-ups do the
-       high side (standard I2C GPIO config, not this project's own
-       derivation). */
+    /* Open drain; the board's pull-ups pull high. */
     GPIO_InitTypeDef gpioInit = {0};
     gpioInit.Pin = GPIO_PIN_10 | GPIO_PIN_11;
     gpioInit.Mode = GPIO_MODE_AF_OD;
@@ -173,7 +134,41 @@ bool board_i2c2_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t le
     return HAL_I2C_Master_Receive(&imuI2c, (uint16_t)(devAddr << 1), buf, len, HAL_MAX_DELAY) == HAL_OK;
 }
 
+/* Reset flags (#101). Read once, then cleared, so the next restart shows
+   only its own cause. bootloader_jump_if_requested() reads SFTRSTF before
+   this runs. More than one flag is set on most resets (the pin flag
+   nearly always), so the most specific one is reported. */
+static uint32_t resetFlags;
+
+static void capture_reset_flags(void) {
+    resetFlags = RCC->CSR;
+    RCC->CSR |= RCC_CSR_RMVF;
+}
+
+uint32_t board_reset_flags(void) {
+    return resetFlags;
+}
+
+const char *board_reset_cause(void) {
+    static const struct {
+        uint32_t flag;
+        const char *name;
+    } kCauses[] = {
+        {RCC_CSR_IWDGRSTF, "watchdog"},     {RCC_CSR_WWDGRSTF, "window watchdog"},
+        {RCC_CSR_LPWRRSTF, "low power"},     {RCC_CSR_SFTRSTF, "software"},
+        {RCC_CSR_PORRSTF, "power-on"},
+        {RCC_CSR_PINRSTF, "reset pin"},
+    };
+    for (size_t i = 0; i < sizeof(kCauses) / sizeof(kCauses[0]); i++) {
+        if ((resetFlags & kCauses[i].flag) != 0U) {
+            return kCauses[i].name;
+        }
+    }
+    return "unknown";
+}
+
 void board_init(void) {
+    capture_reset_flags();
     system_clock_config();
     led_init();
 }

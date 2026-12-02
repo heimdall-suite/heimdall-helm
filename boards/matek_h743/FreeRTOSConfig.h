@@ -1,17 +1,9 @@
 #ifndef FREERTOS_CONFIG_H
 #define FREERTOS_CONFIG_H
 
-/* configCPU_CLOCK_HZ assumes REV_ID_V silicon (480MHz path) -- see
-   board.c's SystemClock_Config() for the silicon-revision check this
-   depends on. The bench unit this was built against confirmed REV_ID_V
-   (480MHz, see aoa-boat-controller's decisions.md). If a differently-
-   provisioned unit ever lands on the 400MHz fallback path instead, this
-   constant goes stale and FreeRTOS's tick timing is off by the 480/400
-   ratio (~17% slow) until this is made dynamic (e.g. computed from
-   HAL_RCC_GetSysClockFreq() at runtime instead of a compile-time
-   constant). Not yet a problem for the current bench unit. */
+/* configCPU_CLOCK_HZ must match system_clock_config() in board.c. */
 #define configUSE_PREEMPTION 1
-#define configCPU_CLOCK_HZ (480000000UL)
+#define configCPU_CLOCK_HZ (400000000UL)
 #define configTICK_RATE_HZ 1000
 #define configMAX_PRIORITIES 7
 #define configMINIMAL_STACK_SIZE 128

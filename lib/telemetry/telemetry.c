@@ -17,42 +17,21 @@
 #endif
 #include "mapping.h"
 
-/* Placeholder task period -- pure plumbing stub (issue #16), same as
-   every other stage's stub period (e.g. RX_TASK_PERIOD_MS): no real
-   per-field refresh interval decided yet (.docs/architecture/
-   telemetry.md's "Not yet decided"), and this task currently has
-   nothing to gather (issue #17 adds the first real/synthetic source).
-   Priority 1 -- best-effort tier, matching heartbeat/CLI (see
-   telemetry.h's header comment on why this module skips supervisor
-   registration). */
+/* Gather period. The values behind it change at 1-10 Hz. */
 #define TELEMETRY_GATHER_PERIOD_MS 100
 
-/* COMPAT SHIM, tracked in issue #63 -- full pitch-target slider travel
-   reported as [0, this] degrees, aoa-boat-controller's own
-   AoaRange::maxAoaDeg default (lib/Config/H743/AoaRangeConfig), so the
-   existing radio setup (aoamon.lua + stored sensors) shows the same
-   numbers it did against that firmware. Display-only: Helm's control
-   stage has no real degree units yet (#50), so nothing here feeds back
-   into control. Replace with the control stage's real target once it
-   has units -- see #63's checklist. */
+/* Full slider travel shown as 0..15 degrees, aoa-boat-controller's
+   default, so its radio setup shows the same numbers (#63). Display only:
+   control has no degrees yet (#50). */
 #define TELEMETRY_AOA_TARGET_MAX_DEG 15.0f
 
-/* One length-1 overwrite/peek queue per field -- same latest-value
-   primitive used everywhere else in this codebase (see
-   .docs/architecture/module-architecture.md's "Inter-stage data"
-   section), scaled per field instead of per module so one producer's
-   update can never race a concurrent read of a different field. */
+/* One length-1 queue per value, so writing one never races reading
+   another. */
 static QueueHandle_t field_queues[TELEM_FIELD_COUNT];
 
 #if HELM_HAS_BARO || HELM_HAS_BATTERY_SENSE || HELM_HAS_GPS_UART_TRANSPORT
-/* Explicit switch, not a cast -- SensorStatus and TelemetryStatus share
-   the same OK/STALE/FAILED tiers but are deliberately not the same type
-   (sensors.h's own comment: sensor drivers and telemetry are independent
-   producers/consumers, coupling their status enums would be accidental,
-   not structural). No default case, so the compiler's -Wswitch flags it
-   if sensors.h ever grows a tier this doesn't handle -- the trailing
-   return past the switch is only there to give the function a defined
-   result in that circumstance, not a silent intended fallback. */
+/* The two status types have the same tiers but are kept apart on
+   purpose. No default case, so -Wswitch flags a new tier. */
 static TelemetryStatus sensor_status_to_telemetry_status(SensorStatus status) {
     switch (status) {
     case SENSOR_STATUS_OK:
@@ -72,22 +51,12 @@ static void telemetry_gather_task(void *arg) {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(TELEMETRY_GATHER_PERIOD_MS));
 
-        /* Issue #17's synthetic end-to-end proof: uptime in seconds, an
-           unambiguous "is this alive" value that needs no real sensor
-           to exist yet -- same purpose aoa-boat-controller's own
-           heartbeat-sensor placeholder served for its first S.Port
-           bench test. No real source to pull from otherwise (sensor
-           issues add those); this is a direct telemetry_set() call, not
-           an xQueuePeek of anything. */
+        /* Heartbeat: uptime in seconds (#17). */
         telemetry_set(TELEM_FIELD_TEST, (float)(xTaskGetTickCount() * portTICK_PERIOD_MS / 1000), TELEM_STATUS_OK);
 
 #if HELM_HAS_BARO
-        /* Issue #33's first real source -- baro_get_latest() is the
-           module's own public pull accessor (same as every other
-           module-architecture.md "_get_latest()" boundary), not a direct
-           reach into baro.c's queue. Runs at this task's 100ms period,
-           well under baro.c's own 1000ms sample rate -- most passes just
-           re-read the same sample, harmless for latest-value semantics. */
+        /* Baro (#33), read at its own 1 s rate; most passes re-read the same
+           sample. */
         BaroSample baroSample;
         baro_get_latest(&baroSample);
         TelemetryStatus const baroStatus = sensor_status_to_telemetry_status(baroSample.status);
@@ -111,16 +80,13 @@ static void telemetry_gather_task(void *arg) {
         telemetry_set(TELEM_FIELD_GPS_LONGITUDE, gpsFix.longitude_deg, gpsStatus);
         telemetry_set(TELEM_FIELD_GPS_ALTITUDE, gpsFix.altitude_m, gpsStatus);
         telemetry_set(TELEM_FIELD_GPS_SPEED, gpsFix.speed_mps, gpsStatus);
-        telemetry_set(TELEM_FIELD_GPS_SATELLITES, (float)gpsFix.satellites, gpsStatus);
+        telemetry_set(TELEM_FIELD_GPS_SATELLITES, (float)gpsFix.satellites,
+                      gpsFix.alive ? TELEM_STATUS_OK : TELEM_STATUS_FAILED);
 #endif
 
-        /* Issue #63 -- same per-mode reinterpretation aoa-boat-controller's
-           BoatControlLoop used for its telemetry value: percent of slider
-           travel in OFF (a degrees figure means nothing while the slider is
-           a plain passthrough), degrees in LIMIT/ACTIVE. Always OK, not
-           FAILED, on RX failsafe -- mapping.c already forces OFF/center
-           there, and that IS the controller's real state, not an absent
-           value. */
+        /* Target in percent of slider travel in OFF, degrees in LIMIT/ACTIVE, as
+           aoa-boat-controller sent it (#63). Always OK: in failsafe, mapping has
+           already forced OFF/center, which is the real state. */
         MappingFrame mapping;
         mapping_get_latest(&mapping);
         uint16_t raw = mapping.pitchTarget;
@@ -145,9 +111,7 @@ void telemetry_start(void) {
     for (int i = 0; i < TELEM_FIELD_COUNT; i++) {
         field_queues[i] = xQueueCreate(1, sizeof(TelemetryEntry));
 
-        /* Seed every field before anything can peek it -- same reason
-           every other module's queue gets an initial xQueueOverwrite in
-           its own _start(), see e.g. mapping_start(). */
+        /* Seed every value before anything reads it. */
         xQueueOverwrite(field_queues[i], &initial);
     }
 

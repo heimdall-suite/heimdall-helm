@@ -5,34 +5,13 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-/* afroflight32's real onboard IMU -- I2C2 via board_i2c2_*() (see
-   board.h's own comment for pin/bus provenance, issue #27). Implements
-   imu_chip.h's contract; imu.c owns the task/queue plumbing that calls
-   this.
+/* afroflight32's IMU, on I2C2 (#27). Register map, WHO_AM_I and init
+   sequence are from Betaflight's accgyro_mpu6500.c and accgyro_mpu.c.
 
-   Register map, WHO_AM_I value, and init sequence are ported from
-   Betaflight's real, deployed drivers/accgyro/accgyro_mpu6500.c and its
-   shared drivers/accgyro/accgyro_mpu.c/accgyro_mpu.h (register
-   addresses, reset/clock-select/config write order, and the
-   mpuGyroDLPF() "normal" default this driver's DLPF_CFG choice matches)
-   -- not re-derived from the datasheet from scratch, and not from
-   aoa-boat-controller's own MPU6500_WE-library-based ImuReader (that
-   library's internal register writes aren't directly inspectable/
-   redistributable the way Betaflight's real source is, and this
-   project's own convention is raw HAL/LL, no third-party Arduino
-   libraries).
-
-   Full-scale ranges (+-2000dps / +-16g) match this project's own
-   icm42688p.c (matek_h743's IMU) for consistency between the two
-   boards' scaffolding, not because the two chips need to match. DLPF_CFG
-   is left at Betaflight's own current default (0 -- "normal" hardware
-   LPF mode, ~250Hz gyro bandwidth, 8kHz internal rate) rather than
-   aoa-boat-controller's own hand-tuned ~41Hz/~5Hz split -- that tuning
-   was picked against a specific control law this project hasn't
-   designed yet (see .docs/architecture/control-loops.md's status), so
-   adopting it here would bake in an assumption imu_chip.h's raw-reads-
-   only contract doesn't ask for. SMPLRT_DIV=7 divides that 8kHz internal
-   rate down to 1kHz, matching icm42688p.c's own ODR choice. */
+   +-2000 dps / +-16 g, as on matek_h743. DLPF_CFG 0 is Betaflight's
+   default: about 250 Hz gyro bandwidth, 8 kHz internally, divided to
+   1 kHz by SMPLRT_DIV. aoa-boat-controller ran 41 Hz gyro and 5 Hz accel
+   instead; which filter suits Helm is open (#49). */
 
 #define MPU_RA_SMPLRT_DIV 0x19
 #define MPU_RA_CONFIG 0x1A /* DLPF_CFG, bits[2:0] */
@@ -43,24 +22,17 @@
 #define MPU_RA_WHO_AM_I 0x75
 #define MPU_RA_ACCEL_XOUT_H 0x3B
 
-/* ACCEL_XOUT_H (0x3B) through GYRO_ZOUT_L (0x48) is one contiguous
-   14-byte burst: 6 bytes accel, 2 bytes temp (unused -- imu_chip.h's
-   contract has no temperature field), 6 bytes gyro, all high-byte-first. */
+/* 0x3B-0x48 in one burst: accel (6), temperature (2, unused), gyro (6),
+   high byte first. */
 #define BURST_LEN 14
 
-#define MPU6500_ADDR 0x68 /* 7-bit I2C address, confirmed against both
-                              cleanflight's target.h and this project's
-                              own board_features.h HELM_HAS_IMU comment */
-#define MPU6500_WHO_AM_I 0x70 /* genuinely MPU6500, not MPU9250's 0x71 --
-                                  see board_features.h's own comment on
-                                  which chip this exact board carries */
+#define MPU6500_ADDR 0x68 /* 7-bit I2C address */
+#define MPU6500_WHO_AM_I 0x70 /* MPU6500; an MPU9250 would answer 0x71 */
 
 #define PWR_MGMT_1_RESET (1 << 7)
 #define PWR_MGMT_1_CLK_PLL 0x01 /* CLKSEL=1: PLL with X-axis gyro reference */
 
-/* GYRO_CONFIG/ACCEL_CONFIG: bits[4:3] full-scale select. INV_FSR_2000DPS
-   and INV_FSR_16G are both index 3 in Betaflight's own gyro_fsr_e/
-   accel_fsr_e enums (0=lowest range), i.e. these chips' max range. */
+/* GYRO_CONFIG/ACCEL_CONFIG bits 4:3: 3 is the largest range. */
 #define GYRO_FS_SEL_2000DPS (0x03 << 3)
 #define ACCEL_FS_SEL_16G (0x03 << 3)
 
@@ -86,9 +58,7 @@ bool imu_chip_init(void) {
         return false;
     }
 
-    /* Reset, then reset signal paths, then wake -- same order Betaflight's
-       real mpu6500GyroInit() uses, including its 100ms settling delays
-       around each reset step. */
+    /* Reset, reset signal paths, wake: Betaflight's order and delays. */
     if (!board_i2c2_write_reg(MPU6500_ADDR, MPU_RA_PWR_MGMT_1, PWR_MGMT_1_RESET)) {
         return false;
     }

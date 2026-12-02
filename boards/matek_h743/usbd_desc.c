@@ -2,13 +2,10 @@
 #include "usbd_core.h"
 #include "usbd_conf.h"
 
-/* USB descriptors for this board -- trimmed from ST's real
-   usbd_desc_template.c, filled in with real values instead of the
-   template's placeholder "xxxxx"/0xaaaa strings. VID:PID (0x0483:0x5740)
-   is ST's own published demo pair for a CDC Virtual COM Port (not
-   invented here), deliberately different from the ROM bootloader's
-   0483:df11 so host tooling/OS can tell "running app, CLI available" and
-   "sitting in DFU, ready to flash" apart on sight. */
+/* USB descriptors, from ST's usbd_desc_template.c with real values.
+   0483:5740 is ST's published Virtual COM Port pair, different from the
+   ROM bootloader's 0483:df11, so the PC can tell "running, CLI" from "in
+   DFU" apart. */
 
 #define USBD_VID 0x0483U
 #define USBD_PID 0x5740U
@@ -47,15 +44,9 @@ __ALIGN_BEGIN static uint8_t deviceDesc[USB_LEN_DEV_DESC] __ALIGN_END = {
     0x12,                 /* bLength */
     USB_DESC_TYPE_DEVICE,  /* bDescriptorType */
     0x00, 0x02,            /* bcdUSB = 2.00 */
-    /* bDeviceClass = 0x02 (CDC), not 0x00 ("defined per-interface") --
-       bench-confirmed bug: 0x00 without an Interface Association
-       Descriptor left Windows unable to tell the Control and Data
-       interfaces belong to one CDC-ACM function (ConfigManagerErrorCode
-       28 "drivers not installed" on the Data interface, 10 "cannot
-       start" on the Control interface that would otherwise get
-       usbser.sys). Matches Betaflight's real, deployed H7 device
-       descriptor (src/platform/STM32/vcp_hal/usbd_desc.c), not derived
-       here. */
+    /* bDeviceClass 0x02 (CDC), as Betaflight's H7 descriptor. With 0x00 and
+       no interface association descriptor, Windows didn't tie the two CDC
+       interfaces together (Device Manager codes 28 and 10). */
     0x02,                  /* bDeviceClass */
     0x00,                  /* bDeviceSubClass */
     0x00,                  /* bDeviceProtocol */
@@ -82,11 +73,7 @@ __ALIGN_BEGIN static uint8_t stringSerial[USB_SIZ_STRING_SERIAL] __ALIGN_END = {
 
 __ALIGN_BEGIN static uint8_t strDescScratch[USBD_MAX_STR_DESC_SIZ] __ALIGN_END;
 
-/* ---- USBD_DescriptorsTypeDef callbacks below: ST's fixed template shape
-   for a "return length + pointer to a static descriptor buffer" accessor,
-   one per HELM_USBD_Desc field above -- not worth individually commenting,
-   see this file's own header comment for what's actually project-specific
-   about them (the VID/PID/string values, not this accessor shape). ---- */
+/* ---- Descriptor accessors, ST's template shape. ---- */
 
 static uint8_t *device_descriptor(USBD_SpeedTypeDef speed, uint16_t *length) {
     (void)speed;
@@ -131,9 +118,8 @@ static uint8_t *interface_descriptor(USBD_SpeedTypeDef speed, uint16_t *length) 
     return strDescScratch;
 }
 
-/* Builds this unit's USB serial-number string from the chip's 96-bit
-   unique ID (folded down to two 32-bit halves), so every physical board
-   enumerates with its own distinct serial rather than a shared constant. */
+/* USB serial number from the chip's 96-bit unique ID, so every board has
+   its own. */
 static void fill_serial_number(void) {
     uint32_t const id0 = *(uint32_t *)DEVICE_ID1 + *(uint32_t *)DEVICE_ID3;
     uint32_t const id1 = *(uint32_t *)DEVICE_ID2;

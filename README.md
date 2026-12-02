@@ -80,9 +80,11 @@ CLI's own, more granular flag-level table.
 ## Repo structure (multi-target from the start)
 
 - `boards/<target>/` — thin per-board layer: `board.c`/`board.h` (clock
-  config, `board_init()`), `board_features.h` (capability flags),
-  `FreeRTOSConfig.h`. Adding a target means adding a folder here, not
-  touching anything else.
+  config, `board_init()`, buses), `board_features.h` (capability flags,
+  output labels, default ports), `board_servo.h` (servo pins and timers),
+  `board_hal.h` (the chip's HAL header), `FreeRTOSConfig.h`. Adding a
+  target means adding a folder here and an env in `platformio.ini`; the
+  shared code has no per-chip branches for board facts (#105).
 - `lib/` — chip/protocol-based drivers and hardware-independent logic,
   shared across every board that needs them (see [lib/README.md](lib/README.md)
   for why this is chip-based, not board-based — the axis
@@ -100,7 +102,7 @@ CLI's own, more granular flag-level table.
   boards have it, existing commands, how to add one
 - [.docs/architecture/](.docs/architecture/) — architecture docs, split
   into one page per chain (receiver-to-servo, control loops, sensors,
-  telemetry, logging) — design sketch, not yet implemented; start at
+  telemetry, logging, ports); start at
   [.docs/architecture/README.md](.docs/architecture/README.md)
 - [.agents/AGENTS.md](.agents/AGENTS.md) / [CLAUDE.md](CLAUDE.md) —
   instructions for AI coding agents working in this repo

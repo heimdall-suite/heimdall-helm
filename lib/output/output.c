@@ -15,20 +15,15 @@
 
 /* Runs when Control has published (#78). */
 
-/* Real per-servo physical units (issue #31): standard hobby PWM servo
-   range, microseconds, ready to write into servo.c's own timer CCR
-   registers with no further conversion.
-   Replaces the placeholder raw-tick-like convention every output range
-   used before this issue (output.h's own comment already flagged this
-   as deferred to #31). */
+/* Standard hobby servo range, microseconds: what servo.c writes to its
+   timers. */
 #define OUTPUT_SERVO_MIN_US 1000U
 #define OUTPUT_SERVO_CENTER_US 1500U
 #define OUTPUT_SERVO_MAX_US 2000U
 
-/* What drives a slot (#72) -- the same numbers as params.h's PARAM_SRC_*
-   (`out<N>.src`), kept local because lib/params isn't built on every
-   board: 0 = off (no pulses), 1..16 = passthrough CH1..CH16, 32+ = a
-   function. */
+/* An output's source (#72), the same numbers as params.h's PARAM_SRC_*
+   (kept here because lib/params isn't built on every board): 0 off (no
+   pulses), 1..16 CH1..CH16, 32+ a function. */
 #define OUTPUT_SRC_OFF 0U
 #define OUTPUT_SRC_CHANNEL_FIRST 1U
 #define OUTPUT_SRC_CHANNEL_LAST RX_MAX_CHANNELS
@@ -45,8 +40,7 @@ static bool src_is_channel(uint8_t src) {
     return src >= OUTPUT_SRC_CHANNEL_FIRST && src <= OUTPUT_SRC_CHANNEL_LAST;
 }
 
-/* `out<N>.fs` (#66), same numbers as params.h's PARAM_FS_*. Every slot,
-   whatever its source. */
+/* `out<N>.fs` (#66), the same numbers as params.h's PARAM_FS_*. */
 #define OUTPUT_FS_HOLD 0U     /* last position; no pulses before the first */
 #define OUTPUT_FS_NO_PULSE 1U
 #define OUTPUT_FS_VALUE 2U    /* out<N>.fs_value us, sent from boot */
@@ -56,39 +50,20 @@ _Static_assert(OUTPUT_FS_HOLD == PARAM_FS_HOLD && OUTPUT_FS_NO_PULSE == PARAM_FS
                "output.c's failsafe encoding must match params.h's PARAM_FS_*");
 #endif
 
-/* Per-slot config -- private to this file (output.h's own comment: the
-   servo driver, and everything upstream, doesn't need to know any of
-   this). */
+/* Per-output defaults. Nothing outside this file needs them. */
 typedef struct {
-    const char *name;
-    /* Source used when this board has no param store; with one, the
-       `out<N>.src` param decides (#72) and its default in params.c
-       matches this. */
+    /* Source without a settings store; params.c's default matches it. */
     uint8_t defaultSrc;
 
-    /* Issue #37 -- optional, only meaningful/used when source is a
-       function (not a passthrough channel, whose source range is
-       always RX_CHANNEL_RAW_MIN/CENTER/MAX -- an override here would be
-       meaningless and is ignored). Lets a future function with a
-       genuinely different native output range declare it, instead of
-       being silently misread as RX ticks. Unset for every slot in this
-       pass -- control.c's Pitch loop still genuinely emits
-       RX_CHANNEL_RAW-range values (its own placeholder body just passes
-       pitchTarget through), so it correctly falls back to that same
-       default rather than needing an override yet. */
+    /* Source range of a function output, if not the receiver's 172/992/1811.
+       Unused so far: Pitch still emits receiver-range values. */
     bool hasSourceRangeOverride;
     uint16_t sourceMin;
     uint16_t sourceCenter;
     uint16_t sourceMax;
 
-    /* This slot's own physical endpoint/subtrim trim (issue #37)
-       -- always used, regardless of source. scale_slot() below maps
-       sourceMin/Center/Max onto these three points as two independent
-       linear segments (real RC endpoint+subtrim convention: trimming
-       the center doesn't require min/max to stay symmetric around it),
-       not one straight line across the whole span. Placeholder units --
-       same raw-tick-like convention every other stage uses until #31
-       decides real per-servo physical units. */
+    /* Default trim of a function output. Since #39 the settings override
+       it; see slotTrim[]. */
     uint16_t outputMin;
     uint16_t outputCenter;
     uint16_t outputMax;
@@ -96,135 +71,34 @@ typedef struct {
     bool reversed;
 } OutputSlotConfig;
 
-/* Per-slot board facts (issue #36/#37/#31). Which source drives each
-   slot is the `out<N>.src` param since #72 -- defaultSrc here is only
-   the no-param-store fallback, and matches params.c's defaults: slot 1
-   is Pitch, every other slot passes through its same-numbered channel.
-   Every slot's output range is the standard hobby-servo
-   1000/1500/2000us endpoint+center (issue #31 -- real physical units
-   now that a real PWM driver exists to receive them, not the placeholder
-   raw-tick-like convention #36/#37 used before this). Slot 0's
-   reversed + 1000/1550/2000 values are a #37 bench fixture from before
-   passthrough became pure passthrough (2026-10-14) -- inert now, since
-   passthrough slots ignore outputMin/Center/Max/reversed entirely
-   (resolve_slot()).
-
-   Per-board table, not one shared array -- HELM_SERVO_COUNT differs
-   (board_features.h), and output.c is a single shared file (no
-   lib_ignore/custom_helm_output chip-style split, since the difference
-   between boards here is just a data table, not different logic) --
-   same `#if defined(STM32H7)` chip-family branching src/main.c already
-   uses for its own per-family HAL include. */
-/* Slot names are the board's REAL physical silkscreen labels (S3-S10),
-   NOT a generic S1-S8 index -- Helm doesn't drive this board's S1/S2
-   or S11/S12 (see servo.c's own padConfigs[] comment: "Output3 (PA0/TIM5_CH1)
-   is bench-confirmed..."). An earlier pass of this table used S1-S8,
-   which matched nothing on the physical board and cost real bench time
-   chasing a "no PWM signal" that was actually a probe on a nonexistent
-   pad -- exactly the "wrong pairing hidden behind a table nothing
-   double-checks against the datasheet" failure mode this project's own
-   servo.c comments already warn about, just one level up from where
-   that warning was originally aimed. */
-#if defined(STM32H7)
-static const OutputSlotConfig slotConfigs[HELM_SERVO_COUNT] = {
-    {.name = "S3",
-     .defaultSrc = 1U, /* CH1 */
+/* Defaults per output, the same on every board and matching params.c:
+   slot 1 is Pitch, the rest pass through their own channel number. Slot
+   0's reverse and 1550 center are an old bench fixture with no effect:
+   passthrough ignores trim (#106). */
+#define OUTPUT_SLOT_DEFAULT(src)                                                                         {.defaultSrc = (src),                                                                                 .outputMin = OUTPUT_SERVO_MIN_US,                                                                    .outputCenter = OUTPUT_SERVO_CENTER_US,                                                              .outputMax = OUTPUT_SERVO_MAX_US}
+static const OutputSlotConfig slotConfigs[] = {
+    {.defaultSrc = 1U, /* CH1 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = 1550,
      .outputMax = OUTPUT_SERVO_MAX_US,
      .reversed = true},
-    {.name = "S4",
-     .defaultSrc = OUTPUT_SRC_PITCH,
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "S5",
-     .defaultSrc = 3U, /* CH3 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "S6",
-     .defaultSrc = 4U, /* CH4 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "S7",
-     .defaultSrc = 5U, /* CH5 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "S8",
-     .defaultSrc = 6U, /* CH6 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "S9",
-     .defaultSrc = 7U, /* CH7 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "S10",
-     .defaultSrc = 8U, /* CH8 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
+    OUTPUT_SLOT_DEFAULT(OUTPUT_SRC_PITCH),
+    OUTPUT_SLOT_DEFAULT(3U),
+    OUTPUT_SLOT_DEFAULT(4U),
+    OUTPUT_SLOT_DEFAULT(5U),
+    OUTPUT_SLOT_DEFAULT(6U),
+    OUTPUT_SLOT_DEFAULT(7U),
+    OUTPUT_SLOT_DEFAULT(8U),
 };
-#elif defined(STM32F1)
-static const OutputSlotConfig slotConfigs[HELM_SERVO_COUNT] = {
-    {.name = "OUT1",
-     .defaultSrc = 1U, /* CH1 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = 1550,
-     .outputMax = OUTPUT_SERVO_MAX_US,
-     .reversed = true},
-    {.name = "OUT2",
-     .defaultSrc = OUTPUT_SRC_PITCH,
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "OUT3",
-     .defaultSrc = 3U, /* CH3 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "OUT4",
-     .defaultSrc = 4U, /* CH4 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "OUT5",
-     .defaultSrc = 5U, /* CH5 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "OUT6",
-     .defaultSrc = 6U, /* CH6 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-};
-#else
-#error "output.c needs a slotConfigs[] table for this chip family -- see matek_h743/afroflight32's own for the shape"
-#endif
+_Static_assert(HELM_SERVO_COUNT <= sizeof(slotConfigs) / sizeof(slotConfigs[0]),
+               "add defaults to slotConfigs[] for a board with more outputs");
 
-/* Issue #39 -- per-slot endpoint/subtrim/reverse, formerly read straight
-   out of slotConfigs[] above, now a separate runtime-populated cache
-   read from the persisted param store instead (params.h's
-   param_output_slot_id(), slot index == this array's own index, matches
-   slotConfigs[]'s). slotConfigs[] itself keeps every OTHER field
-   (name/defaultSrc/hasSourceRangeOverride/sourceMin/Center/Max) as compile-time facts --
-   those are board wiring, not something a CLI/radio operator should be
-   able to change trackside, unlike a slot's physical-servo trim (issue
-   #39's own scoping) -- deliberately not called "calibration" anywhere
-   in this codebase: that word is reserved for a sensor's own
-   offset/gain fit against a reference (bmp280.c/dps310.c's factory
-   coefficients, battery.c's divider scale), a different concept from
-   mapping an already-correct input onto a servo's physical travel.
-   Populated once in output_start(), before anything downstream can read
-   it (same "seed before scheduler starts" discipline lastGoodValue[]
-   itself already follows) -- resolve_slot() never reads flash directly,
-   matching every other params consumer in this codebase (servo.c's own
-   servoPeriodUs). */
+/* Silkscreen labels, from the board (board_features.h). */
+static const char *const slotNames[] = HELM_OUTPUT_NAMES;
+
+/* Trim and failsafe per output, from the settings (#39, #66). Re-read
+   every pass, so a change from the CLI or the radio applies at once. Not
+   called "calibration": that word is kept for sensors. */
 typedef struct {
     uint16_t min;
     uint16_t center;
@@ -265,9 +139,6 @@ static void load_slot_trim(void) {
         param_get_u32(param_output_fs_value_id(i), &value);
         slotTrim[i].fsValue = (uint16_t)value;
 #else
-        /* No persisted store on this board -- fall back to the
-           compile-time table directly, same "compile-time-safe
-           fallback" shape servo.c's own servoPeriodUs uses. */
         slotTrim[i].min = slotConfigs[i].outputMin;
         slotTrim[i].center = slotConfigs[i].outputCenter;
         slotTrim[i].max = slotConfigs[i].outputMax;
@@ -278,11 +149,9 @@ static void load_slot_trim(void) {
     }
 }
 
-/* Issue #72 -- each slot's source for this boot, read once in
-   output_start() (reboot-only: re-routing mid-run could jerk a servo).
-   An out-of-range stored value (only possible from a corrupt or
-   hand-edited record -- the param's own choices reject it) falls back to
-   off rather than reading a channel that doesn't exist. */
+/* Each output's source for this boot (#72). Reboot-only: rerouting while
+   running could jerk a servo. A stored value that isn't a known source
+   (only possible from a corrupt record) turns the output off. */
 static uint8_t slotSrc[HELM_SERVO_COUNT];
 
 static void load_slot_src(void) {
@@ -301,25 +170,15 @@ static void load_slot_src(void) {
 
 static QueueHandle_t output_queue;
 
-/* Per-slot memory for OUTPUT_FS_HOLD (issue #37) -- the final,
-   post-scale-and-reverse physical value this slot last actually wrote
-   out, NOT the pre-scale raw source value (#36's own original
-   implementation) -- "hold" means "repeat the last real physical
-   position," which only the post-scale value actually represents once
-   slots have their own real endpoints. 0 (no pulses) until the slot has
-   had a valid value since boot (#80). */
+/* Last pulse each output actually sent, for OUTPUT_FS_HOLD: the scaled,
+   reversed value, so hold repeats the real last position. 0 (no pulses)
+   until the output has had a valid value since boot (#80). */
 static uint16_t lastGoodValue[HELM_SERVO_COUNT];
 
-/* Piecewise linear scale (issue #37): sourceMin->outputMin,
-   sourceCenter->outputCenter, sourceMax->outputMax, as two independent
-   segments -- real RC endpoint+subtrim convention, not one straight line
-   across the whole span, so trimming the center doesn't require min/max
-   to stay symmetric around it. Integer math throughout (this project's
-   established style -- see e.g. diag_baro()/diag_telemetry()'s own
-   "avoid %f" comments -- and afroflight32 has no hardware FPU to begin
-   with). A degenerate half-span (sourceCenter == sourceMin or ==
-   sourceMax, a misconfigured table) falls back to that segment's own
-   output endpoint rather than dividing by zero. */
+/* Two straight segments, min->center and center->max, so the center can be
+   trimmed without keeping min and max symmetric around it. Integer math
+   (afroflight32 has no FPU). A zero-length half returns that end's
+   output instead of dividing by zero. */
 static uint16_t scale_slot(int32_t raw, int32_t srcMin, int32_t srcCenter, int32_t srcMax, int32_t dstMin,
                             int32_t dstCenter, int32_t dstMax) {
     if (raw <= srcCenter) {
@@ -337,10 +196,9 @@ static uint16_t scale_slot(int32_t raw, int32_t srcMin, int32_t srcCenter, int32
     return (uint16_t)(dstCenter + ((raw - srcCenter) * (dstMax - dstCenter)) / srcSpan);
 }
 
-/* Absolute electrical guard for passthrough slots -- same 500-2500us as
-   params.h's PARAM_OUTPUT_PULSE_MIN/MAX_US (kept local: lib/params isn't
-   built on every board). Full SBUS (0-2047 -> 880-2159us) is already
-   inside it; this only catches a corrupt raw value. */
+/* Electrical limit for passthrough, the same 500-2500 us as params.h's
+   trim limits. Full SBUS (880-2159 us) is inside it; this only catches a
+   corrupt raw value. */
 #define OUTPUT_PASSTHROUGH_ABS_MIN_US 500
 #define OUTPUT_PASSTHROUGH_ABS_MAX_US 2500
 #if HELM_FEATURE_PARAMS_PERSIST
@@ -349,11 +207,9 @@ _Static_assert(OUTPUT_PASSTHROUGH_ABS_MIN_US == PARAM_OUTPUT_PULSE_MIN_US &&
                "passthrough guard must match params.h's trim limits");
 #endif
 
-/* Raw RX ticks -> microseconds with the standard SBUS/CRSF conversion
-   EdgeTX/Betaflight use (rx.h's own 172/992/1811 == 988/1500/2012us):
-   us = 1500 + (raw - 992) * 5/8. Linear across the WHOLE raw range, not
-   just 172-1811, so a transmitter's extended (>100%) endpoints come
-   through untouched. */
+/* Receiver ticks to microseconds, the SBUS/CRSF convention EdgeTX and
+   Betaflight use: us = 1500 + (raw - 992) * 5/8. Linear over the whole raw
+   range, so a transmitter's extended endpoints pass through. */
 static uint16_t passthrough_us(uint16_t raw) {
     int32_t us = OUTPUT_SERVO_CENTER_US + (((int32_t)raw - (int32_t)RX_CHANNEL_RAW_CENTER) * 5) / 8;
     if (us < OUTPUT_PASSTHROUGH_ABS_MIN_US) {
@@ -364,10 +220,8 @@ static uint16_t passthrough_us(uint16_t raw) {
     return (uint16_t)us;
 }
 
-/* Issue #47 backstop: min/max are the slot's physical travel limits, and
-   trim is runtime-settable (CLI/S.Port, #39/#42) -- a center set outside
-   [min, max] must not be able to command over-travel through scaling.
-   Order-agnostic in case min > max was set. */
+/* Keeps a function output within min..max (#47), also when the center
+   has been set outside them. Works whichever way round min and max are. */
 static uint16_t clamp_to_travel(const OutputSlotTrim *trim, uint16_t value) {
     uint16_t const lo = trim->min < trim->max ? trim->min : trim->max;
     uint16_t const hi = trim->min < trim->max ? trim->max : trim->min;
@@ -380,22 +234,16 @@ static uint16_t clamp_to_travel(const OutputSlotTrim *trim, uint16_t value) {
     return value;
 }
 
-/* Resolves one slot's final output value. Its own failsafe
-   (out<N>.fs) if the source has nothing valid, whatever the source is.
-   Else the raw channel (passthrough), or the function's value scaled
-   through the slot's trim with reverse folded in. A failsafe VALUE is a
-   literal position: no scaling or reverse, and on a function slot kept
-   within the travel limits. Also updates lastGoodValue[
-   slot] with the final value actually produced, whenever the source IS
-   valid, so a later failsafe drop holds the real last physical position,
-   not a stale substituted one. */
+/* One output's pulse: off, its failsafe when the source has nothing valid,
+   the channel as it is, or the function value scaled through the trim. A
+   failsafe value is a literal position: not scaled or reversed, but kept
+   within travel on a function output. Records the pulse for HOLD. */
 static uint16_t resolve_slot(uint8_t slot, bool sourceValid, uint16_t rawValue) {
     const OutputSlotConfig *cfg = &slotConfigs[slot];
     const OutputSlotTrim *trim = &slotTrim[slot];
 
-    /* Off (#72): a 0us pulse, i.e. the line stays low -- a servo goes
-       limp and an ESC sees signal loss, the honest "nothing wired here".
-       Failsafe doesn't apply: there's nothing to fail over from. */
+    /* Off (#72): no pulses, so a servo goes limp and an ESC sees signal loss.
+       Nothing to fail over from. */
     if (slotSrc[slot] == OUTPUT_SRC_OFF) {
         return 0U;
     }
@@ -411,11 +259,9 @@ static uint16_t resolve_slot(uint8_t slot, bool sourceValid, uint16_t rawValue) 
         }
     }
 
-    /* Passthrough means whatever comes in goes out (owner's rule,
-       2026-10-14): no min/center/max, no reverse -- endpoints, subtrim,
-       reverse and expo for throttle/rudder/pipe channels all live in the
-       transmitter, where the pilot wants symmetric authority. Only the
-       failsafe above and the absolute electrical guard apply. */
+    /* Passthrough is pure (owner's rule, 2026-10-14): no trim, no reverse.
+       Endpoints, reverse and expo for throttle, rudder and pipe live in the
+       transmitter. Only failsafe and the electrical limit apply. */
     if (src_is_channel(slotSrc[slot])) {
         uint16_t const pulse = passthrough_us(rawValue);
         lastGoodValue[slot] = pulse;
@@ -431,20 +277,11 @@ static uint16_t resolve_slot(uint8_t slot, bool sourceValid, uint16_t rawValue) 
         srcMax = cfg->sourceMax;
     }
 
-    /* Reverse swaps which output endpoint each source end lands on --
-       sourceMin->max, sourceCenter->center, sourceMax->min -- so center
-       (subtrim) stays exactly where it's configured. The old post-scale
-       mirror (min + max - value) flipped around the range MIDPOINT
-       instead, silently inverting any asymmetric subtrim: a 1000/1550/
-       2000 reversed slot sat at 1450 with the stick centered while its
-       fixed failsafe was 1550 -- a 100us jump on link loss (bench
-       2026-10-13). */
-    /* Issue #47: scale_slot() is a straight-line extrapolation, so a raw
-       value outside [srcMin, srcMax] (afroflight32's SBUS stub reports a
-       flat 0; a glitching receiver could too) drove a slot past its own
-       endpoint -- bench-seen at 2115 on a 2000-max slot. Clamping the
-       input keeps the piecewise result inside the configured points by
-       construction. */
+    /* Reverse maps source min to output max and the other way round, so the
+       center stays where it's set. Mirroring around the midpoint instead put
+       an asymmetric center 100 us away from its failsafe (bench 2026-10-13). */
+    /* Clamp the input first (#47): outside its range the scaling would go past
+       the endpoint (bench: 2115 us on a 2000 us max). */
     if (rawValue < srcMin) {
         rawValue = srcMin;
     } else if (rawValue > srcMax) {
@@ -469,22 +306,15 @@ static void output_task(void *arg) {
     SupervisorHandle handle = supervisor_register("output", output_queue, &fallback,
                                                    sizeof(fallback),
                                                    pdMS_TO_TICKS(PIPELINE_SUPERVISOR_LIMIT_MS));
-    /* The fallback is no pulses on every output: reset instead, so each
-       slot's own failsafe applies again (#66). */
+    /* The supervisor's fallback would be no pulses everywhere; resetting lets
+       each output's own failsafe apply instead (#66). */
     supervisor_set_reset_on_wedge(handle);
 
     for (;;) {
         pipeline_wait(PIPELINE_WAKE_TIMEOUT_MS);
 
-        /* Re-read trim from the param store every tick, not just
-           once at output_start() -- otherwise a `param set` (CLI, #39,
-           or a future S.Port push, #42) would silently do nothing until
-           the next reboot, defeating the entire point of making this
-           runtime-settable. Cost is trivial: param_get_u32() only ever
-           reads params.c's own RAM cache, never touches flash (that only
-           happens on a write) -- a handful of array reads every 20ms,
-           same "latest value, poll don't push" philosophy every other
-           stage in this chain already uses. */
+        /* Trim is re-read every pass, so a `param set` or a radio push applies at
+           once. Cheap: it reads the settings' RAM copy, never flash. */
         load_slot_trim();
 
         MappingFrame mapping;
@@ -526,26 +356,19 @@ static void output_task(void *arg) {
 }
 
 void output_start(void) {
-    /* Must happen before anything below reads slotTrim[] --
-       resolve_slot()'s seeding call a few lines down included (issue
-       #39). */
     load_slot_trim();
     load_slot_src();
 
     output_queue = xQueueCreate(1, sizeof(OutputFrame));
 
-    /* Seed the queue before anything downstream can peek it -- a
-       length-1 overwrite queue only holds a valid value once something
-       has actually written to it once. Every slot starts with no known-
-       good value yet, so this seed goes through the exact same
-       substitution path resolve_slot() uses at runtime (sourceValid =
-       false), not a separately hand-rolled one. */
+    /* Seed the queue before anything reads it, through the same path as at
+       run time (no valid source yet). */
     OutputFrame initial = {0};
     initial.status = RX_STATUS_FAILSAFE;
     for (uint8_t i = 0; i < HELM_SERVO_COUNT; i++) {
-        /* No pulses until this slot has had a real value since boot
-           (#80): a HOLD slot has nothing to hold yet, and centre is half
-           throttle on a one-way ESC. A failsafe VALUE is sent at once. */
+        /* No pulses until an output has had a real value (#80): HOLD has nothing
+           to hold, and center is half throttle on a one-way ESC. A failsafe
+           value goes out at once. */
         lastGoodValue[i] = 0U;
         initial.servos[i] = resolve_slot(i, false, 0);
     }
@@ -566,7 +389,7 @@ bool output_slot_info(uint8_t slot, OutputSlotInfo *out) {
         return false;
     }
     uint8_t const src = slotSrc[slot];
-    out->label = slotConfigs[slot].name;
+    out->label = slotNames[slot];
     out->isPassthrough = src_is_channel(src);
     out->channelIndex = out->isPassthrough ? (uint8_t)(src - OUTPUT_SRC_CHANNEL_FIRST) : 0U;
     out->function = out->isPassthrough ? NULL : (src == OUTPUT_SRC_PITCH ? "pitch" : "off");

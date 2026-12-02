@@ -60,12 +60,11 @@ that same UART bridge are bench-verified on the real unit (#13, which
 also fixed a VTOR + heap-exhaustion bug found in the process).
 `nexus_xr` remains unbuildable on purpose (see above).
 
-The real module/scheduler architecture (extensibility, fault isolation/HA
-— what can and can't fail) is NOT designed yet. `src/main.c` is a bring-up
-stub only (one heartbeat task, scheduler started) proving the toolchain
-works end to end — do not treat it as the real firmware structure or build
-features directly onto it without first confirming the actual architecture
-with the user.
+The module architecture is decided and implemented: one FreeRTOS task
+per module, latest-value queues, a supervisor that substitutes fallback
+values and feeds the watchdog, and named task priorities
+([module-architecture.md](../.docs/architecture/module-architecture.md),
+#77, #78). `src/main.c` is the composition root that starts them.
 
 ## Context
 
@@ -120,13 +119,8 @@ with the user before treating them as settled.
 
 ## Before scaffolding
 
-Toolchain/build-system/multi-target scaffolding is done — don't
-re-litigate it, and don't add a fourth board without following the
-existing `boards/<target>/` pattern. What's still open and needs the
-user's confirmation before building further: the module/task architecture
-(task boundaries, how a module registers itself, priority/budget scheme),
-and the fault-isolation/HA model (what happens when a task blows its
-budget, a driver call blocks, or a sensor goes away mid-flight/mid-sail).
-Don't invent these unilaterally and start writing sensor/log/param/
-control-loop code on top of the bring-up stub without that conversation
-happening first.
+Toolchain, multi-target structure and the module architecture are done —
+don't re-litigate them, and don't add a board without following the
+`boards/<target>/` pattern: board facts live there, never as
+`#if defined(STM32...)` in shared code (#105). Still open, and to confirm with the user before building:
+the control law (#50), attitude estimation (#49) and logging (#43).

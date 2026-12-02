@@ -14,14 +14,13 @@
 
 /* Runs when RX has published (#78). */
 
-/* Which channel drives each function input is a per-vehicle setting
-   since #72: `pitch.mode.ch` / `pitch.target.ch` (1..16 = CH1..CH16,
-   0 = not assigned). Read once in mapping_start() -- reboot-only, like
-   output routing. MAPPING_CH_DEFAULT_* are the fallbacks for a board
-   without a param store and match params.c's defaults (CH9 mode
-   3-position switch, CH12 target slider: the bench transmitter setup
-   #34 first hardcoded). An unassigned or out-of-range channel leaves the
-   function in its failsafe state (mode OFF, target centered). */
+/* Each function input's channel is a per-vehicle setting (#72):
+   pitch.mode.ch and pitch.target.ch (1-16, 0 = none), read at start,
+   reboot-only. The defaults are for a board without settings and match
+   params.c's: CH9 a three-position mode switch, CH12 the target slider.
+   No mode channel runs OFF, so the target passes through. No target
+   channel leaves Pitch without a value, and its output's failsafe
+   applies (#99). */
 #define MAPPING_CH_NONE 0U
 #define MAPPING_CH_DEFAULT_PITCH_MODE 9U
 #define MAPPING_CH_DEFAULT_PITCH_TARGET 12U
@@ -39,22 +38,9 @@ static uint8_t load_channel(uint32_t fallback, int paramId) {
     return (value >= 1U && value <= RX_MAX_CHANNELS) ? (uint8_t)value : MAPPING_CH_NONE;
 }
 
-/* Raw-tick range/center is rx.h's RX_CHANNEL_RAW_MIN/MAX/CENTER now --
-   promoted there (issue #36) since output.c needs the same center value
-   for its own failsafe/reverse math, not kept as a private copy here.
-   Bench-confirmed end to end (issue #34, matek_h743, live receiver
-   bound) -- NOT which channel this happens to be wired to (that's the
-   throwaway part, see above), but the raw-tick<->microsecond conversion
-   and equal-thirds banding logic itself, against a genuine 3-position
-   switch's real output: the Taranis's own display showed that switch's
-   three positions as exactly 988/1500/2012us, and `diag mapping` read
-   back raw 172/992/1811 -> OFF/LIMIT/ACTIVE for each position in turn,
-   over the real USART6/PC7 SBUS wiring (board_features.h's own
-   HELM_HAS_SBUS_UART comment) -- not just inferred from the
-   transmitter's displayed values. Canonical min/center/max, not
-   some arbitrary in-between value, so this equal-thirds banding classifies
-   all three with wide margin regardless of exactly where the two
-   boundaries fall. */
+/* The channel's range in thirds: OFF, LIMIT, ACTIVE. Checked on the bench
+   (#34): the switch's 988/1500/2012 us read raw 172/992/1811, each far from
+   a boundary. */
 static PitchMode pitch_mode_from_raw(uint16_t raw) {
     uint16_t const span = RX_CHANNEL_RAW_MAX - RX_CHANNEL_RAW_MIN;
     uint16_t const lowBoundary = (uint16_t)(RX_CHANNEL_RAW_MIN + span / 3U);
@@ -74,10 +60,7 @@ static QueueHandle_t mapping_queue;
 static void mapping_task(void *arg) {
     (void)arg;
 
-    /* Registers from this task's own context, not mapping_start() -- see
-       supervisor_register()'s header comment: concurrent module tasks
-       registering after the scheduler starts is exactly the race its
-       critical section protects against. */
+    /* Registers from its own task, as every module does. */
     /* Static: afroflight32's 384-byte stack had 4 bytes left (#91). */
     static MappingFrame fallback;
     fallback.status = RX_STATUS_FAILSAFE;
@@ -93,25 +76,25 @@ static void mapping_task(void *arg) {
         RxFrame in;
         rx_get_latest(&in);
 
-        /* channels[] stays a straight passthrough copy regardless of
-           status: each output applies its own failsafe (#66). */
+        /* Channels pass through whatever the status: each output applies its
+           own failsafe (#66). */
         MappingFrame out;
         memcpy(out.channels, in.channels, sizeof(out.channels));
         out.status = in.status;
 
         /* Raw 0 on an assigned channel is the receiver's "no pulses", and
            is seen for a moment when a link returns (#66). Never live. */
-        out.pitchValid = in.status == RX_STATUS_OK &&
-                         (pitchModeCh == MAPPING_CH_NONE || in.channels[pitchModeCh - 1U] != 0U) &&
-                         (pitchTargetCh == MAPPING_CH_NONE || in.channels[pitchTargetCh - 1U] != 0U);
+        out.pitchValid = in.status == RX_STATUS_OK && pitchTargetCh != MAPPING_CH_NONE &&
+                         in.channels[pitchTargetCh - 1U] != 0U &&
+                         (pitchModeCh == MAPPING_CH_NONE || in.channels[pitchModeCh - 1U] != 0U);
 
-        if (!out.pitchValid || pitchModeCh == MAPPING_CH_NONE || pitchTargetCh == MAPPING_CH_NONE) {
-            /* Mode/target function failsafe substitution -- this stage's
-               own job (mapping.h's header comment), unlike passthrough. */
+        if (!out.pitchValid) {
+            /* Pitch's failsafe is decided here (mapping.h). */
             out.pitchMode = PITCH_MODE_OFF;
             out.pitchTarget = RX_CHANNEL_RAW_CENTER;
         } else {
-            out.pitchMode = pitch_mode_from_raw(in.channels[pitchModeCh - 1U]);
+            out.pitchMode =
+                pitchModeCh == MAPPING_CH_NONE ? PITCH_MODE_OFF : pitch_mode_from_raw(in.channels[pitchModeCh - 1U]);
             out.pitchTarget = in.channels[pitchTargetCh - 1U];
         }
 
@@ -131,9 +114,7 @@ void mapping_start(void) {
 
     mapping_queue = xQueueCreate(1, sizeof(MappingFrame));
 
-    /* Seed the queue before anything downstream can peek it -- a
-       length-1 overwrite queue only holds a valid value once something
-       has actually written to it once. */
+    /* Seed the queue before anything reads it. */
     MappingFrame initial = {0};
     initial.status = RX_STATUS_FAILSAFE;
     initial.pitchMode = PITCH_MODE_OFF;

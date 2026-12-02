@@ -35,7 +35,7 @@ MAX_FRAME = 176
 # Functions above MAX_FRAME that don't run on a small stack, each with its
 # own ceiling. (file, function): (bytes, where it runs)
 FRAME_EXCEPTIONS = {
-    ("board.c", "system_clock_config"): (336, "startup, main stack"),
+    ("board.c", "system_clock_config"): (352, "startup, main stack"),
     ("board.c", "board_battery_adc_init"): (232, "battery task, 4x stack"),
     ("board.c", "board_gps_uart_init"): (192, "GPS task, 4x stack"),
     ("diag.c", "diag_dispatch"): (336, "CLI task, 4x stack"),

@@ -2,9 +2,7 @@
 
 #include "board_features.h"
 
-/* Whole-file guard -- see sport.h's own comment for why. Compiles to an
-   empty translation unit on any board without a ported
-   board_sport_uart_* transport (board.h). */
+/* Empty on a board without a board_sport_uart_* transport (board.h). */
 #if HELM_HAS_SPORT_UART
 
 #include <stdbool.h>
@@ -17,97 +15,41 @@
 #include "params.h"
 #endif
 
-/* Physical ID this board answers under -- 0x1B, one of four values
-   Betaflight reserves for FC-as-sensor use (FSSP_SENSOR_ID1),
-   bench-confirmed working against a real receiver on
-   aoa-boat-controller's identical UART7/PE8 wiring (four candidate IDs
-   tried there; all behaved identically -- see that project's
-   docs/decisions.md). Not yet independently re-chosen for this
-   project's own bus -- same proven-safe-placeholder status it carried
-   there. */
+/* Physical ID Helm answers polls on: 0x1B, one of the IDs Betaflight
+   reserves for a flight controller (FSSP_SENSOR_ID1). Works with the
+   receiver on this wiring (aoa-boat-controller tried four; all did). */
 #define SPORT_PHYSICAL_ID 0x1B
 
-/* Issue #42 -- push/write direction. Physical ID a Lua
-   sportTelemetryPush() call rides on -- 0x0D, Betaflight's own
-   FSSP_SENSOR_ID2 (telemetry/smartport.h), one of the reserved sensor
-   IDs a real FrSky receiver's poll round-robin always cycles through
-   regardless of whether a real sensor answers it, which is exactly what
-   a Lua push piggybacks on. Verified against that real, working,
-   production implementation (master branch, checked 2026-09-21) --
-   NOT aoa-boat-controller's own kPushPhysicalId, even though that
-   project happened to pick the same value; this project's own choice is
-   independently grounded in the real Betaflight source, not carried
-   over from that project's unverified attempt (see sport_receive_byte()
-   below for the fuller reasoning on why this diverges from that
-   project's design past the physical ID). */
+/* Physical ID a Lua sportTelemetryPush() arrives on (#42): 0x0D,
+   Betaflight's FSSP_SENSOR_ID2. The receiver polls it whether or not a
+   sensor answers, which is what a push rides on. */
 #define SPORT_PUSH_PHYSICAL_ID 0x0D
 
-/* This project's own frameId for "set one trim param" push
-   frames -- deliberately NOT Betaflight's real MSP-over-telemetry
-   frameIds (FSSP_MSPC_FRAME_SMARTPORT 0x30 / FSSP_MSPC_FRAME_FPORT 0x31
-   / FSSP_MSPS_FRAME 0x32, telemetry/smartport.h), since this project
-   doesn't implement generic MSP request/response reassembly -- the
-   actual need ("set one params.h ParamId to one u32 value") fits in a
-   single unchunked frame, so building a full MSP layer would be scope
-   nobody asked for. Picked from the unclaimed range above
-   FSSP_MSPS_FRAME and below this project's own DIY telemetry-data-ID
-   block (SPORT_TEST_DATA_ID etc., a different ID space -- frameId and
-   dataId are unrelated fields -- kept visually distinct anyway). */
+/* Frame ID of a "set one setting" push. Not one of Betaflight's MSP frame
+   IDs (0x30-0x32): one setting fits one frame, so Helm doesn't implement
+   MSP. */
 #define SPORT_SET_PARAM_FRAME_ID 0x50
 
-/* Plain-DIY data ID (0x5100-0x52FF range) for TELEM_FIELD_TEST -- same
-   ID and justification aoa-boat-controller used for its own heartbeat
-   sensor: no native FrSky type applies, purpose is purely an
-   unambiguous "is this alive" signal on the radio's telemetry screen.
-   Deliberately NOT in EdgeTX's DIY_STREAM range (0x5000-0x50FF) -- that
-   project's docs/decisions.md documents DIY_STREAM funneling into a
-   shared, easily-starved Lua queue. Irrelevant here today (no push/MSP
-   path exists at all, see sport.h), but worth staying out of from day
-   one rather than relearning that the hard way once one does. */
+/* Heartbeat (uptime). DIY range 0x5100-0x52FF; staying out of EdgeTX's
+   DIY_STREAM range (0x5000-0x50FF), which feeds a shared Lua queue. */
 #define SPORT_TEST_DATA_ID 0x5100
 
-/* Issue #33's first two real fields.
-
-   TELEM_FIELD_BARO_TEMPERATURE uses FrSky's own native T1 data ID
-   (0x0400) rather than a DIY one -- real type exists, value is plain
-   whole degrees C with no scaling, so a stock radio labels and displays
-   it correctly with no Lua script needed, unlike the DIY ones.
-
-   TELEM_FIELD_BARO_PRESSURE has no matching native type: FrSky's
-   altitude/vario sensors report a derived altitude, not raw station
-   pressure, and deriving true altitude needs a reference-pressure/
-   calibration design that doesn't exist yet (explicitly out of scope
-   for this issue) -- so this stays a DIY ID in the same 0x51xx block,
-   whole Pascals (plenty of resolution for "is this sane").
-
-   COMPAT SHIM, tracked in issue #63: 0x5106, not 0x5101 -- this whole
-   0x51xx block mirrors aoa-boat-controller's own ID map (baro was 0x5106
-   there too), so a radio still set up for that firmware (stored sensors
-   + its aoamon.lua) decodes Helm correctly. Pressure originally went out
-   on 0x5101, which that radio setup unpacks as AoA mode+target -- bench
-   2026-10-13 showed a constant "LIMIT, 364.7 deg" that was really
-   102006 Pa. */
+/* Baro temperature on FrSky's native T1, which a radio shows without Lua.
+   Pressure has no native ID (FrSky sends altitude), so it's whole Pa on a
+   DIY ID: 0x5106, as aoa-boat-controller sent it, because a radio set up
+   for that firmware reads 0x5101 as mode and target (#63). */
 #define SPORT_BARO_TEMPERATURE_DATA_ID 0x0400
 #define SPORT_BARO_PRESSURE_DATA_ID 0x5106
 
-/* COMPAT SHIM, tracked in issue #63 -- aoa-boat-controller's
-   kSportModeTargetDataId, same wire shape: high 16 bits = pitch mode
-   (0=OFF/1=LIMIT/2=ACTIVE, same order as mapping.h's PitchMode), low 16
-   bits = (int16)(TELEM_FIELD_PITCH_TARGET * 100) -- centidegrees for
-   LIMIT/ACTIVE, centipercent of slider travel for OFF. 0x5102-0x5105 and
-   0x5107 (PID gains, servo endpoints, flash %, mag heading there) are
-   left unused on purpose so nothing else lands on an ID that radio setup
-   already reads a different meaning into -- see #63. */
+/* Pitch mode and target, packed as aoa-boat-controller does (#63): mode in
+   the high 16 bits (0 OFF, 1 LIMIT, 2 ACTIVE), (int16)(target * 100) in the
+   low: degrees in LIMIT/ACTIVE, percent of slider travel in OFF. Keep
+   0x5102-0x5105 and 0x5107 free: that radio setup reads its own meaning
+   into them. */
 #define SPORT_AOA_MODE_TARGET_DATA_ID 0x5101
 
-/* Issue #41 -- native FrSky data IDs for battery/GPS, verified against
-   Betaflight's own telemetry/smartport.c (src/main/telemetry/smartport.c,
-   master branch, checked 2026-09-21) rather than guessed -- this project's
-   own established standard for any protocol fact (same source #18/#33's
-   frame-building/checksum code was itself ported from). Using real native
-   IDs, not DIY ones, means these show up correctly labeled/scaled on a
-   stock radio with no Lua script needed, same reasoning
-   SPORT_BARO_TEMPERATURE_DATA_ID's own T1 choice already used. */
+/* Native FrSky IDs (#41), as Betaflight's telemetry/smartport.c uses them,
+   so a radio labels and scales them without Lua. */
 #define SPORT_VFAS_DATA_ID 0x0210     /* FSSP_DATAID_VFAS -- pack voltage, 0.01V units */
 #define SPORT_CURRENT_DATA_ID 0x0200  /* FSSP_DATAID_CURRENT -- pack current, 0.1A units */
 #define SPORT_LATLONG_DATA_ID 0x0800  /* FSSP_DATAID_LATLONG -- same ID sent twice per full
@@ -115,12 +57,13 @@
                                           sport_encode_gps_coord()'s own comment */
 #define SPORT_GPS_ALT_DATA_ID 0x0820  /* FSSP_DATAID_GPS_ALT -- centimeters */
 #define SPORT_SPEED_DATA_ID 0x0830    /* FSSP_DATAID_SPEED -- knots * 1000 */
+/* T2 ("Tmp2" on the radio). S.Port has no ID for satellites. Plain
+   count; AoA packed fix and quality into the same ID, but no radio script
+   reads it (#63). */
+#define SPORT_GPS_SATS_DATA_ID 0x0410
 
-/* How to turn a telemetry.h field's raw physical-unit value (volts,
-   amps, degrees, meters, m/s -- see each TELEM_FIELD_* comment) into
-   the integer this data ID actually expects on the wire. Most existing
-   fields (test, baro) already store the exact value S.Port wants and
-   need no conversion; the new ones in this issue don't. */
+/* Converts a telemetry value (volts, amps, metres, m/s, degrees) to the
+   integer its data ID carries. */
 typedef enum {
     SPORT_ENCODE_RAW,               /* cast straight to int32 -- test/baro's existing shape */
     SPORT_ENCODE_CENTIVOLTS,        /* volts -> volts*100 */
@@ -133,16 +76,10 @@ typedef enum {
                                         TELEM_FIELD_PITCH_TARGET itself (#63) */
 } SportEncodeKind;
 
-/* One entry per field this board's single physical ID (SPORT_PHYSICAL_ID)
-   can report -- real multi-value FrSky sensors (e.g. an FLVSS cycling
-   through cell voltages) answer one data ID per poll and rotate, rather
-   than trying to cram everything into one poll's response; sport_task()
-   below does the same. TELEM_FIELD_GPS_LATITUDE/_LONGITUDE deliberately
-   share SPORT_LATLONG_DATA_ID -- that's the real FrSky protocol shape
-   (one ID, alternating meaning), not a mistake; sport_encode_value()
-   below is what tells them apart. TELEM_FIELD_GPS_SATELLITES has no
-   entry here -- no native S.Port slot exists for it (telemetry.h's own
-   comment), CLI diag only. */
+/* What Helm answers, one value per poll in turn, as multi-value FrSky
+   sensors do. Latitude and longitude share one ID; bit 31 tells them apart
+   (sport_encode_gps_coord()). Satellites are sent without a fix too, the
+   other GPS values aren't. */
 static const struct {
     TelemetryField field;
     uint16_t dataId;
@@ -161,22 +98,14 @@ static const struct {
     {TELEM_FIELD_GPS_LONGITUDE, SPORT_LATLONG_DATA_ID, SPORT_ENCODE_GPS_LON},
     {TELEM_FIELD_GPS_ALTITUDE, SPORT_GPS_ALT_DATA_ID, SPORT_ENCODE_ALT_CM},
     {TELEM_FIELD_GPS_SPEED, SPORT_SPEED_DATA_ID, SPORT_ENCODE_SPEED_KNOTS_X1000},
+    {TELEM_FIELD_GPS_SATELLITES, SPORT_GPS_SATS_DATA_ID, SPORT_ENCODE_RAW},
 #endif
 };
 #define SPORT_FIELD_COUNT (sizeof(sport_fields) / sizeof(sport_fields[0]))
 
-/* Packs a signed decimal-degrees value into FrSky's real LATLONG wire
-   format -- ported verbatim (not re-derived) from Betaflight's
-   telemetry/smartport.c FSSP_DATAID_LATLONG case: magnitude in degrees
-   is rescaled to minutes*10000 via the exact same "(x + x/2) / 25"
-   fixed-point trick that file uses (equivalent to x*0.06, i.e.
-   degrees*1e7 -> minutes*10000, but division-by-power-of-2-friendly),
-   bit30 set if the original value was negative (S or W), bit31 set only
-   for longitude (0 for latitude) -- that source's own comment: "the MSB
-   of the sent uint32_t helps FrSky keep track". isLongitude selects
-   which of those last two bits this call sets; the caller (sport_encode_
-   value()) is responsible for actually alternating between the two
-   across polls, same "same ID sent twice" shape that source uses. */
+/* FrSky's LATLONG format, from Betaflight's smartport.c: minutes * 10000
+   ("(x + x/2) / 25" is degrees * 1e7 * 0.06), bit 30 set for S/W, bit 31
+   set for longitude. */
 static uint32_t sport_encode_gps_coord(float degrees, bool isLongitude) {
     float const absDegrees = degrees < 0.0f ? -degrees : degrees;
     uint32_t const scaledE7 = (uint32_t)(absDegrees * 10000000.0f);
@@ -191,12 +120,7 @@ static uint32_t sport_encode_gps_coord(float degrees, bool isLongitude) {
     return packed;
 }
 
-/* Converts one telemetry.h entry's raw physical-unit value into the
-   int32_t sport_build_data_frame() should actually send, per this
-   field's SportEncodeKind. Scale factors (100, 10, 100, 1944.0/100)
-   match Betaflight's own smartport.c comments verbatim (see each
-   SportEncodeKind enumerator's own comment above) -- not independently
-   derived. */
+/* Scale factors as in Betaflight's smartport.c. */
 static int32_t sport_encode_value(SportEncodeKind encode, float value) {
     switch (encode) {
     case SPORT_ENCODE_CENTIVOLTS:
@@ -206,19 +130,13 @@ static int32_t sport_encode_value(SportEncodeKind encode, float value) {
     case SPORT_ENCODE_ALT_CM:
         return (int32_t)(value * 100.0f);
     case SPORT_ENCODE_SPEED_KNOTS_X1000:
-        /* m/s -> knots*1000: 1 m/s = 1.943844 knots, same conversion
-           constant smartport.c's own cm/s-based comment uses, rescaled
-           here since gps.c's own TELEM_FIELD_GPS_SPEED is m/s, not
-           cm/s. */
         return (int32_t)(value * 1943.844f);
     case SPORT_ENCODE_GPS_LAT:
         return (int32_t)sport_encode_gps_coord(value, false);
     case SPORT_ENCODE_GPS_LON:
         return (int32_t)sport_encode_gps_coord(value, true);
     case SPORT_ENCODE_AOA_MODE_TARGET: {
-        /* Two fields, one ID -- the only encoder that reads a second
-           field itself rather than taking it as value. Target is always
-           OK (telemetry.c), so no status check needed for it here. */
+        /* Reads the target itself; it's always OK (telemetry.c). */
         TelemetryEntry target;
         telemetry_get(TELEM_FIELD_PITCH_TARGET, &target);
         uint16_t const mode = (uint16_t)(int16_t)value;
@@ -237,13 +155,9 @@ static int32_t sport_encode_value(SportEncodeKind encode, float value) {
 #define SPORT_DATA_FRAME 0x10
 #define SPORT_MAX_STUFFED_BYTES 16 /* worst case: 8 raw bytes, every one stuffed to 2 */
 
-/* Appends `byte` to `bytes`, stuffed if it collides with a reserved
-   value, and folds the raw (unstuffed) value into `checksum` -- matches
-   Betaflight's own checksum ordering (sums before stuffing is applied).
-   Ported from aoa-boat-controller's lib/SPort/Shared/SportFrame
-   (its own header cites Betaflight's telemetry/smartport.c and
-   rx/frsky_crc.c as source, cross-checked there against ArduPilot's
-   AP_Frsky_SPort.cpp too -- not derived from scratch here). */
+/* Appends `byte`, stuffed if it's a reserved value, and adds the
+   unstuffed value to `checksum`. Ported from aoa-boat-controller's
+   SportFrame, which follows Betaflight's smartport.c and frsky_crc.c. */
 static void sport_append_stuffed(uint8_t *bytes, uint8_t *length, uint8_t byte, uint16_t *checksum) {
     *checksum = (uint16_t)(*checksum + byte);
     if (byte == SPORT_DLE || byte == SPORT_START_STOP) {
@@ -254,10 +168,8 @@ static void sport_append_stuffed(uint8_t *bytes, uint8_t *length, uint8_t byte, 
     }
 }
 
-/* Builds a data frame (frame type 0x10) for dataId/value -- checksum
-   computed and byte-stuffing applied, ready to write to the transport
-   byte-for-byte in order. Classic FrSky additive checksum: sum bytes as
-   uint16_t, fold to 8 bits, 0xFF - result. Returns the stuffed length. */
+/* Builds a data frame (type 0x10): stuffed, with FrSky's checksum (sum as
+   uint16, folded to 8 bits, 0xFF minus that). Returns its length. */
 static uint8_t sport_build_data_frame(uint8_t *bytes, uint16_t dataId, int32_t value) {
     uint8_t length = 0;
     uint16_t checksum = 0;
@@ -275,39 +187,19 @@ static uint8_t sport_build_data_frame(uint8_t *bytes, uint16_t dataId, int32_t v
     }
     uint8_t const checksumByte = (uint8_t)(0xFF - checksum);
 
-    /* The checksum byte isn't itself folded into the running checksum --
-       it IS the checksum -- so pass a throwaway accumulator, just
-       reusing sport_append_stuffed() for its stuffing logic. */
+    /* The checksum byte isn't part of the sum; only its stuffing is wanted. */
     uint16_t discard = 0;
     sport_append_stuffed(bytes, &length, checksumByte, &discard);
 
     return length;
 }
 
-/* Poll/push receive state machine, one byte at a time. The poll-only
-   half mirrors the original version (aoa-boat-controller's own
-   SportSensor::checkPoll()); the push half (issue #42) is ported from
-   Betaflight's own telemetry/smartport.c smartPortDataReceive() (master
-   branch, checked 2026-09-21) -- the real, production S.Port receive
-   state machine any Lua sportTelemetryPush() call actually rides on,
-   used deliberately INSTEAD OF aoa-boat-controller's own SportSensor/
-   SportCommand attempt at the same feature: that project's own code
-   comments flag its push-decode path as never bench-tested against a
-   real EdgeTX push call (issue #42's own body has the full citation),
-   where this one is copied from a mechanism already proven in
-   production by every real Betaflight OSD/config Lua script that uses
-   MSP-over-telemetry. This project's own outbound checksum convention
-   (sport_build_data_frame(): running additive sum, final byte = 0xFF
-   minus that sum) and Betaflight's inbound check below (accumulate
-   EVERY byte including the checksum byte itself, valid iff the 8-bit
-   fold equals exactly 0xFF) are the same algorithm viewed from either
-   end -- the inbound side never needs to separately compute "what
-   should the checksum have been."
-
-   The poll marker and physical-ID byte are never themselves stuffed
-   (specifically chosen values that never collide with SPORT_START_STOP)
-   -- destuffing only applies to payload bytes, handled inside the push
-   half below. */
+/* Receive state machine, one byte at a time. The push half (#42) is
+   Betaflight's smartPortDataReceive(), which every Betaflight Lua script
+   using MSP over telemetry relies on. Its checksum check (sum every byte,
+   checksum included, fold, expect 0xFF) is the same algorithm as
+   sport_build_data_frame()'s, seen from the other end. The poll marker and
+   physical ID are never stuffed. */
 typedef enum {
     SPORT_RX_IDLE,
     SPORT_RX_AWAITING_ID,
@@ -317,46 +209,28 @@ typedef enum {
 static SportRxState sportRxState = SPORT_RX_IDLE;
 static bool sportRxByteStuffing;
 
-/* frameId(1) + valueId(2, little-endian) + data(4, little-endian) --
-   matches smartPortPayload_t's real on-wire shape (telemetry/
-   smartport.h), reconstructed by hand from raw bytes below rather than
-   overlaid via a packed struct pointer -- same "manual little-endian
-   byte assembly, no struct-cast-onto-a-buffer" discipline this file's
-   own sport_build_data_frame() already uses for the outbound direction. */
+/* frameId (1) + valueId (2, LE) + data (4, LE), as Betaflight's
+   smartPortPayload_t. */
 static uint8_t sportPushBuf[7];
 static uint8_t sportPushLen;
 static uint16_t sportPushChecksum;
 
-/* Bench diagnostics -- see sport.h's own comment. */
 static uint32_t sportPollMarkerCount;
 static uint32_t sportPollMatchCount;
 static uint32_t sportPushAppliedCount;
 static uint32_t sportPushRejectedCount;
 
 #if HELM_FEATURE_PARAMS_PERSIST
-/* Applies one successfully-decoded, checksum-valid SPORT_SET_PARAM_
-   FRAME_ID frame (sport_receive_byte() below already checked the
-   frameId before calling this). Only ever writes output.c's own
-   params-backed trim block (#39) -- PARAM_OUTPUT_SLOT_BASE
-   .. PARAM_COUNT-1 -- never any other param (input_mode, servo_rate,
-   ...), regardless of what valueId a malformed or unexpected frame
-   claims: a stray/malicious push silently overwriting the RX protocol
-   pick or PWM rate mid-race would be a far worse failure than just
-   being ignored.
-
-   No ack/reply frame sent back in this first pass (issue #42's own
-   scope, matching every other placeholder-period stage in this
-   codebase's history) -- output.c's own per-tick trim reload
-   (#39 follow-up) means the servo itself visibly moving is the
-   confirmation, same as a CLI `param set` today. */
+/* Applies a valid "set one setting" push. Only output trim (#39): a stray
+   or malicious push must never change the receiver protocol or the servo
+   rate mid-race. No reply to the radio yet; the servo moving is the
+   confirmation. */
 static void sport_apply_push(uint16_t valueId, uint32_t data) {
     if (!param_id_is_output_field((ParamId)valueId)) {
         sportPushRejectedCount++;
         return;
     }
-    /* #65 -- same validated setter the CLI uses. No reply channel exists
-       yet to tell the radio why (see above), so a rejection is only
-       visible via `diag sport`'s push_rejected counter. */
+    /* Same validation as the CLI (#65). A rejection only shows in `diag sport`. */
     if (param_set_output((ParamId)valueId, data) == PARAM_OK) {
         sportPushAppliedCount++;
     } else {
@@ -365,12 +239,8 @@ static void sport_apply_push(uint16_t valueId, uint32_t data) {
 }
 #endif
 
-/* Returns true exactly once per poll addressed to our own response ID
-   (SPORT_PHYSICAL_ID) -- same observable behavior/call-site contract as
-   the original poll-only version. Push-frame bytes (physical ID
-   SPORT_PUSH_PHYSICAL_ID) are consumed and applied entirely inside this
-   function; a complete, checksum-valid one calls sport_apply_push()
-   directly and never surfaces to the caller. */
+/* True once per poll addressed to SPORT_PHYSICAL_ID. A push frame is
+   consumed and applied here and never reaches the caller. */
 static bool sport_receive_byte(uint8_t b) {
     if (b == SPORT_START_STOP) {
         sportRxState = SPORT_RX_AWAITING_ID;
@@ -409,12 +279,8 @@ static bool sport_receive_byte(uint8_t b) {
             return false;
         }
 
-        /* This byte is the checksum itself -- frame complete either
-           way, resync to the next poll marker regardless of whether
-           it's valid (same unconditional resync
-           smartPortDataReceive()'s own trailing branch uses -- there,
-           skipUntilStart = true is set before the pass/fail check too,
-           not only on success). */
+        /* The checksum byte: the frame is complete either way, so resync to the
+           next start byte whether it's valid or not, as Betaflight does. */
         sportRxState = SPORT_RX_IDLE;
         sportPushChecksum = (uint16_t)(sportPushChecksum + b);
         sportPushChecksum = (uint16_t)((sportPushChecksum & 0xFF) + (sportPushChecksum >> 8));
@@ -447,36 +313,32 @@ void sport_get_push_counters(uint32_t *applied, uint32_t *rejected) {
     *rejected = sportPushRejectedCount;
 }
 
-/* Round-robin index into sport_fields[] -- advances exactly once per poll
-   addressed to us, regardless of whether that poll's chosen field ends
-   up sending a frame (see below), so one persistently FAILED field can't
-   starve the rotation by getting re-picked every time. */
+/* Round-robin index into sport_fields[]. A FAILED field is passed over for
+   the next valid one within the same poll: the poll addresses the whole
+   device, and the receiver polls a device that stays silent less often. */
 static uint8_t sportFieldIndex;
 
 static void sport_task(void *arg) {
     (void)arg;
 
     for (;;) {
-        /* Blocks until board.c's UART7 ISR notifies us a byte arrived --
-           see board_sport_uart_set_rx_task()'s own comment for why
-           protocol logic lives here, in task context, and not in the
-           ISR. */
+        /* Woken by the UART interrupt; the protocol runs here, not in the ISR. */
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
         while (board_sport_uart_available()) {
             uint8_t const b = board_sport_uart_read_byte();
             if (sport_receive_byte(b)) {
-                uint8_t const fieldIndex = sportFieldIndex;
-                sportFieldIndex = (uint8_t)((sportFieldIndex + 1) % SPORT_FIELD_COUNT);
-
                 TelemetryEntry entry;
-                telemetry_get(sport_fields[fieldIndex].field, &entry);
+                uint8_t fieldIndex;
+                uint8_t tried = 0;
+                do {
+                    fieldIndex = sportFieldIndex;
+                    sportFieldIndex = (uint8_t)((sportFieldIndex + 1) % SPORT_FIELD_COUNT);
+                    telemetry_get(sport_fields[fieldIndex].field, &entry);
+                } while (entry.status == TELEM_STATUS_FAILED && ++tried < SPORT_FIELD_COUNT);
 
-                /* Skip this poll's response entirely rather than send a
-                   fabricated value -- a real device not answering every
-                   single poll is normal S.Port behavior, unlike lying
-                   about a field's value would be (baro.h's own comment
-                   on this same discipline). */
+                /* Nothing valid at all: stay silent rather than send a
+                   made-up value. */
                 if (entry.status != TELEM_STATUS_FAILED) {
                     int32_t const wireValue = sport_encode_value(sport_fields[fieldIndex].encode, entry.value);
                     uint8_t frame[SPORT_MAX_STUFFED_BYTES];
@@ -494,9 +356,7 @@ void sport_start(void) {
        erasing the flash goes deep (#91). */
     xTaskCreate(sport_task, "sport", configMINIMAL_STACK_SIZE * 2, NULL, TASK_PRIO_LINK, &task);
 
-    /* Must be registered before board_sport_uart_init() enables RXNE --
-       otherwise a poll byte could arrive before the ISR has a task to
-       notify. */
+    /* Before the UART is enabled, so the first byte has a task to wake. */
     board_sport_uart_set_rx_task(task);
     board_sport_uart_init();
 }

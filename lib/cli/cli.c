@@ -27,41 +27,22 @@
 #endif
 #endif
 
-#if defined(STM32H7)
-#include "stm32h7xx_hal.h"
-#elif defined(STM32F7)
-#include "stm32f7xx_hal.h"
-#elif defined(STM32F1)
-#include "stm32f1xx_hal.h"
-#else
-#error "Unknown MCU family -- add its HAL include here for this board."
-#endif
+#include "board_hal.h"
 
-/* `status` command handler: prints the board name and current uptime.
-   The first real command, added to prove the CLI round-trips. */
+/* `status`: board name, uptime and why it last restarted (#101). */
 static void cmd_status(const char *args) {
     (void)args;
-    char line[64];
-    snprintf(line, sizeof(line), "board: %s  uptime: %lu ms\r\n", HELM_BOARD_NAME,
-              (unsigned long)HAL_GetTick());
+    char line[112];
+    snprintf(line, sizeof(line), "board: %s  uptime: %lu ms  reset: %s (0x%08lx)\r\n", HELM_BOARD_NAME,
+             (unsigned long)HAL_GetTick(), board_reset_cause(), (unsigned long)board_reset_flags());
     shell_print(line);
 }
 
 #if HELM_HAS_ROM_BOOTLOADER_JUMP
-/* `dfu` command handler: reboots straight into this chip's ROM
-   bootloader over the same cable the CLI itself runs over -- the reason
-   this feature was built in the first place, closing the loop with
-   lib/bootloader so no BOOT-button/ST-Link is needed to reflash. Not
-   necessarily USB DFU class specifically, despite the command's name
-   (kept for muscle-memory/consistency across boards) -- matek_h743's is
-   real USB DFU (lib/bootloader/stm32h7.c), afroflight32's (issue #28,
-   lib/bootloader/stm32f1.c) is the chip's plain UART bootloader (AN3155)
-   instead, reached over the same USART1 the CLI already runs over via
-   the onboard USB-serial converter. Gated on HELM_HAS_ROM_BOOTLOADER_JUMP,
-   not just HELM_FEATURE_CLI (issue #13) -- a board can have a CLI
-   without a ported bootloader-jump (nexus_xr has neither at all; see
-   board_features.h), so this would fail to link if registered
-   unconditionally. */
+/* `dfu`: reboots into the chip's ROM bootloader over the CLI's own
+   cable, so no BOOT button or ST-Link is needed to flash. USB DFU on
+   matek_h743; on afroflight32 (#28) the UART bootloader (AN3155) on the
+   same USART1. Only on boards with HELM_HAS_ROM_BOOTLOADER_JUMP (#13). */
 static void cmd_dfu(const char *args) {
     (void)args;
     shell_print("rebooting into ROM bootloader...\r\n");
@@ -70,17 +51,8 @@ static void cmd_dfu(const char *args) {
 #endif
 
 #if HELM_FEATURE_PARAMS_PERSIST
-/* `param` command handler: list/show/set over the generic persisted-
-   param store (issue #32). A real operational command, not a bench-only
-   diagnostic (see .docs/cli.md's "Adding a command" section), so it
-   lives here directly rather than as a lib/diag subcommand. param_format()
-   and param_apply() handle the two types (params.h), for every param except the 4 `.port` fields
-   issue #54 added, which this file special-cases by ParamId (letter
-   encoding, param_id_is_port_field() below) rather than by a second
-   ParamType -- see params.h's own PARAM_PORT_UNSET comment for why the
-   store itself still only ever sees a raw index. A real second
-   ParamType would still need proper per-type dispatch here, not just a
-   wider printf. */
+/* `param`: list, show and set (#32). The four .port settings show and
+   take letters; every other value is a number, signed for I32. */
 static char const *param_format(ParamId id, uint32_t value, char *buf, size_t len) {
     if (g_paramDefs[id].type == PARAM_TYPE_I32) {
         snprintf(buf, len, "%ld", (long)(int32_t)value);
@@ -92,15 +64,10 @@ static char const *param_format(ParamId id, uint32_t value, char *buf, size_t le
 
 static void param_print_value(ParamId id) {
     uint32_t value = 0;
-    param_get_u32(id, &value); /* id always in range here -- every call site below already checked */
+    param_get_u32(id, &value); /* callers check the id */
     char line[80];
 
-    /* Issue #54 -- `.port` fields print as a letter (or "none" for
-       PARAM_PORT_UNSET), not a raw index -- params.h's own comment on
-       PARAM_PORT_UNSET explains why this store keeps the raw index and
-       leaves letter<->index translation to this layer. Every other
-       param, including this same subsystem's own `.protocol`/`.source`,
-       stays plain decimal, same as before this issue. */
+    /* .port shows a letter, or "none". */
     if (param_id_is_port_field(id)) {
         if (value == PARAM_PORT_UNSET) {
             snprintf(line, sizeof(line), "%s = none\r\n", g_paramDefs[id].name);
@@ -116,27 +83,14 @@ static void param_print_value(ParamId id) {
     shell_print(line);
 }
 
-/* Which physical transport a `.port` field needs (params.h's own
-   ParamPortTransport comment explains why the store itself doesn't
-   derive this from `.protocol`). A real hardware fact, not a param-store
-   concern: mag is this project's one I2C-based subsystem (matek_h743's
-   Port H, afroflight32's Port B -- both I2C compass buses,
-   .docs/hardware.md); gps/input/telemetry are all serial protocols
-   (NMEA/UBX, SBUS/CRSF, S.Port/CRSF) over a UART, same as every port
-   they claim on real hardware today. Whichever driver (#55-57)
-   eventually calls param_set_port() directly instead of going through
-   this CLI owns this same fact itself at that point -- it doesn't move
-   into lib/params/. */
+/* Which transport a .port needs: mag is I2C (matek_h743's port H,
+   afroflight32's port B), the rest are UARTs. */
 static ParamPortTransport param_port_field_transport(ParamId id) {
     return id == PARAM_MAG_PORT ? PARAM_PORT_TRANSPORT_I2C : PARAM_PORT_TRANSPORT_UART;
 }
 
-/* Parses a `.port` field's CLI value: a single letter (a-i, case-
-   insensitive) or the literal "none" to clear the claim
-   (PARAM_PORT_UNSET) -- issue #54's own Encoding section calls for
-   human-readable letters, not a raw index, on the input side too.
-   Returns false (outValue unchanged) on anything else -- multi-
-   character strings, digits, punctuation. */
+/* A .port value: one letter (any case) or "none". False for anything
+   else. */
 static bool param_parse_port_value(char const *str, uint32_t *outValue) {
     if (strcmp(str, "none") == 0) {
         *outValue = PARAM_PORT_UNSET;
@@ -149,11 +103,9 @@ static bool param_parse_port_value(char const *str, uint32_t *outValue) {
     return false;
 }
 
-/* Issue #69 -- the one write path shared by the human `param set` and the
-   machine `cfg set`: parse the value text, then hand it to the params
-   store's own validated setter. Both commands therefore get exactly the
-   same ParamResult for the same input; they only differ in how they
-   print it. */
+/* The one write path for `param set` and `cfg set` (#69): parse, then
+   the store's checked setter. Both get the same result for the same
+   input; only the printing differs. */
 static ParamResult param_apply(ParamId id, char const *valueStr) {
     if (param_id_is_port_field(id)) {
         uint32_t portValue = 0;
@@ -177,8 +129,8 @@ static ParamResult param_apply(ParamId id, char const *valueStr) {
 
 static char const *const kUnitNames[] = {"", "us", "mdps", "cdeg"}; /* ParamUnit */
 
-/* Human-readable detail for a rejection, from the param's own metadata
-   -- the `cfg` side sends the same facts as fields (`min`/`max`) instead. */
+/* Why a value was rejected, from the setting's metadata. `cfg` sends
+   the same as fields (min, max). */
 static void param_print_reject_detail(ParamId id, ParamResult result) {
     ParamDef const *def = &g_paramDefs[id];
     char detail[48];
@@ -205,9 +157,7 @@ static void cmd_param(const char *args) {
         return;
     }
 
-    /* shell_register()'s ShellCommandHandler hands us a const pointer
-       into the shell's own line buffer -- copy before tokenizing rather
-       than casting away const to mutate it in place. */
+    /* The shell's line buffer is const: tokenize a copy. */
     char buf[SHELL_MAX_LINE_LEN];
     strncpy(buf, args, sizeof(buf) - 1);
     buf[sizeof(buf) - 1] = '\0';
@@ -251,13 +201,12 @@ static void cmd_param(const char *args) {
     shell_print("usage: param list | param show <name> | param set <name> <value>\r\n");
 }
 
-/* ---- `cfg`: machine-readable interface for clients (issue #69) ----
-   One JSON object per line, every line has a "t" (type) field. Stable
-   interface, documented in .docs/cli.md -- bump CFG_PROTO_VERSION on any
-   change a client would have to know about. Clients ignore any line that
-   doesn't start with '{' (the shell echoes typed input). Strings printed
-   here are all compile-time names/labels without characters needing
-   JSON escaping. */
+/* ---- `cfg`: the interface for clients (#69) ----
+   One JSON object per line, each with a "t" (type). Documented in
+   .docs/cli.md; bump CFG_PROTO_VERSION on any change a client must know
+   about. Clients skip lines not starting with '{' (the shell echoes
+   input). Every string printed is a fixed name without characters JSON
+   would escape. */
 #define CFG_PROTO_VERSION 1
 
 static void json_kv_str(char const *key, char const *value) {
@@ -281,8 +230,8 @@ static void json_kv_u32(char const *key, uint32_t value) {
     json_kv_raw(key, num);
 }
 
-/* A param's value as JSON: a string ("c"/"none") for ports, a number
-   for everything else -- same letters the human CLI uses. */
+/* A value as JSON: the port letter or "none" as a string, everything
+   else a number. */
 static void json_kv_param_value(char const *key, ParamId id, uint32_t value) {
     if (g_paramDefs[id].kind == PARAM_KIND_PORT) {
         char letter[2] = {0, 0};
@@ -368,6 +317,7 @@ static void cfg_info(void) {
     json_kv_u32("proto", CFG_PROTO_VERSION);
     json_kv_str("board", HELM_BOARD_NAME);
     json_kv_str("fw", HELM_FW_REV);
+    json_kv_str("reset", board_reset_cause());
     json_kv_u32("servos", HELM_SERVO_COUNT);
     cfg_print_ports("uart", PARAM_PORT_TRANSPORT_UART);
     cfg_print_ports("i2c", PARAM_PORT_TRANSPORT_I2C);
@@ -390,10 +340,8 @@ static void cfg_info(void) {
     shell_print("]}\r\n");
 }
 
-/* status (+ code when not ok) -- the two-level result every `cfg` action
-   reply carries (#69): status for generic handling, code for the exact
-   reason and the client's i18n key. No English text: the client
-   localizes the code itself. */
+/* status, plus code when not ok (#69). No English: the client
+   translates the code. */
 static void json_kv_result(ParamResult result) {
     json_kv_str("status", param_status_name(param_result_status(result)));
     if (result != PARAM_OK) {
@@ -401,8 +349,8 @@ static void json_kv_result(ParamResult result) {
     }
 }
 
-/* A bad/unknown `cfg` subcommand -- not a param outcome, so it has its
-   own code outside ParamResult, same not_found class. */
+/* An unknown `cfg` command: not a setting's result, so its own code, in
+   the not_found class. */
 static void cfg_unknown_command(void) {
     shell_print("{\"t\":\"error\"");
     json_kv_str("status", param_status_name(PARAM_STATUS_NOT_FOUND));
@@ -444,15 +392,14 @@ static void cmd_cfg(const char *args) {
         ParamResult const result = param_apply((ParamId)id, valueStr);
         json_kv_result(result);
         if (result == PARAM_ERR_RANGE) {
-            /* The limits the value broke, so the client can say so
-               without a second lookup. CHOICE needs nothing extra: the
-               choices are already in `cfg params`. */
+            /* The limits it broke, so the client needn't look them up. A CHOICE
+               error needs nothing: `cfg params` has the choices. */
             json_kv_param_value("min", (ParamId)id, g_paramDefs[id].min);
             json_kv_param_value("max", (ParamId)id, g_paramDefs[id].max);
         }
         uint32_t value = 0;
         param_get_u32((ParamId)id, &value);
-        /* Always report the value now stored -- unchanged on failure. */
+        /* The value now stored: the old one after a failure. */
         json_kv_param_value("value", (ParamId)id, value);
         shell_print("}\r\n");
         return;
@@ -462,9 +409,8 @@ static void cmd_cfg(const char *args) {
 }
 #endif
 
-/* `reboot` command handler (#69): plain system reset. Every param write
-   is already persisted synchronously by the time `param set`/`cfg set`
-   replies, so there's nothing to flush except this reply itself. */
+/* `reboot` (#69). Every write is already in flash when `param
+   set`/`cfg set` answers, so there's nothing to save. */
 static void cmd_reboot(const char *args) {
     (void)args;
     shell_print("rebooting...\r\n");
@@ -486,32 +432,24 @@ static void cmd_imu(const char *args) {
 }
 #endif
 
-/* `diag` command handler: forwards to lib/diag's own dispatch --
-   `pipeline`/`wedge` and any future bench-only diagnostic live there,
-   not here, so this project's small set of real operational commands
-   (status/dfu/help) stays easy to tell apart from bring-up/bench-only
-   ones. See lib/diag/diag.h and .docs/cli.md. */
+/* `diag`: bench-only diagnostics live in lib/diag, apart from the
+   operational commands here (.docs/cli.md). */
 static void cmd_diag(const char *args) {
     diag_dispatch(args);
 }
 
-/* Task entry point for the CLI console. Brings up the USB CDC transport,
-   initializes lib/shell over it, registers this project's own commands
-   (`help` is registered automatically by shell_init()), then hands off to
-   the shell's byte-processing loop. Never returns. */
+/* The CLI task: USB CDC, the shell over it, Helm's commands (`help`
+   comes with the shell), then the shell's loop. Never returns. */
 static void cli_task(void *arg) {
     (void)arg;
 
-    /* Bring up the transport before the shell that reads/writes over it. */
     usb_cdc_init();
 
     shell_init(usb_cdc_read, usb_cdc_write);
 
-    /* shell_register()'s bool return going unchecked is exactly how a
-       command table silently overflowed once before on this project's
-       sibling aoa-boat-controller (see that project's docs/decisions.md)
-       -- mirror its fix rather than repeating the same silent-drop risk. */
-    if (!shell_register("status", "show board name and uptime", cmd_status)) {
+    /* Check every registration: a full table once dropped commands
+       silently in aoa-boat-controller. */
+    if (!shell_register("status", "show board name, uptime and reset cause", cmd_status)) {
         shell_print("WARNING: command table full, \"status\" NOT registered\r\n");
     }
 #if HELM_HAS_ROM_BOOTLOADER_JUMP

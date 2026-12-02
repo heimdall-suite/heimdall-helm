@@ -21,13 +21,29 @@
 
 #define IMU_RAD_PER_DEG 0.017453293f
 
-/* 20ms period: comfortably slower than any of this project's real onboard
-   IMU's own output data rate (icm42688p.c/mpu6500.c both configure
-   ~1kHz ODR), matching the reasoning every other stage's stub period
-   uses (see rx.c's own comment) -- module-architecture.md's priority
-   tiers still aren't decided, so this is a placeholder value, not one
-   picked against a designed control-loop rate yet. */
+/* 50 Hz. The chips run at 1 kHz. Not tuned to a control law yet (#50). */
 #define IMU_TASK_PERIOD_MS 20
+
+/* A live chip's noise changes the last bits of every sample. This many
+   identical samples in a row means it has stopped (#98). */
+#define IMU_FROZEN_SAMPLES 10U
+/* After this many failed reads in a row, start the chip again, and then
+   at the same interval until it answers. */
+#define IMU_RETRY_INIT_FAILURES 25U
+
+/* True when this sample equals the last IMU_FROZEN_SAMPLES - 1 ones. */
+static bool imu_frozen(float const accel[3], float const gyro[3]) {
+    static float last[6];
+    static uint8_t same;
+    bool equal = true;
+    for (int i = 0; i < 6; i++) {
+        float const v = i < 3 ? accel[i] : gyro[i - 3];
+        equal = equal && v == last[i];
+        last[i] = v;
+    }
+    same = equal ? (uint8_t)(same < IMU_FROZEN_SAMPLES ? same + 1U : same) : 0U;
+    return same >= IMU_FROZEN_SAMPLES - 1U;
+}
 
 static QueueHandle_t imu_queue;
 
@@ -329,10 +345,7 @@ void imu_get_bias(float bias_dps[3]) {
 static void imu_task(void *arg) {
     (void)arg;
 
-    /* Registers from this task's own context, not imu_start() -- see
-       supervisor_register()'s header comment: concurrent module tasks
-       registering after the scheduler starts is exactly the race its
-       critical section protects against. */
+    /* Registers from its own task, as every module does. */
     /* Static here and below: afroflight32's task has 384 bytes of stack,
        and the I2C read alone needs about 200 of them. */
     static ImuSample fallback;
@@ -340,12 +353,11 @@ static void imu_task(void *arg) {
     SupervisorHandle handle = supervisor_register("imu", imu_queue, &fallback, sizeof(fallback),
                                                    pdMS_TO_TICKS(IMU_TASK_PERIOD_MS * 3));
 
-    /* One-time bring-up against whichever chip file this board's env
-       selected (see imu_chip.h) -- a failed init is permanent for this
-       boot, same as the previous plumbing-only stub always reporting
-       FAILED, just now conditioned on a real identity check instead of
-       unconditionally. */
-    bool const chipReady = imu_chip_init();
+    /* Start the chip (imu_chip.h); again below while reads keep failing
+       (#98). */
+    static bool chipReady;
+    static uint8_t failures;
+    chipReady = imu_chip_init();
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(IMU_TASK_PERIOD_MS));
@@ -354,7 +366,14 @@ static void imu_task(void *arg) {
         static float accel[3];
         static float gyro[3];
         sample = (ImuSample){0};
-        bool const readOk = chipReady && imu_chip_read(accel, gyro);
+        bool readOk = chipReady && imu_chip_read(accel, gyro);
+        readOk = readOk && !imu_frozen(accel, gyro);
+        if (readOk) {
+            failures = 0U;
+        } else if (++failures >= IMU_RETRY_INIT_FAILURES) {
+            failures = 0U;
+            chipReady = imu_chip_init();
+        }
         calibration_step(readOk, gyro, accel);
         if (readOk) {
             for (int r = 0; r < 3; r++) {
@@ -366,8 +385,7 @@ static void imu_task(void *arg) {
             sample.calibrated = axes.calibrated;
             sample.status = SENSOR_STATUS_OK;
         } else {
-            /* Either init never succeeded, or this tick's read failed --
-               never publish a stale/zeroed sample dressed up as OK. */
+            /* Never an old or zeroed sample marked OK. */
             sample.status = SENSOR_STATUS_FAILED;
         }
 
@@ -380,9 +398,7 @@ void imu_start(void) {
     load_calibration();
     imu_queue = xQueueCreate(1, sizeof(ImuSample));
 
-    /* Seed the queue before anything downstream can peek it -- a
-       length-1 overwrite queue only holds a valid value once something
-       has actually written to it once. */
+    /* Seed the queue before anything reads it. */
     ImuSample initial = {0};
     initial.status = SENSOR_STATUS_FAILED;
     xQueueOverwrite(imu_queue, &initial);
