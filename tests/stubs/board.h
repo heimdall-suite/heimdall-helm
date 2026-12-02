@@ -24,5 +24,6 @@ bool board_gps_uart_init(uint8_t portIndex);
 bool board_gps_uart_available(void);
 uint8_t board_gps_uart_read_byte(void);
 uint32_t board_gps_uart_dropped(void);
+bool board_gps_uart_write(uint8_t const *data, uint16_t len);
 
 #endif

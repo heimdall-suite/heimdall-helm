@@ -61,5 +61,6 @@ env.BuildSources(
         "+<" + baro_chip + ".c>",
         "+<battery.c>",
         "+<gps.c>",
+        "+<ubx.c>",
     ],
 )

@@ -56,4 +56,11 @@ uint8_t gps_get_sentence_counts(GpsSentenceCount *out, uint8_t max, uint32_t *ot
 #define GPS_TEXT_LEN 48
 uint8_t gps_get_texts(char out[][GPS_TEXT_LEN], uint8_t max);
 
+/* `gps setup`: configures a u-blox M9/M10 over UBX CFG-VALSET: GGA and
+   RMC at 10 Hz, every other NMEA sentence off, the sea motion model, and
+   saves it in the module (flash, else battery-backed RAM). First asks the
+   module what it is (MON-VER). Prints each step through `print`; blocks
+   the caller up to a few seconds. Call from one task only (the CLI). */
+bool gps_setup(void (*print)(char const *line));
+
 #endif /* HELM_GPS_H */

@@ -6,6 +6,7 @@
 #if HELM_HAS_GPS_UART_TRANSPORT
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "FreeRTOS.h"
@@ -14,6 +15,7 @@
 #include "task_priorities.h"
 #include "supervisor.h"
 #include "board.h"
+#include "ubx.h"
 #if HELM_FEATURE_PARAMS_PERSIST
 #include "params.h"
 #endif
@@ -197,8 +199,64 @@ static void gps_process_sentence(char *sentence) {
 /* Collects one byte, handing a complete line to gps_process_sentence().
    '$' always starts a new line, so a lost byte or starting mid-sentence
    costs one sentence and needs no resync logic. */
+/* ---- UBX replies, for gps_setup() ----
+   The GPS task reads them out of the stream; the CLI task waits for them.
+   Each reply bumps its sequence number after its data is written. */
+static UbxParser ubxParser;
+static volatile uint32_t ackSeq;
+static uint8_t ackFor[2]; /* class and id the module answered */
+static bool ackOk;        /* ACK, not NAK */
+static volatile uint32_t verSeq;
+#define GPS_VER_TEXT 128
+static char verText[GPS_VER_TEXT];
+
+/* MON-VER: swVersion[30], hwVersion[10], then 30-byte extension lines, all
+   zero-padded. Kept as "hw | sw | ext; ext; ...". Out of line, with a
+   static buffer: only the GPS task calls it, and its frame is small. */
+__attribute__((noinline)) static void keep_version(uint8_t const *p, uint16_t len) {
+    static char text[GPS_VER_TEXT];
+    size_t n = 0;
+    if (len >= 40U) {
+        n = (size_t)snprintf(text, sizeof(text), "%.10s | %.30s", (char const *)p + 30, (char const *)p);
+        for (uint16_t off = 40; off + 30U <= len && n < sizeof(text) - 1U; off = (uint16_t)(off + 30U)) {
+            n += (size_t)snprintf(text + n, sizeof(text) - n, "%s%.30s", off == 40 ? " | " : "; ",
+                                  (char const *)p + off);
+        }
+    } else {
+        text[0] = '\0';
+    }
+    taskENTER_CRITICAL();
+    memcpy(verText, text, sizeof(verText));
+    verText[sizeof(verText) - 1] = '\0';
+    verSeq++;
+    taskEXIT_CRITICAL();
+}
+
+static void handle_ubx(UbxParser const *p) {
+    if (p->cls == UBX_CLASS_ACK && p->len == 2U) {
+        taskENTER_CRITICAL();
+        ackFor[0] = p->payload[0];
+        ackFor[1] = p->payload[1];
+        ackOk = p->id == UBX_ID_ACK_ACK;
+        ackSeq++;
+        taskEXIT_CRITICAL();
+    } else if (p->cls == UBX_CLASS_MON && p->id == UBX_ID_MON_VER) {
+        keep_version(p->payload, p->len);
+    }
+}
+
 static void gps_process_byte(uint8_t b) {
     bytesReceivedCount++;
+
+    /* UBX frames are binary and can hold any byte, '$' included: from B5
+       to the frame's end, everything goes to the UBX parser. NMEA is
+       ASCII, so B5 never starts or sits inside a sentence. */
+    if (b == UBX_SYNC1 || ubx_parser_busy(&ubxParser)) {
+        if (ubx_parser_feed(&ubxParser, b)) {
+            handle_ubx(&ubxParser);
+        }
+        return;
+    }
 
     if (b == '$') {
         lineLen = 0;
@@ -311,6 +369,101 @@ uint8_t gps_get_texts(char out[][GPS_TEXT_LEN], uint8_t max) {
     memcpy(out, texts, n * sizeof(texts[0]));
     taskEXIT_CRITICAL();
     return n;
+}
+
+/* ---- `gps setup` (u-blox M9/M10, CFG-VALSET) ---- */
+
+/* What Helm reads (GGA, RMC) at 10 Hz, the rest off, and the sea motion
+   model. Sea assumes no vertical speed and sea level, which steadies a
+   boat's position and speed. */
+static UbxKeyValue const kSetup[] = {
+    {UBX_KEY_RATE_MEAS, 100U},
+    {UBX_KEY_NAVSPG_DYNMODEL, UBX_DYNMODEL_SEA},
+    {UBX_KEY_NMEA_GGA_UART1, 1U},
+    {UBX_KEY_NMEA_RMC_UART1, 1U},
+    {UBX_KEY_NMEA_GSV_UART1, 0U},
+    {UBX_KEY_NMEA_GSA_UART1, 0U},
+    {UBX_KEY_NMEA_GLL_UART1, 0U},
+    {UBX_KEY_NMEA_VTG_UART1, 0U},
+};
+
+typedef enum { GPS_REPLY_NONE, GPS_REPLY_ACK, GPS_REPLY_NAK } GpsReply;
+
+#define GPS_REPLY_WAIT_MS 1500U
+#define GPS_REPLY_POLL_MS 20U
+
+static bool wait_seq(volatile uint32_t const *seq, uint32_t before) {
+    for (uint32_t waited = 0; waited < GPS_REPLY_WAIT_MS; waited += GPS_REPLY_POLL_MS) {
+        if (*seq != before) {
+            return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(GPS_REPLY_POLL_MS));
+    }
+    return *seq != before;
+}
+
+/* Sends a frame and waits for the module's ACK or NAK of it. */
+static GpsReply send_and_wait_ack(uint8_t const *frame, uint16_t len) {
+    uint32_t const before = ackSeq;
+    if (!board_gps_uart_write(frame, len)) {
+        return GPS_REPLY_NONE;
+    }
+    uint32_t seen = before;
+    while (wait_seq(&ackSeq, seen)) {
+        taskENTER_CRITICAL();
+        bool const mine = ackFor[0] == frame[2] && ackFor[1] == frame[3];
+        bool const ok = ackOk;
+        seen = ackSeq;
+        taskEXIT_CRITICAL();
+        if (mine) {
+            return ok ? GPS_REPLY_ACK : GPS_REPLY_NAK;
+        }
+    }
+    return GPS_REPLY_NONE;
+}
+
+bool gps_setup(void (*print)(char const *line)) {
+    if (!gps_uart_bound) {
+        print("gps setup: no GPS port bound (gps.source, gps.port)\r\n");
+        return false;
+    }
+
+    /* Static: only the CLI calls this, and they would crowd its frame. */
+    static uint8_t frame[UBX_OVERHEAD + 4 + 16 * 8];
+    uint32_t const verBefore = verSeq;
+    uint16_t len = ubx_frame(UBX_CLASS_MON, UBX_ID_MON_VER, NULL, 0, frame, sizeof(frame));
+    if (!board_gps_uart_write(frame, len) || !wait_seq(&verSeq, verBefore)) {
+        print("gps setup: no answer to UBX MON-VER. A u-blox? Is its RX wired to the board's TX?\r\n");
+        return false;
+    }
+    static char line[GPS_VER_TEXT + 24];
+    taskENTER_CRITICAL();
+    snprintf(line, sizeof(line), "gps setup: module %s\r\n", verText);
+    taskEXIT_CRITICAL();
+    print(line);
+
+    /* Save as far as the module can: flash, else battery-backed RAM, else
+       only until power-off. A layer the module lacks makes it NAK. */
+    static uint8_t const kLayers[] = {UBX_LAYER_RAM | UBX_LAYER_BBR | UBX_LAYER_FLASH,
+                                      UBX_LAYER_RAM | UBX_LAYER_BBR, UBX_LAYER_RAM};
+    static char const *const kSaved[] = {"saved to flash", "saved to battery-backed RAM (no flash)",
+                                         "NOT saved: until the module loses power"};
+    for (size_t i = 0; i < sizeof(kLayers); i++) {
+        len = ubx_valset(kLayers[i], kSetup, (uint8_t)(sizeof(kSetup) / sizeof(kSetup[0])), frame, sizeof(frame));
+        GpsReply const reply = send_and_wait_ack(frame, len);
+        if (reply == GPS_REPLY_ACK) {
+            snprintf(line, sizeof(line),
+                     "gps setup: ok, %s. GGA+RMC at 10 Hz, GSV/GSA/GLL/VTG off, sea model.\r\n", kSaved[i]);
+            print(line);
+            return true;
+        }
+        if (reply == GPS_REPLY_NONE) {
+            print("gps setup: no ACK to CFG-VALSET (CFG-VALSET needs a u-blox M9 or newer)\r\n");
+            return false;
+        }
+    }
+    print("gps setup: the module refused the settings (NAK on every layer)\r\n");
+    return false;
 }
 
 #endif /* HELM_HAS_GPS_UART_TRANSPORT */

@@ -738,6 +738,14 @@ static volatile uint16_t gpsRxHead;
 static volatile uint16_t gpsRxTail;
 static volatile uint32_t gpsRxDropped;
 
+/* The bound port, for board_gps_uart_write(). Its TX pin is only switched
+   to the UART while sending: the module is powered on demand, and a TX
+   line held high into an unpowered module's RX can feed it through its
+   input. Analog the rest of the time, as after reset. */
+static USART_TypeDef *gpsUart;
+static uint16_t gpsTxPin;
+static uint8_t gpsTxAlternate;
+
 /* HAL only for setup (baud rate from the real clock), then registers:
    the receive interrupt stays on, with no gap between bytes as
    HAL_UART_Receive_IT would leave. Priority 5. The ISRs don't call
@@ -747,7 +755,7 @@ static bool gps_uart_common_init(UART_HandleTypeDef *huart, IRQn_Type irq) {
     huart->Init.WordLength = UART_WORDLENGTH_8B;
     huart->Init.StopBits = UART_STOPBITS_1;
     huart->Init.Parity = UART_PARITY_NONE;
-    huart->Init.Mode = UART_MODE_RX;
+    huart->Init.Mode = UART_MODE_TX_RX; /* TX idles: its pin isn't connected (above) */
     huart->Init.HwFlowCtl = UART_HWCONTROL_NONE;
     huart->Init.OverSampling = UART_OVERSAMPLING_16;
     huart->Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
@@ -761,7 +769,7 @@ static bool gps_uart_common_init(UART_HandleTypeDef *huart, IRQn_Type irq) {
     return true;
 }
 
-/* Port B: USART2, RX PD6. TX (PD5) stays free. */
+/* Port B: USART2, RX PD6, TX PD5 only while sending. */
 static bool gps_uart_init_port_b(void) {
     __HAL_RCC_GPIOD_CLK_ENABLE();
     __HAL_RCC_USART2_CLK_ENABLE();
@@ -774,14 +782,18 @@ static bool gps_uart_init_port_b(void) {
     gpioInit.Alternate = GPIO_AF7_USART2;
     HAL_GPIO_Init(GPIOD, &gpioInit);
 
-    UART_HandleTypeDef gpsUart = {0};
-    gpsUart.Instance = USART2;
-    bool const ok = gps_uart_common_init(&gpsUart, USART2_IRQn);
+    UART_HandleTypeDef handle = {0};
+    handle.Instance = USART2;
+    bool const ok = gps_uart_common_init(&handle, USART2_IRQn);
     LL_USART_EnableIT_RXNE(USART2);
+    gpsUart = USART2;
+    gpsTxPin = GPIO_PIN_5;
+    gpsTxAlternate = GPIO_AF7_USART2;
     return ok;
 }
 
-/* Port C: USART3, RX PD9, the default gps.port. TX (PD8) stays free. */
+/* Port C: USART3, RX PD9, the default gps.port. TX PD8 only while
+   sending. */
 static bool gps_uart_init_port_c(void) {
     __HAL_RCC_GPIOD_CLK_ENABLE();
     __HAL_RCC_USART3_CLK_ENABLE();
@@ -794,10 +806,13 @@ static bool gps_uart_init_port_c(void) {
     gpioInit.Alternate = GPIO_AF7_USART3;
     HAL_GPIO_Init(GPIOD, &gpioInit);
 
-    UART_HandleTypeDef gpsUart = {0};
-    gpsUart.Instance = USART3;
-    bool const ok = gps_uart_common_init(&gpsUart, USART3_IRQn);
+    UART_HandleTypeDef handle = {0};
+    handle.Instance = USART3;
+    bool const ok = gps_uart_common_init(&handle, USART3_IRQn);
     LL_USART_EnableIT_RXNE(USART3);
+    gpsUart = USART3;
+    gpsTxPin = GPIO_PIN_8;
+    gpsTxAlternate = GPIO_AF7_USART3;
     return ok;
 }
 
@@ -812,6 +827,40 @@ bool board_gps_uart_init(uint8_t portIndex) {
                unplugged module. */
             return false;
     }
+}
+
+/* Blocking: about 87 us a byte at 115200. Connects the TX pin, sends,
+   waits until the last bit is out, disconnects it again. */
+bool board_gps_uart_write(uint8_t const *data, uint16_t len) {
+    if (gpsUart == NULL) {
+        return false;
+    }
+    GPIO_InitTypeDef gpioInit = {0};
+    gpioInit.Pin = gpsTxPin;
+    gpioInit.Mode = GPIO_MODE_AF_PP;
+    gpioInit.Pull = GPIO_PULLUP;
+    gpioInit.Speed = GPIO_SPEED_FREQ_LOW;
+    gpioInit.Alternate = gpsTxAlternate;
+    HAL_GPIO_Init(GPIOD, &gpioInit);
+
+    bool ok = true;
+    uint32_t const start = HAL_GetTick();
+    uint32_t const limitMs = 10U + len / 8U; /* about twice the time it takes */
+    for (uint16_t i = 0; i < len && ok; i++) {
+        while ((gpsUart->ISR & USART_ISR_TXE_TXFNF) == 0U && (ok = HAL_GetTick() - start < limitMs)) {
+        }
+        if (ok) {
+            gpsUart->TDR = data[i];
+        }
+    }
+    while (ok && (gpsUart->ISR & USART_ISR_TC) == 0U && (ok = HAL_GetTick() - start < limitMs)) {
+    }
+
+    gpioInit.Mode = GPIO_MODE_ANALOG;
+    gpioInit.Pull = GPIO_NOPULL;
+    gpioInit.Alternate = 0;
+    HAL_GPIO_Init(GPIOD, &gpioInit);
+    return ok;
 }
 
 uint32_t board_gps_uart_dropped(void) {

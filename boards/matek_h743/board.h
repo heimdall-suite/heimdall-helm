@@ -139,10 +139,10 @@ uint16_t board_battery_adc_read_curr_raw(void);
    False if the ADC failed. */
 bool board_cpu_temp_read_c(float *out);
 
-/* GPS in (#56): NMEA at 115200 8N1, receive only. gps.c resolves
-   gps.port at start and passes the port index (A=0). Two ports work:
-   B (USART2, RX PD6, Matek's "GPS1") and C (USART3, RX PD9, "GPS2", the
-   default). Any other index returns false and sets nothing up; gps.c
+/* GPS (#56): NMEA at 115200 8N1. gps.c resolves gps.port at start and
+   passes the port index (A=0). Two ports work: B (USART2, RX PD6, TX PD5,
+   Matek's "GPS1") and C (USART3, RX PD9, TX PD8, "GPS2", the default).
+   TX only for `gps setup` (board_gps_uart_write()). Any other index returns false and sets nothing up; gps.c
    treats that like an unplugged module.
 
    A receive interrupt per byte into one ring buffer shared by both ports;
@@ -153,5 +153,8 @@ bool board_gps_uart_init(uint8_t portIndex);
 bool board_gps_uart_available(void);
 uint8_t board_gps_uart_read_byte(void);
 uint32_t board_gps_uart_dropped(void); /* bytes lost to a full ring, or 0 */
+/* Sends to the module (`gps setup`), blocking. The TX pin is connected
+   only while sending. False if no port is bound or it timed out. */
+bool board_gps_uart_write(uint8_t const *data, uint16_t len);
 
 #endif /* HELM_BOARD_MATEK_H743_H */
