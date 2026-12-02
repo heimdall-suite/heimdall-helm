@@ -3,16 +3,9 @@
 #include "usbd_core.h"
 #include "usbd_desc.h"
 
-/* CDC-ACM transport over STM32H7's USB Device middleware (OTG_FS). Owns
-   the USBD_HandleTypeDef and the CDC class fops (Init/DeInit/Control/
-   Receive/TransmitCplt) that ST's usbd_cdc_if_template.c
-   (Middlewares/ST/STM32_USB_Device_Library/Class/CDC/Inc/
-   usbd_cdc_if_template.h) leaves for the integrator to fill in -- see
-   boards/matek_h743/usbd_conf.c's own header comment for why this is
-   hand-written rather than CubeMX-generated. The board-specific half
-   (GPIO/clock/NVIC, descriptors) lives in boards/matek_h743/ instead of
-   here -- this file only owns the parts that are the same for any board
-   carrying this same USB peripheral. */
+/* USB CDC (OTG_FS) over ST's USB device library: the CDC callbacks that
+   ST's usbd_cdc_if_template leaves to the user. The board part (pins,
+   clock, interrupt, descriptors) is in boards/matek_h743/usbd_*.c. */
 
 #define RX_RING_SIZE 256U
 
@@ -62,13 +55,10 @@ static int8_t cdc_control(uint8_t cmd, uint8_t *pbuf, uint16_t length) {
     return (int8_t)USBD_OK;
 }
 
-/* ST CDC class callback: called with each received packet. Copies it into
-   our own ring buffer so usb_cdc_read() can drain it outside IRQ context,
-   then re-arms the endpoint for the next packet. */
+/* Each received packet goes into our ring for usb_cdc_read(), then the
+   endpoint is re-armed. */
 static int8_t cdc_receive(uint8_t *buf, uint32_t *len) {
-    /* Runs in USB IRQ context. Drop bytes on ring overflow rather than
-       block -- a CLI console losing a byte under overflow is fine, an
-       ISR blocking is not. */
+    /* Interrupt context: a full ring drops bytes rather than block. */
     for (uint32_t i = 0; i < *len; i++) {
         uint32_t const next = (rxHead + 1U) % RX_RING_SIZE;
         if (next != rxTail) {
@@ -81,9 +71,7 @@ static int8_t cdc_receive(uint8_t *buf, uint32_t *len) {
     return (int8_t)USBD_OK;
 }
 
-/* ST CDC class callback: called when a queued TX packet finishes sending.
-   Nothing to do -- usb_cdc_write() polls cdc->TxState itself rather than
-   waiting on this callback. */
+/* Nothing to do: usb_cdc_write() polls TxState instead. */
 static int8_t cdc_transmit_complete(uint8_t *buf, uint32_t *len, uint8_t epnum) {
     (void)buf;
     (void)len;
@@ -97,18 +85,11 @@ void usb_cdc_init(void) {
     USBD_CDC_RegisterInterface(&hUsbDeviceFS, &cdcFops);
     USBD_Start(&hUsbDeviceFS);
 
-    /* H7's USB transceivers run off a separate VDD33USB rail with its own
-       level detector (PWR_CR3.USB33DEN) -- without enabling it, every
-       digital HAL/USBD call above still returns HAL_OK, but the analog
-       FS PHY never actually drives D+/D-, so the device is invisible to
-       the host despite firmware behaving as if everything worked
-       (bench-confirmed: exactly this symptom, diagnosed via a heartbeat
-       LED since no debug probe is available -- see boards/matek_h743/
-       usbd_conf.c's header comment). Ported from Betaflight's real,
-       deployed src/platform/STM32/serial_usb_vcp.c, which calls this
-       after USBD_Start() specifically on STM32H7 with the same delay and
-       comment ("Cold boot failures observed without this, even when USB
-       cable is not connected") -- not derived here. */
+    /* The USB transceiver has its own supply with its own level detector.
+       Without enabling it every call above still succeeds, but the PC never
+       sees the device (seen on the bench). From Betaflight's
+       serial_usb_vcp.c, delay included: "Cold boot failures observed without
+       this, even when USB cable is not connected". */
     HAL_PWREx_EnableUSBVoltageDetector();
     HAL_Delay(100);
 }
@@ -134,11 +115,8 @@ void usb_cdc_write(const uint8_t *buf, uint32_t len) {
         uint32_t const chunk = (len - sent) > CDC_DATA_FS_MAX_PACKET_SIZE ? CDC_DATA_FS_MAX_PACKET_SIZE
                                                                            : (len - sent);
 
-        /* Wait for the previous chunk's TransmitCplt -- USBD_CDC_SetTxBuffer/
-           TransmitPacket must not be called again while TxState is busy.
-           Bounded spin, not a real timeout: acceptable for a debug console
-           that only ever sends short lines, not for a link this project
-           depends on for control-relevant data. */
+        /* Wait until the previous chunk is sent. A bounded spin, fine for a
+           console, not for anything that controls the boat. */
         uint32_t guard = 1000000U;
         while (cdc->TxState != 0U && guard > 0U) {
             guard--;
@@ -149,13 +127,9 @@ void usb_cdc_write(const uint8_t *buf, uint32_t len) {
         sent += chunk;
     }
 
-    /* #69 -- also wait for the LAST chunk before returning. The USB core
-       reads straight from the caller's buffer, so returning while it's
-       still in flight let the caller overwrite it (a reused snprintf line
-       buffer, a stack byte for the shell's echo) before it went out --
-       harmless for short human output, garbles `cfg params`' long JSON
-       stream. Same bounded spin as above, so a host that stopped reading
-       still can't hang the CLI task. */
+    /* Also wait for the last chunk (#69): USB sends straight from the
+       caller's buffer, and a reused buffer garbled `cfg params`. Bounded, so
+       a PC that stopped reading can't hang the CLI. */
     uint32_t guard = 1000000U;
     while (cdc->TxState != 0U && guard > 0U) {
         guard--;

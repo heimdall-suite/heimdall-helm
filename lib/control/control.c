@@ -67,23 +67,10 @@ static void control_task(void *arg) {
         memcpy(out.channels, in.channels, sizeof(out.channels));
         out.status = in.status;
 
-        /* Issue #38: Off produces no *correction*, but the mapped raw
-           target still flows through to output mapping's own endpoint/
-           subtrim/direction trim -- same placeholder body
-           (straight passthrough of pitchTarget, not real PID/attitude
-           math, see #35) regardless of mode, since there's no actual
-           control law yet to turn off. pitchActive only ever goes false
-           for a genuine RX failsafe, which mapping.c already handles by
-           forcing pitchTarget to its own safe centered setpoint before
-           this stage ever sees it (mapping.c's own comment) -- so this
-           stage needs zero failsafe-awareness of its own, same reasoning
-           the old code already relied on, just no longer gated on mode.
-           control-loops.md's "Off produces no output" line has been
-           updated to match: no *correction*, not "no output at all".
-
-           pitchActive tracks whether Pitch's inputs are valid, NOT
-           pitchMode: when they aren't, output.c applies the failsafe set
-           for the slot (out<N>.fs, #66). */
+        /* No control law yet (#35, #38): the target passes through in every mode,
+           on to the output's trim. pitchActive follows whether Pitch's input is
+           valid, not the mode; when it isn't, the output's failsafe applies
+           (`out<N>.fs`, #66). */
         out.pitchActive = in.pitchValid;
         out.pitchOutput = in.pitchTarget;
 

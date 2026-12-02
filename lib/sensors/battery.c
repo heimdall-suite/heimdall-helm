@@ -2,9 +2,7 @@
 
 #include "board_features.h"
 
-/* Whole-file guard, same idiom lib/telemetry/sport.c already uses for
-   HELM_HAS_SPORT_UART -- compiles to an empty translation unit on any
-   board without a ported board_battery_adc_*() transport (board.h). */
+/* Empty on a board without board_battery_adc_*() (board.h). */
 #if HELM_HAS_BATTERY_SENSE
 
 #include "FreeRTOS.h"
@@ -14,33 +12,17 @@
 #include "supervisor.h"
 #include "board.h"
 
-/* Divider/shunt scale constants -- specific to this exact board's PDB
-   (matek_h743, the only board with HELM_HAS_BATTERY_SENSE set so far),
-   ported verbatim from aoa-boat-controller's config.h, not re-derived:
-
-   - VBAT: 21.0, bench-confirmed 2026-09-10 against a known 9.85V
-     battery on this exact hardware (a generic Matek-H743-family divider
-     constant of 11.0, used by other variants, read back ~5.1-5.2V --
-     exactly the predicted error, confirming 21.0 is this board's real
-     value, not a copy-paste guess).
-   - CURR: 66.7, cross-confirmed against Mateksys's own manual but
-     explicitly NOT bench-verified against a real calibrated load there
-     -- treat current readings as less trustworthy than voltage until
-     that's done on this project's own bench too.
-
-   If a second board ever gets its own battery-sense circuit, these need
-   to become a per-board fact (board.h-exposed, like HELM_SERVO_COUNT),
-   not assumed to carry over -- not worth that abstraction for the one
-   board that has this today. */
+/* Scale factors of matek_h743's power board, from aoa-boat-controller:
+   - voltage 21.0, checked against a 9.85 V battery (11.0, used by other
+     Matek H743 variants, read about half)
+   - current 66.7, from Matek's manual, not checked against a known load
+   A second board with sensing would make these per-board facts. */
 #define H743_VBAT_DIVIDER_SCALE 21.0f
 #define H743_BATT_CURR_SCALE 66.7f
 #define ADC_VREF_VOLTS 3.3f
 #define ADC_MAX_COUNTS 4095.0f /* 12-bit, matches board_battery_adc_init()'s ADC_RESOLUTION_12B */
 
-#define BATTERY_TASK_PERIOD_MS 500 /* slow-changing value, no reason to poll faster
-                                       than baro.c's own 1000ms precedent suggests --
-                                       a bit faster here since battery level is more
-                                       safety-relevant than pressure/temperature */
+#define BATTERY_TASK_PERIOD_MS 500 /* changes slowly */
 
 static QueueHandle_t battery_queue;
 
@@ -78,21 +60,9 @@ void battery_start(void) {
     initial.status = SENSOR_STATUS_FAILED;
     xQueueOverwrite(battery_queue, &initial);
 
-    /* configMINIMAL_STACK_SIZE * 4, not the bare configMINIMAL_STACK_SIZE
-       baro_task/imu_task use -- same reasoning lib/cli/cli.c's own
-       cli_task already documents for its own *4: board_battery_adc_init()
-       runs on this task's stack, not main()'s, and its call chain
-       (HAL_RCCEx_PeriphCLKConfig() + HAL_ADC_Init() +
-       HAL_ADCEx_Calibration_Start(), each several HAL frames deep) is
-       heavier than baro/imu's plain I2C register pokes -- the bare
-       configMINIMAL_STACK_SIZE (512B, FreeRTOSConfig.h) silently
-       overflowed here, tripping configCHECK_FOR_STACK_OVERFLOW's hook
-       (main.c) and halting the whole board with interrupts disabled
-       before any task -- including heartbeat -- ever got a single
-       scheduler slot. Bench-confirmed: this board showed zero LED
-       activity from the commit that added this call onward, root-caused
-       by bisecting back to a known-good commit and comparing stack
-       depth against cli_task's own already-precedented exception. */
+    /* Four times the minimum stack: the ADC init runs on this task and goes
+       several HAL calls deep. With the minimum it overflowed and halted the
+       board before anything ran. */
     xTaskCreate(battery_task, "battery", configMINIMAL_STACK_SIZE * 4, NULL, TASK_PRIO_SENSORS, NULL);
 }
 

@@ -9,27 +9,16 @@
 #include <stddef.h>
 #include <string.h>
 
-/* Registry -- one entry per ParamId (params.h). Positional: index i here
-   is the i-th stored value in the flash record below, so
-   entries must only ever be appended, never reordered (see params.h's
-   own comment on PARAM_TEST_COUNTER).
+/* Registry, one entry per ParamId (params.h). Positional: entry i is the
+   i-th value in the stored record, so only ever append.
 
-   input_mode's default is deliberately this board's own compile-time
-   HELM_RX_DEFAULT_PROTOCOL_SBUS/_CRSF (board_features.h), not a bare 0 --
-   a never-written/freshly-erased record (params_init()'s "invalid,
-   fall back to defaults" path) must still boot into the protocol this
-   board's receiver is actually wired for (issue #10), not silently
-   default to SBUS on a board wired for CRSF. Raw 0U/1U here, NOT
-   lib/rx/rx.h's RX_INPUT_MODE_SBUS/_CRSF -- this file is built via
-   add_params.py's own explicit BuildSources() call (see that script's
-   comment), which never runs PlatformIO's LDF chain-scan over it, so it
-   has no include path to lib/rx/ at all. Values must stay in sync with
-   rx.h's own by hand; a board's HELM_RX_DEFAULT_PROTOCOL_* pick already
-   works the same duplicated-by-hand way across board_features.h files. */
-/* Issue #69 -- one macro per ParamKind, so every entry states its
-   metadata in the same place as its name/default. Choice values mirror
-   rx.h/servo.h/gps.h by hand, same "no include path from this file"
-   reasoning as the defaults below. */
+   This file is built by add_params.py without PlatformIO's dependency
+   scan, so it can't include lib/rx, lib/servo or lib/sensors: values such
+   as RX_INPUT_MODE_* and SERVO_RATE_* are written as plain numbers here
+   and must be kept in step by hand. Board defaults are chosen per chip
+   family for the same reason (no board.h here); see #105. */
+/* One macro per ParamKind (#69), so each entry states its metadata next
+   to its name and default. */
 #define P_NUM(n, def, lo, hi, u, fl)                                                                 \
     {.name = (n), .type = PARAM_TYPE_U32, .defaultValue = (def), .min = (lo), .max = (hi),            \
      .choices = NULL, .kind = PARAM_KIND_NUMBER, .unit = (u), .flags = (fl)}
@@ -75,104 +64,41 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_NUM("test_counter", 0U, 0U, UINT32_MAX, PARAM_UNIT_NONE, PARAM_FLAG_HIDDEN),
     P_ENUM("input_mode", HELM_RX_DEFAULT_PROTOCOL_CRSF ? 1U : 0U, CHOICES_INPUT_PROTOCOL,
            PARAM_FLAG_REBOOT | PARAM_FLAG_HIDDEN), /* vestigial since #55, see params.h */
-    /* servo_rate's default is 0 (SERVO_RATE_50HZ, lib/servo/servo.h) on
-       every board -- unlike input_mode, this isn't a per-board hardware
-       fact (no board_features.h flag drives it): 50Hz is simply the safe
-       universal default that works with any servo, chosen once here for
-       every target rather than duplicated per board_features.h. Raw 0U,
-       not servo.h's SERVO_RATE_50HZ, for the same reason input_mode uses
-       raw 0U/1U above -- no include path to lib/servo/ from this file. */
+    /* 50 Hz on every board: it works with any servo. */
     P_ENUM("servo_rate", 0U, "0=50 Hz,1=250 Hz,3=333 Hz", PARAM_FLAG_REBOOT),
 
-    /* Issue #54 -- gps/mag/input/telemetry's own .port/.protocol/.source
-       triples (params.h's own comment on the PARAM_GPS_PORT block has
-       the full rationale). PARAM_PORT_UNSET (0xFF), not 0 -- 0 is Port A,
-       a real port, so it can't double as "no port claimed" the way
-       out0.min etc. use a real 0 default elsewhere in this file.
-       PARAM_PORT_SOURCE_NONE (0) is the real "not configured" value for
-       .source, no clash there. .protocol defaults to plain 0 -- opaque,
-       no meaning assigned by this store (params.h's own comment).
-
-       mag stays fully inert here -- #54's original "no forced claim"
-       default, unchanged. No driver reads it yet (#57's job). gps got
-       its own real per-board defaults from #56 onward -- see that
-       #if block below, same "duplicated by hand" convention as
-       input/telemetry's own (further down this file). Defined this
-       early (ahead of input/telemetry's own block) only because
-       ParamId's fixed enum order (params.h) puts gps.*'s array entries
-       first -- these macros just need to exist before their first use
-       below, same as any other preprocessor definition. */
-#if defined(STM32H7) /* matek_h743 -- the only board with a real GPS UART
-                         transport today (HELM_HAS_GPS_UART_TRANSPORT,
-                         board_features.h) */
-#define HELM_GPS_DEFAULT_PORT 2U /* Port C, UART3 -- #40's original (and,
-                                     until #56, only) GPS port; still the
-                                     boot-identical default #56 itself
-                                     requires. Port B (index 1) is the
-                                     other real candidate -- #56's own
-                                     "worth confirming gps.port b works"
-                                     call-out, not this default. */
+    /* .port/.protocol/.source per subsystem (#54; params.h explains).
+       PARAM_PORT_UNSET (0xFF) means no port: 0 is port A. GPS defaults to the
+       port it's wired to on matek_h743 (#56). mag.* stays unclaimed until it
+       has a driver (#57). */
+#if defined(STM32H7) /* matek_h743, the only board with a GPS UART */
+#define HELM_GPS_DEFAULT_PORT 2U /* Port C, UART3. Port B also works (#56). */
 #define HELM_GPS_DEFAULT_SOURCE PARAM_PORT_SOURCE_DIRECT
-#else /* afroflight32/nexus_xr -- no GPS UART transport implemented on
-         either (board_features.h's own HELM_HAS_GPS_UART_TRANSPORT
-         comment); afroflight32 also has nowhere free to bind one even
-         if it did (its one real UART is already input's Port A, #55) */
+#else /* afroflight32/nexus_xr: no GPS UART */
 #define HELM_GPS_DEFAULT_PORT PARAM_PORT_UNSET
 #define HELM_GPS_DEFAULT_SOURCE PARAM_PORT_SOURCE_NONE
 #endif
 
     P_PORT("gps.port", HELM_GPS_DEFAULT_PORT, PARAM_FLAG_REBOOT),
-    P_ENUM("gps.protocol", 0U, "0=NMEA", PARAM_FLAG_REBOOT), /* GPS_PROTOCOL_NMEA (gps.h) --
-                                              raw 0U here, no include path
-                                              to lib/sensors/ from this
-                                              file (same reasoning
-                                              input_mode's own comment
-                                              gives for lib/rx/) */
+    P_ENUM("gps.protocol", 0U, "0=NMEA", PARAM_FLAG_REBOOT), /* GPS_PROTOCOL_NMEA (gps.h) */
     P_ENUM("gps.source", HELM_GPS_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
     /* mag.*: hidden until #57 gives it a driver that reads them */
     P_PORT("mag.port", PARAM_PORT_UNSET, PARAM_FLAG_REBOOT | PARAM_FLAG_HIDDEN),
     P_NUM("mag.protocol", 0U, 0U, UINT32_MAX, PARAM_UNIT_NONE, PARAM_FLAG_REBOOT | PARAM_FLAG_HIDDEN),
     P_ENUM("mag.source", PARAM_PORT_SOURCE_NONE, CHOICES_SOURCE, PARAM_FLAG_REBOOT | PARAM_FLAG_HIDDEN),
 
-    /* Issue #55 -- input/telemetry are the first real consumers of #54's
-       shape, so unlike gps/mag above, these need real per-board defaults,
-       not an inert PARAM_PORT_UNSET -- #55's own "boot-identical"
-       requirement means a freshly-flashed/never-written board must still
-       claim the exact port its receiver/telemetry link is actually wired
-       to (.docs/hardware.md's port inventory, #52), same "don't silently
-       default away from this board's real wiring" reasoning input_mode's
-       own comment above already gives. Keyed off the STM32H7/STM32F1/
-       STM32F7 chip-family macros lib/cli/cli.c already uses for board
-       dispatch in a shared file -- this file has no include path to
-       board.h's HELM_BOARD_NAME (same BuildSources() limitation this
-       file's own top comment already explains for lib/rx/), so a
-       preprocessor macro already available in every translation unit is
-       the only board-identifying signal available here. One #define
-       block per board, same "duplicated by hand" convention this file's
-       own input_mode comment already documents for
-       HELM_RX_DEFAULT_PROTOCOL_SBUS/_CRSF. */
+    /* Receiver and telemetry ports (#55) default to where they're wired, so a
+       fresh board claims the right ports. Nothing reads these yet (#103). */
 #if defined(STM32H7) /* matek_h743 */
 #define HELM_INPUT_DEFAULT_PORT 4U         /* Port E, UART6 -- SBUS today (#8) */
 #define HELM_TELEMETRY_DEFAULT_PORT 5U     /* Port F, UART7 -- S.Port today (#18) */
-#define HELM_TELEMETRY_DEFAULT_PROTOCOL 0U /* the only telemetry protocol implemented
-                                               today (sport.c) -- no public enum yet,
-                                               nothing branches on this value (#55's own
-                                               scope: prove the mechanism against
-                                               already-shipped wiring, not build real
-                                               telemetry-protocol dispatch) */
+#define HELM_TELEMETRY_DEFAULT_PROTOCOL 0U /* S.Port, the only one */
 #elif defined(STM32F1)                            /* afroflight32 */
 #define HELM_INPUT_DEFAULT_PORT 0U                /* Port A, USART2 -- SBUS today (#52's audit) */
 #define HELM_TELEMETRY_DEFAULT_PORT PARAM_PORT_UNSET /* no S.Port UART on this board
                                                           (HELM_HAS_SPORT_UART 0) */
 #define HELM_TELEMETRY_DEFAULT_PROTOCOL 0U
-#else /* nexus_xr (STM32F7) -- onboard ExpressLRS receiver (UART5, not a
-         connector), ports.md's `source = onboard` case, not `direct` --
-         .port stays unset, same as this board keeps every other
-         HELM_HAS_* flag at 0: no bench-confirmed hardware to claim a
-         real port index against yet. This file is excluded from
-         nexus_xr's build entirely today anyway
-         (HELM_FEATURE_PARAMS_PERSIST 0, board_features.h) -- this
-         branch only matters once that changes. */
+#else /* nexus_xr: onboard ELRS receiver (UART5), `source = onboard`, no port */
 #define HELM_INPUT_DEFAULT_PORT PARAM_PORT_UNSET
 #define HELM_TELEMETRY_DEFAULT_PORT PARAM_PORT_UNSET
 #define HELM_TELEMETRY_DEFAULT_PROTOCOL 0U
@@ -191,53 +117,28 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
 #endif
 
     P_PORT("input.port", HELM_INPUT_DEFAULT_PORT, PARAM_FLAG_REBOOT),
-    P_ENUM("input.protocol", HELM_RX_DEFAULT_PROTOCOL_CRSF ? 1U : 0U, CHOICES_INPUT_PROTOCOL, PARAM_FLAG_REBOOT), /* same
-                                                        raw-0U/1U-not-rx.h's-enum reasoning
-                                                        as input_mode's default above --
-                                                        this is input_mode's real successor
-                                                        as of #55 (see rx.c) */
+    P_ENUM("input.protocol", HELM_RX_DEFAULT_PROTOCOL_CRSF ? 1U : 0U, CHOICES_INPUT_PROTOCOL, PARAM_FLAG_REBOOT), /* successor of input_mode (#55) */
     P_ENUM("input.source", HELM_INPUT_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
     P_PORT("telemetry.port", HELM_TELEMETRY_DEFAULT_PORT, PARAM_FLAG_REBOOT),
     P_ENUM("telemetry.protocol", HELM_TELEMETRY_DEFAULT_PROTOCOL, "0=S.Port", PARAM_FLAG_REBOOT),
     P_ENUM("telemetry.source", HELM_TELEMETRY_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
 
-    /* Issue #39 -- output.c's per-slot endpoint/subtrim/reverse
-       trim, HELM_PARAMS_MAX_OUTPUT_SLOTS (params.h) slots' worth
-       regardless of board (see that file's own comment on why this
-       isn't sized per-board). Defaults reproduce output.c's own
-       pre-#39 hardcoded slotConfigs[] table exactly -- both real boards'
-       tables agree on these same numbers for every slot (S3/OUT1 gets
-       the asymmetric reversed 1000/1550/2000 subtrim, every other slot
-       gets the plain symmetric 1000/1500/2000) -- so a first boot after
-       #39 lands behaves identically to before it, no behavior change
-       until someone actually calls `param set`. Raw 1000/1500/1550/2000
-       here, not output.c's own OUTPUT_SERVO_MIN_US/_CENTER_US/_MAX_US --
-       this file has no include path to output.c's private #defines
-       (same "duplicated by hand, kept in sync manually" convention this
-       file's own input_mode comment already documents for
-       HELM_RX_DEFAULT_PROTOCOL_SBUS/_CRSF).
-       Names are out<N>.min/center/max/reversed, N = output.c's own
-       slotConfigs[] array index (0-based, NOT the physical silkscreen
-       label -- see param_output_slot_id()'s own comment in params.h). */
+    /* Trim per output (#39), for HELM_PARAMS_MAX_OUTPUT_SLOTS on every board.
+       N is output.c's 0-based slot index, not the silkscreen label. Slot 0's
+       reverse and 1550 center come from an old bench fixture and do nothing
+       on a passthrough output (#106). */
     P_OUT_SLOT(0, 1550U, 1U),
     P_OUT_SLOT(1, 1500U, 0U),
     P_OUT_SLOT(2, 1500U, 0U),
     P_OUT_SLOT(3, 1500U, 0U),
     P_OUT_SLOT(4, 1500U, 0U),
     P_OUT_SLOT(5, 1500U, 0U),
-    /* out6/out7: only meaningful on matek_h743 (HELM_SERVO_COUNT 8) --
-       afroflight32 (HELM_SERVO_COUNT 6) never reads these, see
-       HELM_PARAMS_MAX_OUTPUT_SLOTS's own comment in params.h. Still need
-       real default values, even if unread there -- 0 would be a nonsense
-       PWM pulse width, so these carry the same plain-slot default as
-       every other non-S3/OUT1 slot, not a bare 0. */
+    /* out6/out7: only matek_h743 has them, but they need sane defaults. */
     P_OUT_SLOT(6, 1500U, 0U),
     P_OUT_SLOT(7, 1500U, 0U),
 
-    /* Issue #72 -- configurable mapping. Defaults reproduce the tables
-       that used to be compiled into output.c/mapping.c, on both boards:
-       slot 1 (S4/OUT2) is Pitch, every other slot passes through its
-       same-numbered channel, Pitch mode/target read CH9/CH12. */
+    /* Routing (#72): slot 1 (S4/OUT2) is Pitch, the rest pass through their
+       own channel number; Pitch reads mode from CH9 and target from CH12. */
     P_ENUM("out0.src", 1U, CHOICES_OUTPUT_SRC, PARAM_FLAG_REBOOT),
     P_ENUM("out1.src", 32U, CHOICES_OUTPUT_SRC, PARAM_FLAG_REBOOT),
     P_ENUM("out2.src", 3U, CHOICES_OUTPUT_SRC, PARAM_FLAG_REBOOT),
@@ -277,28 +178,20 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_BOOL("imu.calibrated", 0U, PARAM_FLAG_REBOOT),
 };
 
-/* magic+version+CRC-validated record, same convention as
-   aoa-boat-controller's *ConfigStore classes (params.h's own comment) --
-   an invalid or never-written record falls back to every param's
-   compiled default.
+/* Stored record, with magic, version and CRC as aoa-boat-controller's
+   ConfigStore records. Anything invalid or missing loads the defaults.
 
-   Layout (version 8, issue #72), little-endian, byte offsets:
+   Layout (version 8, #72), little-endian, byte offsets:
      [0] magic  [1] version  [2..3] count (u16)
      [4 .. 4+4*count)  values, positional by ParamId
      [4+4*count]       CRC-8 over every byte before it
-   Storing `count` makes appending a param a non-event: a record with
-   fewer values than this firmware's PARAM_COUNT keeps every saved value
-   and fills the new params with their defaults; one with more (written
-   by newer firmware) keeps the first PARAM_COUNT. Bump PARAMS_VERSION
-   only when an EXISTING param's meaning changes -- not to add one.
+   Because the record stores `count`, adding a setting needs no version
+   change: an older record keeps its values and the new settings get
+   their defaults; a newer one keeps the first PARAM_COUNT. Bump
+   PARAMS_VERSION only when an existing setting changes meaning.
 
-   History: versions 1-5 grew the record as params were added and threw
-   saved settings away each time (#10, #31, #39, #54); 6 and 7 changed the
-   meaning of the port defaults (#55, #56 -- a stale record had kept
-   `input.port` unset and masked the collision check). Version 7's layout
-   is version 8's with a fixed count of 47 (bytes 2..3 were zeroed
-   padding), so a version-7 record is migrated, not discarded: the
-   settings saved before #72 survive the upgrade. */
+   Version 7 is version 8 with a fixed count of 47, so it's migrated, not
+   discarded. Older versions load the defaults. */
 #define PARAMS_MAGIC 0xA5U
 #define PARAMS_VERSION 8U
 #define PARAMS_V7_COUNT 47U
@@ -428,10 +321,8 @@ bool param_set_range(ParamId first, uint32_t const *values, uint16_t count) {
 
     bool const ok = params_backend_write(s_record, len);
     if (!ok) {
-        /* Roll the cache back -- a failed flash write must not leave the
-           in-RAM value claiming success (params_backend_write()'s own
-           comment: this is the exact failure mode issue #32 exists to
-           close off). */
+        /* Roll back: a failed write must not leave the RAM copy claiming
+           success (#32). */
         swap_values(first, swap, count);
     }
     s_writing = false;
@@ -504,9 +395,8 @@ ParamResult param_set_checked(ParamId id, uint32_t value) {
     return param_set_u32(id, value) ? PARAM_OK : PARAM_ERR_FLASH_WRITE;
 }
 
-/* Issue #69 -- one row per ParamResult, indexed by its value. `code` is
-   part of the stable `cfg` interface (and a client's i18n key); `text`
-   is for the human CLI only. */
+/* One row per ParamResult (#69). `code` is part of the stable `cfg`
+   interface (and a client's translation key); `text` is for the CLI. */
 typedef struct {
     char const *code;
     char const *text;
@@ -573,19 +463,9 @@ bool param_id_is_port_field(ParamId id) {
            id == PARAM_TELEMETRY_PORT;
 }
 
-/* Port-existence lookup (issue #54, validating against #53's per-board
-   HELM_HAS_PORT_<X>_UART/_I2C flags). Guarded per letter with #ifdef,
-   not a bare HELM_HAS_PORT_<X>_UART reference -- a board only ever
-   #defines the flag for port letters its own inventory
-   (.docs/hardware.md) actually names; afroflight32, for example, never
-   defines HELM_HAS_PORT_C_UART at all (it only has Ports A/B), so
-   referencing it directly would fail to compile there. An undefined
-   flag here is treated identically to one #defined 0 -- both mean
-   "this board doesn't have this port letter/transport". 9 letters
-   (A-I) -- the largest port-letter span any of the three current
-   boards uses (matek_h743's I) -- bump if a future board ever needs
-   more. HELM_PORT_LETTER_COUNT itself lives in params.h (#69: the CLI
-   walks it to report this board's ports). */
+/* Which ports this board has (#53, #54), from its HELM_HAS_PORT_<X>_UART
+   and _I2C flags. Checked with defined() because a board only defines the
+   flags for its own port letters. */
 
 #if defined(HELM_HAS_PORT_A_UART) && HELM_HAS_PORT_A_UART
 #define HELM_PORT_A_UART_BIT 1U
@@ -698,11 +578,7 @@ bool param_port_exists(uint8_t portIndex, ParamPortTransport transport) {
                                                     : kPortI2cExists[portIndex]) != 0U;
 }
 
-/* The one place this otherwise subsystem-agnostic store knows the 4
-   real subsystems' names -- same kind of necessary exception g_paramDefs
-   itself already is. Whichever subsystem is added next (a future bridge,
-   ports.md's "Telemetry bridges" section) gets a row here too, same as
-   it gets rows in g_paramDefs above. */
+/* The subsystems that can claim a port. A new one needs a row here too. */
 typedef struct {
     ParamId portId;
     ParamId sourceId;
@@ -720,17 +596,10 @@ ParamResult param_set_port(ParamId portId, uint8_t portIndex, ParamPortTransport
         return PARAM_ERR_PORT_MISSING;
     }
 
-    /* Collision check -- a port claimed (`.source == DIRECT`) by a
-       DIFFERENT subsystem already pointing its own `.port` at the same
-       letter is rejected, full stop (ports.md's port-collision rule).
-       A subsystem whose `.source != DIRECT` doesn't count as claiming
-       anything, regardless of whatever its `.port` currently holds --
-       `.port`/`.protocol` are only meaningful when `.source == DIRECT`
-       (params.h's own comment), so a stale/default `.port` value on an
-       onboard- or none-sourced subsystem must never block someone else
-       from taking that letter. PARAM_PORT_UNSET itself never collides
-       with anything, real or not -- skip the check entirely when
-       clearing a claim. */
+    /* Refuse a port another subsystem has claimed: its `.source` is direct
+       and its `.port` is this one. A subsystem that isn't direct claims
+       nothing, whatever its `.port` says, and clearing a claim never
+       collides. Turning `.source` on isn't checked yet (#102). */
     if (portIndex != PARAM_PORT_UNSET) {
         for (size_t i = 0; i < (sizeof(kPortOwners) / sizeof(kPortOwners[0])); i++) {
             if (kPortOwners[i].portId == portId) {

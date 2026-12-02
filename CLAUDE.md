@@ -8,41 +8,27 @@ adds Claude-Code-specific notes on top.
 
 ## Status
 
-Toolchain decided, and bring-up + multi-target structure milestone
-reached: PlatformIO, `framework = stm32cube` (raw HAL/LL, no Arduino) +
-FreeRTOS. Three targets from the start: `matek_h743` and `afroflight32`
-both build and link cleanly with real, bench-derived clock configs;
-`nexus_xr` is structurally present but intentionally `#error`s (no
-confirmed hardware data — see `boards/nexus_xr/board.h`). Both `matek_h743` and `afroflight32` are
-flashed/bench-verified on real hardware, neither via ST-Link/
-CubeProgrammer: `matek_h743` over its native USB DFU bootloader (`pio run
--e matek_h743 -t upload`); `afroflight32` does NOT flash via USB DFU (an
-earlier, now-corrected guess) — its "USB" port is an onboard USB-serial
-converter chip wired to a plain UART, not this chip's native USB
-peripheral, so it flashes over that same UART against the STM32's
-built-in serial bootloader instead. Both boards' CLIs now have a software
-`dfu` command that jumps straight into their respective ROM bootloader
-(issue #28 added afroflight32's, over the same UART/AN3155 protocol,
-alongside matek_h743's existing USB-DFU one) — no manual BOOT0-strap
-needed for either board anymore. See `.agents/AGENTS.md` and
-`.docs/cli.md` for the full story. The Input→Mapping→Control→Output→Servo
-chain (issue #7's original bring-up stub) now has real logic end to end
-on both boards, not just plumbing: real SBUS decode on matek_h743 with
-runtime SBUS/CRSF selection via a persisted param (issue #10); a
-function/input mapping (issue #34) and a
-placeholder no-op control loop (issue #35) feeding real output mapping
-with per-slot failsafe/reverse/endpoint trim (issues #36/#37);
-driving a real PWM servo driver with a persisted, per-boat frame-rate
-choice (50/250/333Hz), bench-verified against real hardware with an
-external USB logic analyzer, not just CLI-reported values (issue #31).
-Output trim is params-backed and settable live (issue #39), and S.Port's
-DIY IDs deliberately mirror aoa-boat-controller's map (issue #63) --
-check that issue before picking any new S.Port data ID.
-Routing is per-vehicle configuration since #72: `out<N>.src` (off /
-CH1-16 / function) and `<function>.<input>.ch` params, reboot-only --
-don't add new compile-time channel or slot tables. Real per-axis
-control-loop math (PID/attitude hold) is still future work. Confirm further architecture direction with the
-user before building those out.
+PlatformIO, `framework = stm32cube` (raw HAL/LL, no Arduino) + FreeRTOS.
+`matek_h743` (bench board) and `afroflight32` (Naze32) build and run;
+`nexus_xr` intentionally `#error`s until the board is on the bench
+(`boards/nexus_xr/board.h`). `matek_h743` flashes over USB DFU;
+`afroflight32` over its serial ROM bootloader, since its "USB" port is a
+USB-serial converter on a UART. Both CLIs have `dfu`, which jumps into
+the ROM bootloader, so BOOT0 isn't needed (`.docs/cli.md`).
+
+The Receiver -> Mapping -> Control -> Output -> Servo chain is real on
+both boards: each stage a FreeRTOS task with a supervised latest-value
+queue, clocked by the servo frame (#78), with per-output failsafe (#66).
+SBUS decode on matek_h743 (afroflight32 has no receiver input yet, #29);
+CRSF is a stub (#9). Routing is per-vehicle configuration since #72:
+`out<N>.src` (off / CH1-16 / function) and `<function>.<input>.ch`,
+reboot-only -- don't add compile-time channel or slot tables. Output trim
+is settable live (#39). S.Port's DIY IDs mirror aoa-boat-controller's
+map (#63): check that issue before picking a new S.Port data ID.
+
+Not built yet: the control law itself (Pitch passes its target through,
+#50) and attitude estimation (#49). Confirm architecture direction with
+the user before building those out.
 
 Build: `pio run -e <matek_h743|afroflight32|nexus_xr>` (from repo root;
 `nexus_xr` fails intentionally). `python scripts/ci_check.py` runs what CI
@@ -70,16 +56,16 @@ lint/test commands yet.
 - `boards/<target>/` — per-board `board.c`/`board.h` (clock config,
   `board_init()`), `board_features.h` (capability flags), `FreeRTOSConfig.h`
 - `lib/` — chip/protocol-based drivers and hardware-independent logic,
-  shared across boards (currently empty — see `lib/README.md` for the
-  convention before adding anything here)
+  shared across boards (see `lib/README.md` for the convention before
+  adding anything here)
 - `vendor/freertos-kernel/` — vendored FreeRTOS-Kernel subset, Cortex-M3
   and Cortex-M7 ports both in use (see its README for why it's not a
   submodule)
 - `scripts/add_board.py`, `scripts/add_freertos.py` — PlatformIO
   extra_scripts wiring the per-board source and vendored kernel into each
   env's build; both read `custom_helm_*` options from `platformio.ini`
-- `src/main.c` — single composition root for every board; currently just
-  the bring-up stub
+- `src/main.c` — single composition root for every board: starts the
+  modules `board_features.h` enables
 
 ## Suite context
 

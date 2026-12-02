@@ -4,14 +4,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Minimal line-based command console. Hardware-independent (see
-   lib/README.md's "hardware-independent logic lives here too" section)
-   -- it knows nothing about USB/UART, just bytes in and bytes out, given
-   to it as function pointers at init. lib/cli is this project's one
-   consumer today, wiring it to lib/usb_cdc as transport and registering
-   its own commands; a board without lib/cli built simply never calls
-   shell_init()/creates shell_task, gated by board_features.h's
-   HELM_FEATURE_CLI. */
+/* Line-based command console, independent of hardware: bytes in and out
+   through function pointers given at init. lib/cli wires it to
+   lib/usb_cdc. */
 
 typedef uint32_t (*ShellReadFn)(uint8_t *buf, uint32_t maxLen);
 typedef void (*ShellWriteFn)(const uint8_t *buf, uint32_t len);
@@ -28,11 +23,9 @@ typedef void (*ShellCommandHandler)(const char *args);
    Call once before any shell_register()/shell_task() call. */
 void shell_init(ShellReadFn readFn, ShellWriteFn writeFn);
 
-/* Registers a command. Returns false (and registers nothing) if the
-   table is already full -- same bounds-checked shape as this project's
-   sibling aoa-boat-controller's SerialCli::addCommand(), chosen there
-   after an unchecked version once silently dropped a command; callers
-   should check this, not ignore it. */
+/* Registers a command; false if the table is full. Check it: in
+   aoa-boat-controller an unchecked version once dropped a command
+   silently. */
 bool shell_register(const char *name, const char *help, ShellCommandHandler handler);
 
 /* Writes a NUL-terminated string to the console. */

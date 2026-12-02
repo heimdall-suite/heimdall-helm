@@ -6,33 +6,17 @@
 #include "board_features.h"
 #include "rx.h"
 
-/* Output mapping stage (issue #36) -- maps named signals (mapping.c's
-   passthrough channels, or control.c's control-loop outputs) onto
-   physical servo slots, per .docs/architecture/receiver-to-servo.md's
-   "Output mapping" section. Real per-slot table lives in output.c
-   (slotConfigs[], not exposed here) -- the servo driver, and anything
-   else reading OutputFrame, only ever sees the final values, same
-   "doesn't know or care where a value came from" discipline
-   receiver-to-servo.md's "Servo driver" section already describes.
-
-   Also owns, per slot (output.c's own comment for the full reasoning):
-   - failsafe (#66): hold, no pulses or a set value (`out<N>.fs`) for any
-     slot whose source (a channel or a function) has no valid value. The
-     receiver's own failsafe values are never used.
-   - direction/reverse: some physical servos are mounted such that a
-     normal command drives them backwards from what's intended.
-   - endpoint/subtrim trim (issue #37): a piecewise min/center/max
-     scale from whatever range a slot's source produces (the known
-     RX_CHANNEL_RAW_* convention for passthrough, optionally something
-     else for a function) into this slot's own physical output range --
-     same "output mapping owns physical-actuator facts, not the source"
-     reasoning as failsafe/reverse above.
-
-   HELM_SERVO_COUNT (board_features.h) sizes servos[] -- a real per-board
-   hardware fact (how many physical servo connectors this board has),
-   generally fewer than RX_MAX_CHANNELS, unlike every earlier stage in
-   this chain which stayed sized to the RX channel count. servo.h's
-   ServoFrame is sized the same way, for the same reason. */
+/* Output stage: turns channels and function values into one pulse per
+   physical output. Per output it owns:
+   - the source (`out<N>.src`, #72): off, a receiver channel, or a function
+   - failsafe (#66): hold, no pulses, or a set value (`out<N>.fs`) when the
+     source has no valid value. The receiver's own failsafe values are
+     never used.
+   - for function outputs: min/center/max trim and reverse (#37, #39).
+     Channel outputs are pure passthrough; trim and reverse belong in the
+     transmitter.
+   servos[] is sized to the board's outputs (HELM_SERVO_COUNT), not to the
+   receiver's channels. */
 typedef struct {
     uint16_t servos[HELM_SERVO_COUNT];
     RxStatus status;
@@ -41,11 +25,9 @@ typedef struct {
 void output_start(void);
 void output_get_latest(OutputFrame *out);
 
-/* Issue #69 -- read-only description of one physical slot, for clients
-   that need to label out<N>.* params (`cfg info`). slotConfigs[] itself
-   stays private. Reports the routing this boot is running with (#72:
-   `out<N>.src` is reboot-only, so a just-saved change shows up here
-   after the reboot). */
+/* One output, described for clients labelling out<N>.* (`cfg info`, #69).
+   Shows the routing this boot runs with: `out<N>.src` takes effect after a
+   reboot. */
 typedef struct {
     const char *label;    /* silkscreen label, e.g. "S3" / "OUT1" */
     bool isPassthrough;   /* true: raw RX channel, trim/reverse don't apply */
