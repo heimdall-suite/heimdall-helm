@@ -1,0 +1,50 @@
+"""Builds and runs the PC tests in tests/ (#107). Needs gcc.
+
+    python scripts/run_tests.py
+
+A test is tests/test_<name>.c plus an entry in TESTS: the sources it
+links with and its include folders. tests/stubs comes first on the
+include path: it stands in for FreeRTOS and a board, so code that only
+touches those can be tested unchanged. A test may also #include the .c
+file it tests, to reach its static functions.
+"""
+import pathlib
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+TESTS = {
+    "test_params": {"sources": [], "include": ["lib/params"]},
+}
+
+
+def main():
+    if not shutil.which("gcc"):
+        print("gcc not found")
+        return 1
+    mismatch = {p.stem for p in ROOT.glob("tests/test_*.c")} ^ set(TESTS)
+    if mismatch:
+        print("not both in tests/ and in TESTS:", ", ".join(sorted(mismatch)))
+        return 1
+    # MinGW has no sanitizers; CI's Linux does.
+    sanitize = [] if sys.platform == "win32" else ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+    flags = ["-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-Wdouble-promotion", *sanitize]
+    failed = []
+    with tempfile.TemporaryDirectory() as out:
+        for name, test in TESTS.items():
+            exe = str(pathlib.Path(out) / (name + ".exe"))
+            files = [str(ROOT / "tests" / (name + ".c")), *(str(ROOT / s) for s in test["sources"])]
+            includes = ["-I" + str(ROOT / d) for d in ["tests/stubs", *test["include"]]]
+            print("==", name)
+            if subprocess.run(["gcc", *flags, *includes, *files, "-lm", "-o", exe]).returncode != 0 \
+                    or subprocess.run([exe]).returncode != 0:
+                failed.append(name)
+    print("FAILED: " + ", ".join(failed) if failed else "All tests passed.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
