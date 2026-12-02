@@ -28,7 +28,8 @@ TESTS = {
     "test_sbus": {"sources": ["lib/rx/shared/rx_timeout.c", "tests/stubs/fake_rtos.c"],
                   "include": ["lib/rx", *_RTOS_HEADERS]},
     "test_sport": {"sources": _WITH_PARAMS, "include": ["lib/telemetry", *_RTOS_HEADERS]},
-    "test_gps": {"sources": _WITH_PARAMS, "include": ["lib/sensors", *_RTOS_HEADERS]},
+    "test_gps": {"sources": [*_WITH_PARAMS, "lib/sensors/ubx.c"], "include": ["lib/sensors", *_RTOS_HEADERS]},
+    "test_ubx": {"sources": ["lib/sensors/ubx.c"], "include": ["lib/sensors"]},
 }
 
 

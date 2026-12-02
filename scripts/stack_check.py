@@ -40,6 +40,7 @@ INDIRECT = {
     "rx_poll": ["sbus_*", "crsf_*"],
     "shell_task": ["cmd_*", "diag_dispatch", "print_help", "usb_cdc_*"],
     "shell_print": ["usb_cdc_*"],
+    "gps_setup": ["shell_print"],  # `gps setup` prints through the CLI
     "_printf_common": ["__ssputs_r"],
     "_printf_i": ["__ssputs_r"],
     # No software timers are created in this firmware.

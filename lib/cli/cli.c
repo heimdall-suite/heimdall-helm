@@ -26,6 +26,9 @@
 #include "imu.h"
 #endif
 #endif
+#if HELM_HAS_GPS_UART_TRANSPORT
+#include "gps.h"
+#endif
 
 #include "board_hal.h"
 
@@ -432,6 +435,18 @@ static void cmd_imu(const char *args) {
 }
 #endif
 
+#if HELM_HAS_GPS_UART_TRANSPORT
+/* `gps setup`: configures a u-blox M9/M10 for Helm and saves it in the
+   module (gps.h). Blocks up to a few seconds. */
+static void cmd_gps(const char *args) {
+    if (strcmp(args, "setup") != 0) {
+        shell_print("usage: gps setup (u-blox M9/M10: GGA+RMC at 10 Hz, the rest off, sea model, saved)\r\n");
+        return;
+    }
+    gps_setup(shell_print);
+}
+#endif
+
 /* `diag`: bench-only diagnostics live in lib/diag, apart from the
    operational commands here (.docs/cli.md). */
 static void cmd_diag(const char *args) {
@@ -472,6 +487,11 @@ static void cli_task(void *arg) {
 #if HELM_FEATURE_PARAMS_PERSIST && HELM_HAS_IMU
     if (!shell_register("imu", "imu calibrate -- gyro bias + level, boat still and level", cmd_imu)) {
         shell_print("WARNING: command table full, \"imu\" NOT registered\r\n");
+    }
+#endif
+#if HELM_HAS_GPS_UART_TRANSPORT
+    if (!shell_register("gps", "gps setup -- configure a u-blox M9/M10 for Helm and save it in the module", cmd_gps)) {
+        shell_print("WARNING: command table full, \"gps\" NOT registered\r\n");
     }
 #endif
     if (!shell_register("reboot", "reset the board (applies reboot-only params)", cmd_reboot)) {
