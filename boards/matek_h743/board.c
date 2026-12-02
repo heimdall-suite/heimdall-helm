@@ -594,21 +594,26 @@ void board_imu_spi_init(void) {
     }
 }
 
-void board_imu_spi_write_reg(uint8_t reg, uint8_t value) {
+/* A 15-byte read takes about 0.15 ms at this SPI clock. */
+#define IMU_SPI_TIMEOUT_MS 2U
+
+bool board_imu_spi_write_reg(uint8_t reg, uint8_t value) {
     uint8_t const txBuf[2] = {(uint8_t)(reg & 0x7F), value}; /* MSB clear = write */
 
     imu_spi_cs_low();
-    HAL_SPI_Transmit(&imuSpi, (uint8_t *)txBuf, sizeof(txBuf), HAL_MAX_DELAY);
+    bool const ok = HAL_SPI_Transmit(&imuSpi, (uint8_t *)txBuf, sizeof(txBuf), IMU_SPI_TIMEOUT_MS) == HAL_OK;
     imu_spi_cs_high();
+    return ok;
 }
 
-void board_imu_spi_read_regs(uint8_t startReg, uint8_t *buf, uint8_t len) {
+bool board_imu_spi_read_regs(uint8_t startReg, uint8_t *buf, uint8_t len) {
     uint8_t const addr = (uint8_t)(startReg | 0x80); /* MSB set = read */
 
     imu_spi_cs_low();
-    HAL_SPI_Transmit(&imuSpi, (uint8_t *)&addr, 1, HAL_MAX_DELAY);
-    HAL_SPI_Receive(&imuSpi, buf, len, HAL_MAX_DELAY);
+    bool const ok = HAL_SPI_Transmit(&imuSpi, (uint8_t *)&addr, 1, IMU_SPI_TIMEOUT_MS) == HAL_OK &&
+                    HAL_SPI_Receive(&imuSpi, buf, len, IMU_SPI_TIMEOUT_MS) == HAL_OK;
     imu_spi_cs_high();
+    return ok;
 }
 
 /* Onboard I2C2 -- SCL=PB10, SDA=PB11 (AF4). See board.h's own comment for

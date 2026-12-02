@@ -71,14 +71,24 @@ static int16_t combine_big_endian(uint8_t high, uint8_t low) {
     return (int16_t)(((uint16_t)high << 8) | low);
 }
 
+/* Every this many reads, check that the chip is still configured: after a
+   reset of its own (brownout, ESD) it answers, with its sensors off (#98). */
+#define CONFIG_CHECK_EVERY_READS 50U
+
+static uint8_t readsSinceCheck;
+
 bool imu_chip_init(void) {
     board_imu_spi_init();
 
     /* Soft reset, then idle (accel+gyro off) before configuring -- same
        order both reference drivers use. */
-    board_imu_spi_write_reg(REG_DEVICE_CONFIG, DEVICE_CONFIG_SOFT_RESET_BIT);
+    if (!board_imu_spi_write_reg(REG_DEVICE_CONFIG, DEVICE_CONFIG_SOFT_RESET_BIT)) {
+        return false;
+    }
     vTaskDelay(pdMS_TO_TICKS(1)); /* power-on/reset settling time */
-    board_imu_spi_write_reg(REG_PWR_MGMT0, PWR_MGMT0_IDLE);
+    if (!board_imu_spi_write_reg(REG_PWR_MGMT0, PWR_MGMT0_IDLE)) {
+        return false;
+    }
 
     /* Poll WHO_AM_I -- up to 20 attempts, 1ms apart, matching both
        reference drivers' retry loop. */
@@ -86,8 +96,7 @@ bool imu_chip_init(void) {
     for (uint8_t attempt = 0; attempt < 20; ++attempt) {
         vTaskDelay(pdMS_TO_TICKS(1));
         uint8_t whoAmI = 0;
-        board_imu_spi_read_regs(REG_WHO_AM_I, &whoAmI, 1);
-        if (whoAmI == WHO_AM_I_ICM42688P) {
+        if (board_imu_spi_read_regs(REG_WHO_AM_I, &whoAmI, 1) && whoAmI == WHO_AM_I_ICM42688P) {
             detected = true;
             break;
         }
@@ -100,20 +109,38 @@ bool imu_chip_init(void) {
        -- the ICM42688P datasheet requires ODR/FSR writes to happen with
        the sensors already powered, per both reference drivers' own
        "turn gyro/acc on again so ODR and FSR can be configured" comment. */
-    board_imu_spi_write_reg(REG_PWR_MGMT0, PWR_MGMT0_LN_BOTH);
+    if (!board_imu_spi_write_reg(REG_PWR_MGMT0, PWR_MGMT0_LN_BOTH)) {
+        return false;
+    }
     vTaskDelay(pdMS_TO_TICKS(1));
 
-    board_imu_spi_write_reg(REG_GYRO_CONFIG0, CONFIG_MAX_RANGE_1KHZ);
+    if (!board_imu_spi_write_reg(REG_GYRO_CONFIG0, CONFIG_MAX_RANGE_1KHZ)) {
+        return false;
+    }
     vTaskDelay(pdMS_TO_TICKS(15)); /* post-ODR-write settling delay */
-    board_imu_spi_write_reg(REG_ACCEL_CONFIG0, CONFIG_MAX_RANGE_1KHZ);
+    if (!board_imu_spi_write_reg(REG_ACCEL_CONFIG0, CONFIG_MAX_RANGE_1KHZ)) {
+        return false;
+    }
     vTaskDelay(pdMS_TO_TICKS(15));
 
+    readsSinceCheck = 0U;
     return true;
 }
 
 bool imu_chip_read(float accel_g[3], float gyro_dps[3]) {
+    if (++readsSinceCheck >= CONFIG_CHECK_EVERY_READS) {
+        readsSinceCheck = 0U;
+        uint8_t check[2]; /* PWR_MGMT0, GYRO_CONFIG0 */
+        if (!board_imu_spi_read_regs(REG_PWR_MGMT0, check, sizeof(check)) || check[0] != PWR_MGMT0_LN_BOTH ||
+            check[1] != CONFIG_MAX_RANGE_1KHZ) {
+            return false;
+        }
+    }
+
     uint8_t burst[BURST_LEN];
-    board_imu_spi_read_regs(REG_TEMP_DATA1, burst, BURST_LEN);
+    if (!board_imu_spi_read_regs(REG_TEMP_DATA1, burst, BURST_LEN)) {
+        return false;
+    }
 
     for (uint8_t axis = 0; axis < 3; ++axis) {
         int16_t const rawAccel = combine_big_endian(burst[2 + axis * 2], burst[3 + axis * 2]);
@@ -122,8 +149,10 @@ bool imu_chip_read(float accel_g[3], float gyro_dps[3]) {
         gyro_dps[axis] = (float)rawGyro * GYRO_DPS_PER_LSB;
     }
 
-    /* Plain SPI reads over a bus with no other device sharing these
-       lines -- nothing here can fail short of the chip being physically
-       gone, which imu_chip_init()'s WHO_AM_I check already gates. */
-    return true;
+    /* A floating MISO line reads all ones or all zeros. */
+    bool allSame = true;
+    for (uint8_t i = 1; i < BURST_LEN && allSame; ++i) {
+        allSame = burst[i] == burst[0];
+    }
+    return !(allSame && (burst[0] == 0x00U || burst[0] == 0xFFU));
 }
