@@ -1,6 +1,8 @@
 #include "board.h"
 #include "stm32f1xx_hal.h"
 
+#include <stddef.h>
+
 /* Defined in src/main.c -- same explicit declaration lib/servo/servo.c
    uses; implicit declarations are a build error now (platformio.ini). */
 extern void Error_Handler(void);
@@ -173,7 +175,41 @@ bool board_i2c2_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t le
     return HAL_I2C_Master_Receive(&imuI2c, (uint16_t)(devAddr << 1), buf, len, HAL_MAX_DELAY) == HAL_OK;
 }
 
+/* Reset flags (#101). Read once, then cleared, so the next restart shows
+   only its own cause. bootloader_jump_if_requested() reads SFTRSTF before
+   this runs. More than one flag is set on most resets (the pin flag
+   nearly always), so the most specific one is reported. */
+static uint32_t resetFlags;
+
+static void capture_reset_flags(void) {
+    resetFlags = RCC->CSR;
+    RCC->CSR |= RCC_CSR_RMVF;
+}
+
+uint32_t board_reset_flags(void) {
+    return resetFlags;
+}
+
+const char *board_reset_cause(void) {
+    static const struct {
+        uint32_t flag;
+        const char *name;
+    } kCauses[] = {
+        {RCC_CSR_IWDGRSTF, "watchdog"},     {RCC_CSR_WWDGRSTF, "window watchdog"},
+        {RCC_CSR_LPWRRSTF, "low power"},     {RCC_CSR_SFTRSTF, "software"},
+        {RCC_CSR_PORRSTF, "power-on"},
+        {RCC_CSR_PINRSTF, "reset pin"},
+    };
+    for (size_t i = 0; i < sizeof(kCauses) / sizeof(kCauses[0]); i++) {
+        if ((resetFlags & kCauses[i].flag) != 0U) {
+            return kCauses[i].name;
+        }
+    }
+    return "unknown";
+}
+
 void board_init(void) {
+    capture_reset_flags();
     system_clock_config();
     led_init();
 }

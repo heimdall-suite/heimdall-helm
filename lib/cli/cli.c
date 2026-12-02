@@ -37,13 +37,14 @@
 #error "Unknown MCU family -- add its HAL include here for this board."
 #endif
 
-/* `status` command handler: prints the board name and current uptime.
+/* `status` command handler: prints the board name, uptime and why it
+   last restarted (#101).
    The first real command, added to prove the CLI round-trips. */
 static void cmd_status(const char *args) {
     (void)args;
-    char line[64];
-    snprintf(line, sizeof(line), "board: %s  uptime: %lu ms\r\n", HELM_BOARD_NAME,
-              (unsigned long)HAL_GetTick());
+    char line[112];
+    snprintf(line, sizeof(line), "board: %s  uptime: %lu ms  reset: %s (0x%08lx)\r\n", HELM_BOARD_NAME,
+             (unsigned long)HAL_GetTick(), board_reset_cause(), (unsigned long)board_reset_flags());
     shell_print(line);
 }
 
@@ -368,6 +369,7 @@ static void cfg_info(void) {
     json_kv_u32("proto", CFG_PROTO_VERSION);
     json_kv_str("board", HELM_BOARD_NAME);
     json_kv_str("fw", HELM_FW_REV);
+    json_kv_str("reset", board_reset_cause());
     json_kv_u32("servos", HELM_SERVO_COUNT);
     cfg_print_ports("uart", PARAM_PORT_TRANSPORT_UART);
     cfg_print_ports("i2c", PARAM_PORT_TRANSPORT_I2C);
@@ -511,7 +513,7 @@ static void cli_task(void *arg) {
        command table silently overflowed once before on this project's
        sibling aoa-boat-controller (see that project's docs/decisions.md)
        -- mirror its fix rather than repeating the same silent-drop risk. */
-    if (!shell_register("status", "show board name and uptime", cmd_status)) {
+    if (!shell_register("status", "show board name, uptime and reset cause", cmd_status)) {
         shell_print("WARNING: command table full, \"status\" NOT registered\r\n");
     }
 #if HELM_HAS_ROM_BOOTLOADER_JUMP
