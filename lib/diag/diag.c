@@ -164,6 +164,10 @@ static const char *telemetry_field_name(TelemetryField field) {
             return "gps_speed_mps";
         case TELEM_FIELD_GPS_SATELLITES:
             return "gps_sats";
+        case TELEM_FIELD_GPS_DATE:
+            return "gps_date";
+        case TELEM_FIELD_GPS_TIME:
+            return "gps_time";
         case TELEM_FIELD_PITCH_MODE:
             return "pitch_mode";
         case TELEM_FIELD_PITCH_TARGET:
@@ -268,6 +272,16 @@ static void diag_gps(void) {
     char line[96];
     snprintf(line, sizeof(line), "gps: bytes=%lu valid_sentences=%lu dropped=%lu\r\n", (unsigned long)bytesReceived,
              (unsigned long)validSentences, (unsigned long)bytesDropped);
+    shell_print(line);
+
+    GpsFix fix;
+    gps_get_latest(&fix);
+    if (fix.time_valid) {
+        snprintf(line, sizeof(line), "gps: utc 20%02u-%02u-%02u %02u:%02u:%02u\r\n", fix.utc_year, fix.utc_month,
+                 fix.utc_day, fix.utc_hour, fix.utc_min, fix.utc_sec);
+    } else {
+        snprintf(line, sizeof(line), "gps: utc not known yet (needs a valid RMC)\r\n");
+    }
     shell_print(line);
 
     uint32_t other = 0;

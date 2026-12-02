@@ -34,6 +34,10 @@ typedef enum {
     TELEM_FIELD_GPS_ALTITUDE,   /* MSL altitude, meters */
     TELEM_FIELD_GPS_SPEED,      /* ground speed, m/s */
     TELEM_FIELD_GPS_SATELLITES, /* OK whenever GPS is talking, fix or not */
+    /* UTC from the GPS, as plain numbers a float holds exactly: yymmdd
+       and hhmmss. OK while the GPS has a valid time. */
+    TELEM_FIELD_GPS_DATE,
+    TELEM_FIELD_GPS_TIME,
 
     /* Pitch mode and target from the mapping stage, for the radio's
        aoa-boat-controller-compatible 0x5101 value (#63). */

@@ -24,6 +24,15 @@ typedef struct {
     uint8_t satellites;  /* as reported by GGA, also while there is no fix -- only
                              meaningful while alive is true */
     bool alive;          /* GGA is arriving; says nothing about whether there is a fix */
+    /* UTC from RMC, while time_valid: from a valid RMC (status A), until a
+       void one or the module goes silent. Two-digit year, as NMEA. */
+    bool time_valid;
+    uint8_t utc_year;  /* 0-99, 2000-2099 */
+    uint8_t utc_month; /* 1-12 */
+    uint8_t utc_day;   /* 1-31 */
+    uint8_t utc_hour;
+    uint8_t utc_min;
+    uint8_t utc_sec;
     SensorStatus status; /* driven by GGA's own fix-quality field -- RMC only contributes
                              speed_mps on top, it never sets status itself (see gps.c) */
 } GpsFix;
