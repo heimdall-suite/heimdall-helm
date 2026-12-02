@@ -5,33 +5,15 @@
 #include <stdint.h>
 #include "sensors.h"
 
-/* GPS driver (issue #40, refactored onto the port/protocol/source model
-   by issue #56 -- .docs/architecture/ports.md) -- NMEA 0183 over
-   board_gps_uart_*() (board.h). Same shared-status shape as imu.h/
-   baro.h, but a genuine hot-pluggable peripheral, not an always-present
-   onboard sensor: the module needs external power the user connects on
-   demand, so it can be absent at boot or connected mid-session (board.h's
-   own provenance comment). status stays SENSOR_STATUS_FAILED for as
-   long as that's true -- never a stale/last-known fix dressed up as OK,
-   same never-fabricate-a-value discipline baro.h/lib/telemetry/sport.c
-   already use.
+/* GPS driver (#40, #56): NMEA 0183 over board_gps_uart_*() (board.h). A
+   plug-in module that may be absent at boot or connected later, unlike
+   the onboard sensors. Status stays FAILED while there is no fix, never
+   an old fix marked OK.
 
-   This whole module now compiles in whenever
-   HELM_HAS_GPS_UART_TRANSPORT is set (board_features.h) -- a board that
-   can bind GPS to *some* port at all, not the old HELM_HAS_GPS's wrong
-   conflation of wiring + role + "only one possible port" (see ports.md
-   for the full history). Which port, if any, is actually claimed is
-   gps.port/gps.protocol/gps.source (#54), resolved once at gps_start()
-   time -- an unassigned port and an unplugged module collapse into the
-   exact same FAILED case (#56's own scope note), so this file no longer
-   needs to distinguish "not configured" from "configured but nothing
-   answering". */
-#define GPS_PROTOCOL_NMEA 0U /* the only protocol implemented -- UBX is a
-                                 real future value (issue #56's own "out
-                                 of scope" note), not built yet; gps.c
-                                 treats any other value as unsupported,
-                                 same FAILED-forever treatment as an
-                                 unassigned port */
+   Built on boards with HELM_HAS_GPS_UART_TRANSPORT. Which port, if any,
+   is gps.port/gps.protocol/gps.source (#54), read once at start; an
+   unassigned port and an unplugged module look the same: FAILED. */
+#define GPS_PROTOCOL_NMEA 0U /* the only one; UBX is #74. Any other value never binds. */
 
 typedef struct {
     float latitude_deg;  /* decimal degrees, +N/-S -- only meaningful when status is OK */
@@ -49,16 +31,10 @@ typedef struct {
 void gps_start(void);
 void gps_get_latest(GpsFix *out);
 
-/* Bench-diagnostic counters, same "tell link-dead apart from link-alive-
-   but-not-decoding apart from genuinely-working" split
-   lib/telemetry/sport.c's own sport_get_counters() already provides --
-   bytesReceived proves the physical UART link + baud are alive at all
-   (every byte gps_process_byte() ever sees, regardless of NMEA
-   validity); validSentences proves real, checksum-correct NMEA is
-   arriving, independent of whether a fix currently exists (gps_lat/etc.
-   only ever update from a GGA/RMC sentence that's already counted here
-   first). Lets `diag gps` answer "is the GPS module talking at all" on
-   a bench with no sky view to ever produce a real fix. */
+/* For `diag gps`: bytes received (is the link alive at all), valid
+   sentences (is it NMEA at this baud), and bytes lost to a full receive
+   ring (#83). Tells "not talking" from "talking but no fix" on a bench
+   without sky view. */
 void gps_get_counters(uint32_t *bytesReceived, uint32_t *validSentences, uint32_t *bytesDropped);
 
 #endif /* HELM_GPS_H */

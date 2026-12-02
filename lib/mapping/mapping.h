@@ -5,27 +5,15 @@
 #include <stdint.h>
 #include "rx.h"
 
-/* Function/input mapping stage (issue #34) -- assigns semantic meaning
-   to raw RX channels via a table, rather than treating every channel as
-   passthrough (issue #7's original stub). See .docs/architecture/
-   receiver-to-servo.md's "Function/input mapping" section.
+/* Mapping stage (#34): gives channels a meaning. One function so far,
+   Pitch, with a mode and a target input read from the channels its
+   settings name (`pitch.mode.ch`, `pitch.target.ch`, #72). `channels[]`
+   still carries every raw channel; output routing decides what passes
+   through.
 
-   One function so far, Pitch: a mode input and a target input, each read
-   from the channel its param names (`pitch.mode.ch`/`pitch.target.ch`,
-   #72 -- per vehicle, CH9/CH12 by default). `channels[]` below is still
-   every raw channel unchanged (including the ones Pitch reads) -- output
-   routing (`out<N>.src`) decides what, if anything, also passes them
-   through; this stage doesn't hide them.
-
-   Failsafe substitution for pitchMode/pitchTarget happens here (mode
-   forces to Off, target forces to a safe centered setpoint) --
-   deliberately NOT true for passthrough channels, where
-   the output stage does it, per output (#66). See receiver-to-servo.md's
-   "Failsafe" section for why the split, not one stage owning all of it.
-
-   Reuses RxStatus -- the same two-tier OK/FAILSAFE concept
-   module-architecture.md generalizes to every module, not something
-   RX-specific. */
+   Pitch's failsafe is decided here (mode OFF, target center, pitchValid
+   false); a passthrough channel's is decided per output in the output
+   stage (#66). .docs/architecture/receiver-to-servo.md, "Failsafe". */
 typedef enum {
     PITCH_MODE_OFF,
     PITCH_MODE_LIMIT,

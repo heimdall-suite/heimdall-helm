@@ -2,26 +2,14 @@
 
 #include "board.h"
 
-/* afroflight32's real onboard baro -- I2C2 via board_i2c2_*() (see
-   board.h's own comment for pin/bus provenance, issue #23), the SAME
-   bus this board's MPU6500 IMU already brings up (board_i2c2_init() is
-   idempotent, see board.c) -- different address (0x76 vs the IMU's
-   0x68), no conflict.
+/* afroflight32's baro, on I2C2 with the IMU (0x76 vs the IMU's 0x68; the
+   bus init is safe to call twice).
 
-   Register map, chip ID (0x58), and the double-precision compensation
-   formulas are ported from aoa-boat-controller's own real BaroReader
-   (lib/Baro/Naze32/BaroReader), itself a field-for-field port of Bosch's
-   own official reference driver's bmp280_compensate_T_double/
-   bmp280_compensate_P_double. Bosch's own driver repo is no longer
-   reachable to re-diff directly, so this was independently cross-checked
-   two other ways instead: (1) a public mirror of that same original
-   Bosch double-precision implementation (matches this file's formulas
-   term-for-term), and (2) Betaflight's real, deployed
-   drivers/barometer/barometer_bmp280.c and Adafruit's widely-used
-   Adafruit_BMP280_Library, both of which implement Bosch's alternate
-   int32/int64 fixed-point variant of the exact same algorithm (same
-   register map, same calibration layout, mathematically equivalent
-   compensation) -- not a from-scratch derivation either way. */
+   Register map, chip ID 0x58 and the double-precision compensation are
+   from aoa-boat-controller's BaroReader, a port of Bosch's reference
+   driver (bmp280_compensate_T/P_double). Bosch's repository is gone, so it
+   was checked against a public mirror of it and against Betaflight's and
+   Adafruit's drivers, which use Bosch's equivalent fixed-point version. */
 
 #define BMP280_ADDR 0x76
 #define CHIP_ID_BMP280 0x58
@@ -34,16 +22,11 @@
 
 /* ctrl_meas encodings (Bosch BMP280 datasheet section 4.3.4/4.3.5). */
 #define CTRL_MEAS_SLEEP 0x00 /* mode=00 (sleep) -- config register writes only take effect here */
-/* osrs_t=x2 (010), osrs_p=x16 (101), mode=normal (11) -- matches
-   aoa-boat-controller's own "jitter-free over fast" choice: x16 pressure
-   oversampling is the datasheet's own highest-resolution setting, x2
-   temperature oversampling is already far below this chip's noise floor
-   at any higher setting. */
+/* osrs_t x2, osrs_p x16, normal mode: highest pressure resolution;
+   more temperature oversampling is below the noise. */
 #define CTRL_MEAS_NORMAL_HIGH_RES 0x57
-/* t_sb=1000ms (101), filter=16 (100, the strongest IIR coefficient this
-   chip has), spi3w_en=0 (I2C). A slow 1s standby matches this project's
-   own baro.c task period -- this is a reference value sampled roughly
-   once a second, not a control input. */
+/* t_sb 1000 ms, IIR filter 16 (the strongest), I2C. One reading a second
+   is all baro.c takes. */
 #define CONFIG_FILTER16_STANDBY1S 0xB0
 
 static uint16_t digT1;
@@ -52,10 +35,8 @@ static uint16_t digP1;
 static int16_t digP2, digP3, digP4, digP5, digP6, digP7, digP8, digP9;
 static int32_t tFine;
 
-/* 24 bytes starting at 0x88, little-endian pairs in this exact order
-   (Bosch BMP280 datasheet Table 21 "Register map trimming parameters"):
-   dig_T1 (u16), dig_T2 (s16), dig_T3 (s16), dig_P1 (u16), dig_P2..dig_P9
-   (s16 each). */
+/* 24 bytes from 0x88, little-endian (datasheet table 21): dig_T1 (u16),
+   dig_T2..T3 (s16), dig_P1 (u16), dig_P2..P9 (s16). */
 static bool read_calibration(void) {
     uint8_t raw[24];
     if (!board_i2c2_read_regs(BMP280_ADDR, REG_CALIB_START, raw, sizeof(raw))) {
@@ -90,10 +71,8 @@ bool baro_chip_init(void) {
         return false;
     }
 
-    /* config register writes are only guaranteed to take effect in sleep
-       mode (Bosch datasheet 3.3.4) -- go to sleep first, write config,
-       THEN switch to normal mode to actually start continuous
-       conversions. */
+    /* Config only takes effect in sleep mode (datasheet 3.3.4): sleep,
+       write config, then start normal mode. */
     if (!board_i2c2_write_reg(BMP280_ADDR, REG_CTRL_MEAS, CTRL_MEAS_SLEEP)) {
         return false;
     }
@@ -107,12 +86,8 @@ bool baro_chip_init(void) {
     return true;
 }
 
-/* Bosch reference driver's double-precision compensation
-   (bmp280_compensate_T_double), ported field-for-field -- see this
-   file's own header comment for the sources this was cross-checked
-   against. Sets tFine, which compensate_pressure() below depends on --
-   callers must always compensate temperature before pressure for a
-   given sample, same dependency the reference driver itself has. */
+/* bmp280_compensate_T_double. Sets tFine, so it must run before
+   compensate_pressure() for each sample. */
 static float compensate_temperature(int32_t adcT) {
     double const var1 = ((double)adcT / 16384.0 - (double)digT1 / 1024.0) * (double)digT2;
     double const var2 = (((double)adcT / 131072.0 - (double)digT1 / 8192.0) *
@@ -122,9 +97,7 @@ static float compensate_temperature(int32_t adcT) {
     return (float)((var1 + var2) / 5120.0);
 }
 
-/* Bosch reference driver's double-precision compensation
-   (bmp280_compensate_P_double), ported field-for-field, including the
-   div-by-zero guard the reference driver itself has. */
+/* bmp280_compensate_P_double, with its divide-by-zero guard. */
 static float compensate_pressure(int32_t adcP) {
     double var1 = (double)tFine / 2.0 - 64000.0;
     double var2 = var1 * var1 * (double)digP6 / 32768.0;

@@ -2,45 +2,25 @@
 #include "stm32h7xx_hal.h"
 #include <stdbool.h>
 
-/* Software-triggered jump into the STM32H743's built-in ROM DFU
-   bootloader (USB DFU, VID:PID 0483:df11). Ported from this project's
-   sibling `aoa-boat-controller` (lib/Diagnostics/H743/RomBootloader),
-   which itself ported Betaflight's real, deployed
-   src/platform/STM32/system_stm32h7xx.c (systemResetToBootloader()/
-   systemJumpToBootloader()/systemProcessResetReason()) and
-   src/platform/STM32/persistent.c (RTC backup-register persistence) --
-   confirmed working on this exact physical board (dfu-util enumerated a
-   real 0483:df11 device after a plain `bl rom` over the USB CLI, no
-   button press, see that project's docs/decisions.md). Trimmed to plain C
-   and this project's own HAL calls; the RTC-backup-register technique,
-   magic value, and bootloader vector table address are otherwise
-   unchanged from that bench-confirmed source. */
+/* `dfu` on matek_h743: restart into the STM32H743's ROM USB DFU bootloader
+   (0483:df11). From aoa-boat-controller's RomBootloader, which follows
+   Betaflight's system_stm32h7xx.c and persistent.c: a flag in an RTC
+   backup register, a reset, and a check first thing at boot. */
 
-/* RTC backup register used for this project's own bootloader-request
-   flag. Arbitrary but documented, same reasoning as the ported source:
-   nothing else here uses RTC backup registers yet. */
+/* Backup register holding the request; nothing else uses them. */
 #define BOOT_REQUEST_BKP_REGISTER RTC_BKP_DR0
 
-/* Arbitrary 32-bit sentinel, chosen to be unlikely to appear from a
-   genuinely uninitialized/garbage backup register (e.g. stale contents
-   from this same unit's previous life running different firmware). */
+/* Unlikely to be found in a register left over from other firmware. */
 #define BOOT_REQUEST_MAGIC 0xB007D0FEU
 
-/* STM32H743/750/723/725/730/735/757's system-memory bootloader vector
-   table address -- confirmed against Betaflight's real, deployed
-   system_stm32h7xx.c (SYSMEMBOOT_VECTOR_TABLE) and cross-checked against
-   ST community threads, NOT the generic 0x1FF00000 "system memory base"
-   AN2606 lists for the region as a whole. ST's ROM bootloader expects the
-   jump to land on the vector table at this specific offset for H74x/H75x
-   parts. */
+/* ROM bootloader vector table for H74x/H75x, as Betaflight's
+   SYSMEMBOOT_VECTOR_TABLE: not the 0x1FF00000 region base AN2606 lists. */
 static uint32_t *const kSysMemBootVectorTable = (uint32_t *)0x1FF09800U;
 
 typedef void (*BootJumpFn)(void);
 
-/* Unlock backup-domain writes and enable the RTC peripheral so the backup
-   registers can be read/written. H7 doesn't gate the PWR peripheral clock
-   the way F4/F7 do, so this is just the enable-access + write-protection
-   toggle sequence. */
+/* Backup register access on H7: DBP and the RTC. H7 doesn't gate the
+   PWR clock as F4/F7 do. */
 static void enable_backup_register_access(void) {
     HAL_PWR_EnableBkUpAccess();
     __HAL_RCC_RTC_ENABLE();
@@ -51,10 +31,8 @@ static void enable_backup_register_access(void) {
     __HAL_RTC_WRITEPROTECTION_DISABLE(&rtcHandle);
 }
 
-/* Set the main stack pointer to the bootloader's own initial value, then
-   jump to its reset vector. Never returns. Called before HAL_Init()/
-   board_init() run, so clocks/caches/interrupts are all still at their
-   power-on-reset defaults -- nothing needs undoing first. */
+/* Loads the bootloader's stack pointer and jumps to its reset vector.
+   Runs before HAL_Init(), so everything is still in reset state. */
 static void jump_to_system_bootloader(void) {
     __HAL_RCC_SYSCFG_CLK_ENABLE();
 
@@ -70,9 +48,8 @@ static void jump_to_system_bootloader(void) {
 }
 
 void bootloader_jump_if_requested(void) {
-    /* Only trust the backup register's value if this was actually a
-       software reset -- a real power-cycle can leave stale backup-domain
-       contents without this actually being a bootloader request. */
+    /* Only after a software reset: a power cycle can leave old backup
+       register contents behind. */
     bool const wasSoftReset = (RCC->RSR & RCC_RSR_SFTRSTF) != 0;
 
     enable_backup_register_access();
@@ -82,9 +59,7 @@ void bootloader_jump_if_requested(void) {
     uint32_t const backupValue = HAL_RTCEx_BKUPRead(&rtcHandle, BOOT_REQUEST_BKP_REGISTER);
 
     if (wasSoftReset && backupValue == BOOT_REQUEST_MAGIC) {
-        /* Consume the request so a subsequent normal reset (e.g. the user
-           power-cycling after DFU-flashing) doesn't loop back into the
-           bootloader again. */
+        /* Consume it, so the next reset boots normally. */
         HAL_RTCEx_BKUPWrite(&rtcHandle, BOOT_REQUEST_BKP_REGISTER, 0);
         jump_to_system_bootloader();
     }

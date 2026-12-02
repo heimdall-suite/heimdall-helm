@@ -3,31 +3,12 @@
 #include <string.h>
 #include "stm32f1xx_hal.h"
 
-/* Last 1KB page of this chip's 128KB flash (STM32F103CB, medium-density
-   -- confirmed against stm32f1xx_hal_flash_ex.h's own
-   FLASH_PAGE_SIZE=0x400 definition for this density class, NOT the
-   0x800 high-density value). Page address 0x0801FC00 (0x08000000 +
-   0x20000 - 0x400). Deliberately far from firmware code, which starts at
-   the opposite end (0x08000000) -- this bring-up stub is nowhere near
-   127KB.
-
-   Unlike matek_h743/stm32h7.c, this chip's page (not sector) erase
-   granularity is already small enough that aoa-boat-controller never
-   needed a Betaflight-style partial-program driver on its own F103
-   target (that project's Naze32/UserPinConfig.cpp just used stock
-   STM32duino EEPROM.get()/put() directly -- see that file's own
-   comment): erasing 1KB and reprogramming a few dozen bytes is cheap on
-   this chip, no multi-second full-region rewrite the way H743's 128KB
-   sectors caused there. Still routed through the same
-   params_backend_read()/write() contract as stm32h7.c, though, so
-   params.c stays completely chip-agnostic -- issue #32's whole point. */
+/* Last 1 KB page of the STM32F103CB's 128 KB flash (FLASH_PAGE_SIZE 0x400
+   for medium density), 0x0801FC00, far from the firmware at 0x08000000.
+   A page this small erases quickly, unlike the H743's 128 KB sector. */
 static uint32_t const kPageBase = 0x0801FC00U;
 
-/* HAL_FLASH_Program on F1 only supports 16-bit halfword programming (no
-   word/doubleword mode the way F4/H7 have -- confirmed against
-   stm32f1xx_hal_flash.h's FLASH_TYPEPROGRAM_* list, which has no wider
-   option for this family). PARAMS_REGION_SIZE must be even or the last
-   program call would run past the buffer. */
+/* F1 programs 16-bit halfwords only, so the region size must be even. */
 _Static_assert(PARAMS_REGION_SIZE % 2U == 0U,
                "PARAMS_REGION_SIZE must be a multiple of F1's 2-byte halfword program size");
 
@@ -44,12 +25,7 @@ bool params_backend_write(uint32_t const *src, uint32_t len) {
     uint16_t const *halfwords = (uint16_t const *)src;
 
     HAL_FLASH_Unlock();
-    /* F1 (this specific part, non-dual-bank) has no combined "all
-       errors" flag macro the way H7's FLASH_FLAG_ALL_ERRORS_BANK2 is --
-       confirmed by reading stm32f1xx_hal_flash_ex.h directly, same
-       "verify against the real header, don't assume the other chip's
-       shape carries over" standard as stm32h7.c's own comment on this.
-       Clear both individual error flags this chip actually has. */
+    /* F1 has no "all errors" flag macro; clear both of its flags. */
     __HAL_FLASH_CLEAR_FLAG(FLASH_FLAG_PGERR | FLASH_FLAG_WRPERR);
 
     FLASH_EraseInitTypeDef eraseInit = {0};
@@ -58,12 +34,8 @@ bool params_backend_write(uint32_t const *src, uint32_t len) {
     eraseInit.NbPages = 1;
     uint32_t pageError = 0;
 
-    /* HAL_FLASHEx_Erase() sets pageError to 0xFFFFFFFF on full success,
-       or the address of the first page that failed otherwise (confirmed
-       against stm32f1xx_hal_flash_ex.c) -- same convention as H7's
-       sectorError, and the same check stm32h7.c's own comment explains
-       aoa-boat-controller's ConfigFlash skipped entirely
-       (params_backend.h's flash-safety requirement). */
+    /* pageError is 0xFFFFFFFF on success, else the first failed page: check
+       it as well as the return value. */
     bool ok = (HAL_FLASHEx_Erase(&eraseInit, &pageError) == HAL_OK) && (pageError == 0xFFFFFFFFU);
 
     for (uint32_t i = 0; ok && i < len; i += 2U) {

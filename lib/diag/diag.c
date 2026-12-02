@@ -19,16 +19,8 @@
 #include "baro.h"
 #include "gps.h"
 
-/* `pipeline`: prints the Input->Mapping->Control->Output->Servo chain's
-   final stage output -- as of #36, real per-slot output mapping
-   (passthrough+reverse+failsafe, or the Pitch control loop), not just
-   plumbing-proof passthrough. Made observable on the bench without
-   needing real RX hardware or a scope on a PWM pin.
-
-   Loop bound is HELM_SERVO_COUNT (board_features.h), NOT RX_MAX_CHANNELS
-   -- ServoFrame.servos[]/OutputFrame.servos[] are sized to the real
-   per-board servo slot count since #36, generally fewer than the RX
-   channel count every earlier stage stayed sized to. */
+/* `pipeline`: the pulses the servo stage wrote, one per output
+   (HELM_SERVO_COUNT), without a scope on a pin. */
 static void diag_pipeline(void) {
     ServoFrame frame;
     servo_get_latest(&frame);
@@ -43,12 +35,9 @@ static void diag_pipeline(void) {
     shell_print(line);
 }
 
-/* `rx`: the Input stage's own frame, straight from rx_get_latest() --
-   status plus rx.h's diagnostic-only last_frame_age_ms/frame_loss_count.
-   Tells "receiver wired and sending frames, but with its own failsafe
-   bit set" (age stays small, e.g. no transmitter powered on) apart from
-   "no frames at all" (age keeps growing) -- `pipeline`/`mapping` alone
-   can't, since both show the same FAILSAFE fallback either way. */
+/* `rx`: the receiver frame, with frame age and lost-frame count. A small
+   age with FAILSAFE means the receiver sends its failsafe bit (e.g.
+   transmitter off); a growing age means no frames at all. */
 static void diag_rx(void) {
     RxFrame frame;
     rx_get_latest(&frame);
@@ -64,12 +53,7 @@ static void diag_rx(void) {
     shell_print(line);
 }
 
-/* `mapping`: dumps the mapping stage's own output (issue #34) -- the
-   final `pipeline` dump above can't show this, since output.c still just
-   copies ControlFrame's channels[] through unchanged (#36 hasn't landed),
-   never touching pitchMode/pitchTarget at all. This is the only
-   bench-visible way to confirm mapping.c's chosen channels are actually
-   being interpreted, until #36 adds a real consumer. */
+/* `mapping`: Pitch mode and target as mapping read them (#34). */
 static const char *pitch_mode_name(PitchMode mode) {
     switch (mode) {
         case PITCH_MODE_OFF:
@@ -93,12 +77,8 @@ static void diag_mapping(void) {
     shell_print(line);
 }
 
-/* `control`: dumps the control stage's own output (issue #35) -- same
-   reasoning as diag_mapping() above: output.c still just copies
-   channels[] through unchanged (#36 hasn't landed), never touching
-   pitchActive/pitchOutput, so this is the only bench-visible way to
-   confirm the Off-mode/no-output and placeholder-passthrough branches
-   both actually run. */
+/* `control`: the Pitch value control sends on, and whether it's valid
+   (#35). */
 static void diag_control(void) {
     ControlFrame frame;
     control_get_latest(&frame);
@@ -136,25 +116,10 @@ static void wedge_task(void *arg) {
     }
 }
 
-/* `wedge`: created at the highest FreeRTOS priority so it starves every
-   other task in the system, including the supervisor (task_priorities.h, see
-   lib/supervisor/supervisor.c), of any CPU time at all -- the "wedged
-   task that stops the supervisor's pass" failure mode
-   .docs/architecture/module-architecture.md's "Crash safety" section
-   describes, distinct from vApplicationStackOverflowHook/
-   vApplicationMallocFailedHook in src/main.c, which halt by disabling
-   interrupts directly instead. Once this runs, the supervisor can never
-   feed IWDG again, and the chip resets on its own shortly after -- there
-   is no way back from this short of that reset.
-
-   Bench-verified on matek_h743 (issue #5, 2026-09-19): running this
-   dropped the board's USB CDC enumeration for ~200ms and it came back
-   with a fresh (~1s) uptime, confirming the IWDG backstop actually
-   resets the board on a wedge, not just in theory.
-
-   Also bench-verified on afroflight32 (issue #11, 2026-09-19), over the
-   CLI's UART/CP210x transport rather than USB CDC: `status` before and
-   after showed uptime drop from 31241ms to 581ms, same signal. */
+/* `wedge`: a task at the highest priority that never yields, starving the
+   supervisor, so the watchdog must reset the board
+   (.docs/architecture/module-architecture.md, "Crash safety"). There is
+   no way back but that reset. Bench-checked on both boards (#5, #11). */
 static void diag_wedge(void) {
     shell_print("wedging a task above supervisor priority -- IWDG should reset the board shortly...\r\n");
     xTaskCreate(wedge_task, "wedge", configMINIMAL_STACK_SIZE, NULL, configMAX_PRIORITIES - 1, NULL);
@@ -173,10 +138,7 @@ static void diag_wedge_one(const char *name) {
     vTaskSuspend(task);
 }
 
-/* No default case (issue #33) -- same "-Wswitch catches a forgotten
-   field" reasoning as telemetry.c's own sensor_status_to_telemetry_status(),
-   so adding a TelemetryField without a name here is a build warning, not
-   a silent "?" in diag output. */
+/* No default case: -Wswitch flags a field without a name. */
 static const char *telemetry_field_name(TelemetryField field) {
     switch (field) {
         case TELEM_FIELD_TEST:
@@ -222,11 +184,7 @@ static const char *telemetry_status_name(TelemetryStatus status) {
     }
 }
 
-/* Generic to sensors.h's shared SensorStatus, not IMU-specific -- unlike
-   diag_imu() below, this has no dependency on HELM_HAS_IMU (SensorStatus
-   is defined unconditionally) and stays ungated so any future sensor's
-   diag command (baro/#23, mag, gps, ...) can reuse it instead of
-   duplicating it. */
+/* For every sensor, so not gated on HELM_HAS_IMU. */
 static const char *sensor_status_name(SensorStatus status) {
     switch (status) {
         case SENSOR_STATUS_OK:
@@ -240,16 +198,9 @@ static const char *sensor_status_name(SensorStatus status) {
     }
 }
 
-/* `telemetry`: dumps the telemetry table's current state (issue #16) --
-   every field this build knows about, whether or not anything has ever
-   written to it. Useful for #17's synthetic-value proof and beyond:
-   confirms telemetry_set()/telemetry_get() round-trip on real hardware
-   without needing a protocol adapter (#18/#19) wired up yet. Value
-   printed as fixed-point via integer math, not %f -- this toolchain's
-   snprintf() float support isn't confirmed (see .agents/AGENTS.md's
-   no-fabrication standard). 2 decimals for every field except GPS
-   lat/lon, which need 5 (~1m) to be useful; float itself only carries
-   ~7 significant digits, so more would just print noise. */
+/* `telemetry`: every value in the table, with status and age. Fixed point
+   by integer math: printf's float support isn't confirmed on this
+   toolchain. 2 decimals, 5 for latitude and longitude (~1 m). */
 static void format_fixed(char *buf, size_t size, float value, bool fiveDecimals) {
     uint32_t const scale = fiveDecimals ? 100000U : 100U;
     float const magnitude = value < 0.0f ? -value : value;
@@ -283,10 +234,9 @@ static void diag_telemetry(void) {
 }
 
 #if HELM_HAS_SPORT_UART
-/* `sport`: poll-marker vs. poll-match counters (issue #18) -- see
-   sport.h's own comment for why both, not just one "poll answered"
-   count: tells "receiver isn't polling at all" apart from "polling, but
-   our physical ID never matches" apart from "genuinely working". */
+/* `sport`: polls seen, polls for Helm, pushes applied and rejected.
+   Tells "receiver not polling" from "polling, but never Helm's ID" from
+   working (#18). */
 static void diag_sport(void) {
     uint32_t markers, matches, pushApplied, pushRejected;
     sport_get_counters(&markers, &matches);
@@ -301,12 +251,7 @@ static void diag_sport(void) {
 #endif
 
 #if HELM_HAS_GPS_UART_TRANSPORT
-/* `gps`: bytes-received vs. valid-NMEA-sentence counters -- same
-   "tell link-dead apart from link-alive-but-not-decoding apart from
-   genuinely-working" split diag_sport() above already gives, see
-   gps.h's own gps_get_counters() comment. Answers "is the module
-   talking at all" on a bench with no sky view to ever produce a real
-   fix (gps_lat/etc. in `diag telemetry` stay FAILED regardless). */
+/* `gps`: bytes, valid sentences and dropped bytes (gps.h). */
 static void diag_gps(void) {
     uint32_t bytesReceived, validSentences, bytesDropped;
     gps_get_counters(&bytesReceived, &validSentences, &bytesDropped);
@@ -319,18 +264,10 @@ static void diag_gps(void) {
 #endif
 
 #if HELM_HAS_IMU
-/* `imu`: dumps the IMU sample queue's current state (issue #14) -- proves
-   imu_start()'s task/queue/supervisor wiring round-trips on real
-   hardware even before #15 adds a real chip read. Gated on HELM_HAS_IMU
-   -- the exact same condition main.c uses to decide whether imu_start()
-   ever runs -- not for link-time reasons (imu.c has no whole-file guard
-   like sport.c; it's unconditionally compiled, same as telemetry.c/
-   rx.c), but because imu_get_latest() peeks imu_queue, which stays NULL
-   if imu_start() was never called: configASSERT is a no-op in this
-   project's FreeRTOSConfig.h, so xQueuePeek() on a NULL handle would
-   fault, not gracefully no-op. Values printed milli-g/milli-deg-per-s
-   scaled to an integer, same reason diag_telemetry() avoids %f. Always
-   FAILED / all-zero until #15 lands. */
+/* `imu`: the latest sample in boat axes, milli-g and milli-deg/s, and the
+   calibration. Gated on HELM_HAS_IMU because the queue only exists after
+   imu_start(), and configASSERT is off, so peeking a NULL queue would
+   fault. */
 static void diag_imu(void) {
     ImuSample sample;
     imu_get_latest(&sample);
@@ -354,13 +291,8 @@ static void diag_imu(void) {
 #endif
 
 #if HELM_HAS_BARO
-/* `baro`: dumps the baro sample queue's current state (issue #23), same
-   shape/gating reasoning as diag_imu() above (baro_get_latest() peeks
-   baro_queue, which is NULL if baro_start() was never called). Pressure
-   printed as a whole Pascal (no scaling needed -- station pressure is
-   ~100000 Pa, already meaningfully precise as an integer); temperature
-   milli-deg-C scaled, same reason diag_imu()/diag_telemetry() avoid
-   %f. */
+/* `baro`: pressure in whole Pa, temperature in milli-degrees. Gated like
+   `imu`. */
 static void diag_baro(void) {
     BaroSample sample;
     baro_get_latest(&sample);

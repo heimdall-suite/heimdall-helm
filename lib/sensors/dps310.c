@@ -5,28 +5,13 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-/* matek_h743's real onboard baro -- I2C2 via board_i2c2_*() (see
-   board.h's own comment for pin/bus provenance, issue #23). Implements
-   baro_chip.h's contract; baro.c owns the task/queue plumbing that calls
-   this.
+/* matek_h743's baro, on I2C2 (#23). Register map, chip ID 0x10, the
+   32 Hz / 16x configuration and the 253952 scale factor are from
+   aoa-boat-controller's BaroReader, a port of Betaflight's
+   barometer_dps310.c, and checked against its current source.
 
-   Register map, chip ID, calibration coefficient bit layout, and
-   compensation formulas are ported from aoa-boat-controller's own real
-   BaroReader (lib/Baro/H743/BaroReader), itself a field-for-field port
-   of Betaflight's real, deployed
-   drivers/barometer/barometer_dps310.c -- independently cross-checked
-   here against that same file's current upstream source, which agrees
-   exactly on every register address, the chip ID (0x10), the 32Hz/16x-
-   oversampling config sequence, and the 253952 scale factor used below.
-   Not re-derived from the datasheet from scratch.
-
-   This exact physical unit's chip identity is flagged in
-   board_features.h as "confirmed present in code, verify wiring" (one
-   notch weaker than the IMU's plain "confirmed") -- Betaflight/ArduPilot
-   both probe this board for either a DPS310 or a BMP280 at the same
-   address (chip identity varies by production run), so a chip-ID
-   mismatch here on real hardware means "this unit has the other chip,"
-   not necessarily a wiring bug -- see baro_chip_init()'s own return. */
+   Some units of this board carry a BMP280 at the same address instead, so
+   a chip ID mismatch may mean the other chip rather than a wiring fault. */
 
 #define DPS310_ADDR 0x76
 
@@ -49,18 +34,15 @@
 #define MEAS_CFG_SENSOR_RDY (1 << 6)
 #define MEAS_CFG_CONTINUOUS 0x07 /* MEAS_CTRL=111: continuous pressure+temperature */
 
-/* PRS_CFG/TMP_CFG: 101=32 measurements/sec (PM_RATE/TMP_RATE), 0100=16x
-   oversampling (PM_PRC/TMP_PRC) -- the datasheet's own "Standard"
-   precision/rate preset; kScaleFactor16x below only applies at this
-   exact oversampling. */
+/* PRS_CFG/TMP_CFG: 32 measurements/s, 16x oversampling, the datasheet's
+   "Standard" preset. SCALE_FACTOR_16X only applies at 16x. */
 #define CFG_BIT_RATE_32HZ 0x50
 #define CFG_BIT_OSR_16 0x04
 #define TMP_CFG_BIT_EXT_SENSOR 0x80
 #define COEF_SRCE_BIT_TMP_COEF_SRCE 0x80
 
-/* CFG_REG: result bit-shift required whenever oversampling exceeds 8x
-   (datasheet section 4.4) -- P_SHIFT and T_SHIFT both set, since both
-   channels use 16x here. */
+/* Above 8x oversampling the result must be shifted (datasheet 4.4): both
+   P_SHIFT and T_SHIFT. */
 #define CFG_REG_BIT_P_SHIFT 0x04
 #define CFG_REG_BIT_T_SHIFT 0x08
 
@@ -89,9 +71,8 @@ static int32_t sign_extend(uint32_t raw, uint8_t bitLength) {
     return (int32_t)raw;
 }
 
-/* Only sets bits that aren't already set -- same read-modify-write idiom
-   the reference driver's own registerSetBits() uses. Returns false if
-   either the read or the write failed. */
+/* Sets bits that aren't set yet (read-modify-write). False if the read
+   or the write failed. */
 static bool set_bits(uint8_t reg, uint8_t bitsToSet) {
     uint8_t value = 0;
     if (!board_i2c2_read_regs(DPS310_ADDR, reg, &value, 1)) {
@@ -194,10 +175,7 @@ bool baro_chip_read(float *pressure_pa, float *temperature_c) {
     float const pRawSc = (float)pRaw / SCALE_FACTOR_16X;
     float const tRawSc = (float)tRaw / SCALE_FACTOR_16X;
 
-    /* Compensation formulas ported field-for-field from the reference
-       driver's dps310GetUP() -- see this file's own header comment for
-       the source this was cross-checked against (datasheet sections
-       4.9.1/4.9.2). */
+    /* Betaflight's dps310GetUP() (datasheet 4.9.1/4.9.2). */
     float const c00 = (float)calib.c00;
     float const c01 = (float)calib.c01;
     float const c10 = (float)calib.c10;

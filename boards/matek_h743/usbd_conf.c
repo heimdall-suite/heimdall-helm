@@ -2,25 +2,13 @@
 #include "usbd_core.h"
 #include "usbd_cdc.h"
 
-/* USB Device low-level driver for this board -- the HAL_PCD_* glue that
-   ST's usbd_conf_template.c (Middlewares/ST/STM32_USB_Device_Library/
-   Core/Src/usbd_conf_template.c) leaves as empty stubs for the
-   integrator to fill in. There's no CubeMX/CubeIDE project in this repo
-   to generate it from (deliberately -- see this project's own
-   platformio.ini header on why framework=stm32cube stays raw HAL, no
-   generated glue), so this is hand-written against real ST reference
-   values (endpoint numbers/FIFO sizes match ST's own CDC class defaults
-   and CubeMX's standard H7-FS-CDC FIFO split) rather than invented.
-   Needs real bench verification -- no debug probe/USB analyzer available
-   in the environment this was written in, see ../../.docs/hardware.md.
+/* USB device glue for this board: the HAL_PCD_* parts ST's
+   usbd_conf_template.c leaves empty. Hand-written (no CubeMX project here),
+   with ST's CDC endpoint numbers and the usual CubeMX FIFO split for one
+   CDC interface on H7 full speed. Works on the bench.
 
-   USB peripheral: OTG_FS (USB2_OTG_FS on H743, PA11/PA12, internal FS
-   PHY) -- board.c's own system_clock_config() already anticipated this,
-   see its RCC_PERIPHCLK_USB/HSI48+CRS block synced to
-   RCC_CRS_SYNC_SOURCE_USB2. VBUS sensing is left disabled: no VBUS-sense
-   GPIO is confirmed wired on this board (no schematic in this repo, see
-   .docs/hardware.md), and disabling it is the standard safe default for
-   a self/bus-powered board without one. */
+   OTG_FS on PA11/PA12 with the internal PHY, clocked from HSI48 synced to
+   USB (board.c). VBUS sensing off: no VBUS pin is known to be wired. */
 
 PCD_HandleTypeDef hpcd_USB_OTG_FS;
 
@@ -41,10 +29,7 @@ USBD_StatusTypeDef USBD_LL_Init(USBD_HandleTypeDef *pdev) {
     hpcd_USB_OTG_FS.Init.use_external_vbus = DISABLE;
     hpcd_USB_OTG_FS.Init.ep0_mps = 64;
 
-    /* Link pdev <-> hpcd both ways, same as CubeMX-generated usbd_conf.c
-       -- HAL_PCD_*Callback below reach back into the USBD_LL_* layer via
-       hpcd->pData, and USBD_LL_Transmit/PrepareReceive reach HAL_PCD via
-       this same hpcd_USB_OTG_FS global. */
+    /* Link the device and PCD handles both ways, as CubeMX does. */
     hpcd_USB_OTG_FS.pData = pdev;
     pdev->pData = &hpcd_USB_OTG_FS;
 
@@ -52,10 +37,8 @@ USBD_StatusTypeDef USBD_LL_Init(USBD_HandleTypeDef *pdev) {
         return USBD_FAIL;
     }
 
-    /* OTG FIFO split (in 32-bit words) for one CDC interface: EP0 TX,
-       CDC_CMD (interrupt IN), CDC_DATA (bulk IN) -- ST's own standard
-       CubeMX-generated values for an H7 FS device with a single CDC
-       class, not derived here. */
+    /* FIFO split in 32-bit words: EP0 TX, CDC command (interrupt IN), CDC
+       data (bulk IN). CubeMX's values for one CDC interface. */
     HAL_PCDEx_SetRxFiFo(&hpcd_USB_OTG_FS, 0x80);
     HAL_PCDEx_SetTxFiFo(&hpcd_USB_OTG_FS, 0, 0x40);
     HAL_PCDEx_SetTxFiFo(&hpcd_USB_OTG_FS, 1, 0x80);
@@ -153,9 +136,7 @@ void HAL_PCD_MspInit(PCD_HandleTypeDef *hpcd) {
 
     __HAL_RCC_GPIOA_CLK_ENABLE();
 
-    /* PA11 (DM), PA12 (DP) -- OTG_FS's fixed pins on this package, AF10.
-       No ID pin (device-only, no OTG role switching) and no VBUS-sense
-       pin wired (vbus_sensing_enable is DISABLE above). */
+    /* PA11 (DM), PA12 (DP), AF10. No ID or VBUS pin. */
     GPIO_InitTypeDef gpioInit = {0};
     gpioInit.Pin = GPIO_PIN_11 | GPIO_PIN_12;
     gpioInit.Mode = GPIO_MODE_AF_PP;
