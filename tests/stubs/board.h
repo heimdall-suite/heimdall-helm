@@ -1,0 +1,28 @@
+#ifndef HELM_TEST_BOARD_H
+#define HELM_TEST_BOARD_H
+
+/* PC tests: the board calls Helm's drivers use. A test that needs one
+   defines it; fake_rtos.c doesn't. */
+#include <stdbool.h>
+#include <stdint.h>
+#include "task.h"
+
+#define HELM_BOARD_NAME "test"
+
+#define SBUS_UART_FRAME_LEN 25
+void board_sbus_uart_init(void);
+bool board_sbus_uart_take_frame(uint8_t out[SBUS_UART_FRAME_LEN]);
+void board_sbus_uart_set_rx_task(TaskHandle_t task);
+
+void board_sport_uart_set_rx_task(TaskHandle_t task);
+void board_sport_uart_init(void);
+bool board_sport_uart_available(void);
+uint8_t board_sport_uart_read_byte(void);
+void board_sport_uart_write(const uint8_t *data, uint8_t length);
+
+bool board_gps_uart_init(uint8_t portIndex);
+bool board_gps_uart_available(void);
+uint8_t board_gps_uart_read_byte(void);
+uint32_t board_gps_uart_dropped(void);
+
+#endif
