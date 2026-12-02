@@ -1,8 +1,8 @@
 #ifndef HELM_BOARD_FEATURES_H
 #define HELM_BOARD_FEATURES_H
 
-/* PC tests: a made-up board, not any real one. Ports A-C are UARTs, D is
-   UART or I2C, H is I2C. */
+/* PC tests: a made-up board, not any real one, with every transport the
+   tested drivers need. Ports A-C are UARTs, D is UART or I2C, H is I2C. */
 #define HELM_HAS_PORT_A_UART 1
 #define HELM_HAS_PORT_B_UART 1
 #define HELM_HAS_PORT_C_UART 1
@@ -10,9 +10,17 @@
 #define HELM_HAS_PORT_D_I2C 1
 #define HELM_HAS_PORT_H_I2C 1
 
+#define HELM_HAS_SBUS_UART 1
+#define HELM_HAS_SPORT_UART 1
+#define HELM_HAS_GPS_UART_TRANSPORT 1
+#define HELM_HAS_BATTERY_SENSE 1
+#define HELM_FEATURE_PARAMS_PERSIST 1
+#define HELM_FEATURE_TELEMETRY_SPORT 1
+
 #define HELM_RX_DEFAULT_PROTOCOL_SBUS 1
 #define HELM_RX_DEFAULT_PROTOCOL_CRSF 0
 #define HELM_FEATURE_TEST_FUNCTION 0
+#define HELM_SUPERVISOR_MAX_MODULES 12
 #define HELM_SERVO_COUNT 8
 #define HELM_OUTPUT_NAMES {"S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8"}
 

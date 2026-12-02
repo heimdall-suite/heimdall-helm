@@ -1,8 +1,12 @@
-"""Builds every board and checks size and stack frames (issue #89).
+"""Runs the PC tests, builds every board and checks size and stack frames
+(issue #89).
 
 Same command locally and in CI (.github/workflows/build.yml):
 
     python scripts/ci_check.py [--base <checkout of the base to compare with>]
+
+CI runs the tests as a step of their own, before PlatformIO is installed,
+and passes --skip-tests here.
 
 Not a PlatformIO extra_script, unlike its neighbours. Ceilings are raised
 on purpose, in the PR that needs it, never to make a red check green.
@@ -78,9 +82,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", type=pathlib.Path, help="checkout to compare sizes with")
     ap.add_argument("--out", type=pathlib.Path, default=ROOT / ".pio" / "ci")
+    ap.add_argument("--skip-tests", action="store_true", help="CI has run scripts/run_tests.py already")
     args = ap.parse_args()
 
     failures = []
+    if not args.skip_tests:
+        tests = subprocess.run([sys.executable, str(ROOT / "scripts" / "run_tests.py")], text=True,
+                               encoding="utf-8", errors="replace", stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT)
+        print("\n".join(l for l in tests.stdout.splitlines() if not l.startswith("  ok  ")))
+        if tests.returncode != 0:
+            failures.append("PC tests failed (python scripts/run_tests.py)")
     rows = ["| Board | RAM | Flash | Largest frames |", "|---|---|---|---|"]
     chains = ["| Board | Task | Bytes left | Stack | Worst chain |", "|---|---|---|---|---|"]
     # Old objects would leave .su files of code that no longer exists. Only

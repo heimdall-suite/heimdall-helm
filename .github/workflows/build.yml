@@ -35,7 +35,7 @@ jobs:
             ~/.platformio/platforms
           key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
 
-      - name: Tests on the PC
+      - name: Run unit tests
         run: python3 scripts/run_tests.py
 
       - name: Install PlatformIO
@@ -51,7 +51,7 @@ jobs:
           fi
 
       - name: Build and check
-        run: python3 scripts/ci_check.py $BASE_ARG
+        run: python3 scripts/ci_check.py --skip-tests $BASE_ARG
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
