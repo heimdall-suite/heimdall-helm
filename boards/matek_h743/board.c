@@ -4,28 +4,17 @@
 #include <stdbool.h>
 #include <string.h>
 
-/* Defined in src/main.c -- same explicit declaration lib/servo/servo.c
-   uses; implicit declarations are a build error now (platformio.ini). */
+/* In src/main.c. */
 extern void Error_Handler(void);
 
-/* Clock tree: 8MHz HSE, PLL1 -> 400MHz, HCLK = sysclk/2, APB1-4 =
-   HCLK/2, on every silicon revision: the most VOS1 allows (#95).
+/* Clock tree: 8 MHz HSE, PLL1 to 400 MHz, HCLK sysclk/2, APB1-4 HCLK/2:
+   the most VOS1 allows on every silicon revision (#95).
 
-   Ported from aoa-boat-controller's src/H743/clock_config.cpp
-   (SystemClock_Config() override for devebox_h743vitx's own template,
-   which assumes a 25MHz HSE this board doesn't have). That file's own
-   comments carry the full provenance -- summarized here:
-
-   - 8MHz HSE: cross-checked against two independent, real, deployed
-     firmware targets for this exact board (ArduPilot's MatekH743/
-     hwdef.dat: OSCILLATOR_HZ 8000000; Betaflight's top-level Makefile:
-     HSE_VALUE ?= 8000000).
-   - HSI48+CRS for USB: Betaflight's values for this MCU family.
-   - The PLL M/N/P divider values themselves (M=1, N=50, P=1) ARE
-     this project's own arithmetic for an 8MHz input -- not sourced from a
-     working reference. Bench-confirmed on aoa-boat-controller's H743 unit
-     (HAL_RCC_GetSysClockFreq() read back correctly, per its decisions.md),
-     but re-verify against RM0433 if this ever moves to different silicon. */
+   From aoa-boat-controller's clock_config.cpp:
+   - 8 MHz HSE, as ArduPilot (OSCILLATOR_HZ) and Betaflight (HSE_VALUE).
+   - HSI48 synced by CRS to USB, Betaflight's values.
+   - M=1, N=50, P=1 are our own arithmetic for 8 MHz, checked on the bench
+     (#95). Check RM0433 on other silicon. */
 static void system_clock_config(void) {
     HAL_PWREx_ConfigSupply(PWR_LDO_SUPPLY);
 
@@ -87,8 +76,6 @@ static void system_clock_config(void) {
     HAL_RCCEx_CRSConfig(&crsInit);
 }
 
-/* PE3 "CAL" LED -- see board_led_toggle()'s own comment in board.h for
-   the pin/polarity source. */
 static void led_init(void) {
     __HAL_RCC_GPIOE_CLK_ENABLE();
 
@@ -107,8 +94,7 @@ void board_led_toggle(void) {
     HAL_GPIO_TogglePin(GPIOE, GPIO_PIN_3);
 }
 
-/* SBUS UART -- see board.h's own comment on board_sbus_uart_init() for the
-   pin/inverter provenance and why DMA+idle over a byte interrupt. */
+/* SBUS: see board_sbus_uart_init() in board.h. */
 
 static UART_HandleTypeDef sbusUart;
 static DMA_HandleTypeDef sbusUartDma;
@@ -123,28 +109,16 @@ void board_sbus_uart_set_rx_task(TaskHandle_t task) {
     sbusRxTask = task;
 }
 
-/* Re-arms one capture: up to SBUS_UART_FRAME_LEN bytes, stopping early on
-   an idle-line gap. Called after every completed or discarded capture --
-   HAL_UARTEx_ReceiveToIdle_DMA is one-shot, it doesn't auto-continue.
-   No-ops (returns HAL_BUSY) if a capture is already in flight -- see its
-   only other call site, in HAL_UARTEx_RxEventCallback below, for why that
-   can happen and is fine. */
+/* Starts one capture: up to a frame, ending early on an idle line. HAL
+   captures once per call. Returns HAL_BUSY, harmlessly, if one is
+   already running. */
 static void sbus_uart_rearm(void) {
     HAL_UARTEx_ReceiveToIdle_DMA(&sbusUart, sbusCaptureBuf, SBUS_UART_FRAME_LEN);
 }
 
-/* HAL callback (weak override): fires once per DMA half-transfer, once
-   per completed idle-line/full capture. The half-transfer case has to be
-   explicitly ignored, not just filtered by size -- HAL_UARTEx_
-   ReceiveToIdle_DMA's own half-transfer notification fires at exactly
-   half of SBUS_UART_FRAME_LEN (huart->RxXferSize / 2, confirmed in
-   stm32h7xx_hal_uart.c's UART_DMARxHalfCplt) partway through *every*
-   normal frame, not just a real short/corrupted one -- checking
-   huart->RxEventType is the only way to tell "still mid-transfer" apart
-   from "capture actually ended here" (idle or full). Re-arming on that
-   spurious half-transfer event would harmlessly no-op (the real transfer
-   is still running, RxState isn't READY yet), but there is no reason to
-   attempt it. */
+/* HAL callback, also called at half a transfer, in the middle of every
+   frame: RxEventType tells that apart from a finished capture (idle or
+   full). */
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t size) {
     if (huart->Instance != USART6 || huart->RxEventType == HAL_UART_RXEVENT_HT) {
         return;
@@ -159,25 +133,16 @@ void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t size) {
             portYIELD_FROM_ISR(higherPriorityTaskWoken);
         }
     }
-    /* A short capture (idle fired early) is silently dropped -- see
-       board_sbus_uart_take_frame()'s own header comment in board.h for
-       why that's already self-resynchronizing. */
+    /* A short capture is dropped (board.h). */
 
     sbus_uart_rearm();
 }
 
-/* HAL callback (weak override): fires when HAL_UART_IRQHandler sees a
-   parity/framing/noise/overrun error. Bench-found (not anticipated) bug:
-   because reception runs over DMA, HAL treats every one of those as a
-   "blocking" error (stm32h7xx_hal_uart.c's HAL_UART_IRQHandler -- any
-   error while USART_CR3_DMAR is set) and aborts the DMA reception
-   entirely before calling this -- the default weak implementation does
-   nothing, so without this override, one error (e.g. line noise from a
-   momentarily floating PC7 while the SBUS receiver is unplugged)
-   permanently stops all future reception, even after the receiver is
-   reconnected and transmitting cleanly again. Same fix as a short/
-   discarded capture: just re-arm and let the next real idle-line gap
-   resynchronize things, no special recovery logic needed. */
+/* HAL callback on a parity, framing, noise or overrun error. With DMA,
+   HAL stops the reception on any of these, and the default callback does
+   nothing: one error (noise on PC7 with the receiver unplugged) stopped
+   SBUS for good, even after the receiver came back. Found on the bench.
+   Starting the next capture is enough. */
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
     if (huart->Instance != USART6) {
         return;
@@ -186,17 +151,13 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
     sbus_uart_rearm();
 }
 
-/* HAL callback (weak override): GPIO/clock/DMA-link/NVIC for whichever
-   UART instance HAL_UART_Init() is bringing up -- same role as
-   usbd_conf.c's HAL_PCD_MspInit for OTG_FS. Only USART6 exists on this
-   board today; the instance check just keeps this correct if that ever
-   changes, at zero extra ceremony. */
+/* HAL callback from HAL_UART_Init()/HAL_HalfDuplex_Init(): pins, clock,
+   DMA and interrupt. UART7 (S.Port) and USART6 (SBUS) here; the GPS ports
+   set up their own. */
 void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
     if (huart->Instance == UART7) {
-        /* S.Port -- PE8, "TX7" silk. GPIO/clock/NVIC only, no DMA: this
-           peripheral is driven byte-by-byte from UART7_IRQHandler
-           itself (board_sport_uart_init()'s own comment), not through
-           HAL's transmit/receive path. */
+        /* S.Port, PE8. No DMA: UART7_IRQHandler sends and receives
+           byte by byte. */
         __HAL_RCC_GPIOE_CLK_ENABLE();
         __HAL_RCC_UART7_CLK_ENABLE();
 
@@ -221,8 +182,7 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
     __HAL_RCC_USART6_CLK_ENABLE();
     __HAL_RCC_DMA1_CLK_ENABLE();
 
-    /* PC7 ("RX6" silk), RX only -- SBUS receivers only ever transmit to
-       the FC, so USART6's TX pin (PC6) is left unconfigured. */
+    /* PC7, receive only: TX (PC6) stays free. */
     GPIO_InitTypeDef gpioInit = {0};
     gpioInit.Pin = GPIO_PIN_7;
     gpioInit.Mode = GPIO_MODE_AF_PP;
@@ -231,9 +191,8 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
     gpioInit.Alternate = GPIO_AF7_USART6;
     HAL_GPIO_Init(GPIOC, &gpioInit);
 
-    /* DMA1 Stream0 -- arbitrary, first free stream; nothing else on this
-       board uses DMA yet. DMA_REQUEST_USART6_RX is DMAMUX1 request 71,
-       fixed by silicon, not a board choice. */
+    /* DMA1 Stream0, the first free stream. The USART6 RX request number is
+       fixed by the chip. */
     sbusUartDma.Instance = DMA1_Stream0;
     sbusUartDma.Init.Request = DMA_REQUEST_USART6_RX;
     sbusUartDma.Init.Direction = DMA_PERIPH_TO_MEMORY;
@@ -249,23 +208,17 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
     }
     __HAL_LINKDMA(huart, hdmarx, sbusUartDma);
 
-    /* Priority 5: this project's established floor for any ISR that runs
-       alongside FreeRTOS (matches usbd_conf.c's OTG_FS_IRQn) --
-       configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY (FreeRTOSConfig.h) is
-       5, and an interrupt numerically below that must never call a
-       FreeRTOS API. Neither ISR here calls one today, but keeping every
-       peripheral ISR at or below this floor by default avoids that
-       becoming a live bug the day one of them starts publishing into a
-       queue from ISR context. */
+    /* Priority 5 for every peripheral interrupt, as USB: the highest
+       (lowest number) that may call FreeRTOS from an ISR
+       (configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY). The receive callback
+       notifies the rx task from this interrupt. */
     HAL_NVIC_SetPriority(DMA1_Stream0_IRQn, 5, 0);
     HAL_NVIC_EnableIRQ(DMA1_Stream0_IRQn);
     HAL_NVIC_SetPriority(USART6_IRQn, 5, 0);
     HAL_NVIC_EnableIRQ(USART6_IRQn);
 }
 
-/* Weak overrides of the CMSIS startup file's default handlers
-   (startup_stm32h743xx.s : DMA1_Stream0_IRQHandler/USART6_IRQHandler ->
-   Default_Handler), same pattern as usbd_conf.c's OTG_FS_IRQHandler. */
+/* Replace the startup file's default handlers. */
 void DMA1_Stream0_IRQHandler(void) {
     HAL_DMA_IRQHandler(&sbusUartDma);
 }
@@ -277,11 +230,8 @@ void USART6_IRQHandler(void) {
 void board_sbus_uart_init(void) {
     sbusUart.Instance = USART6;
     sbusUart.Init.BaudRate = 100000;
-    /* SBUS is 8E2 (8 data bits, even parity, 2 stop bits). On every
-       STM32 UART, an enabled parity bit is counted as part of
-       WordLength, not added on top of it -- 8 data + 1 parity needs
-       WordLength = 9B, not 8B (architectural HAL behavior, not a
-       per-chip detail: same convention on F1/F4/F7/H7). */
+    /* SBUS is 8E2. STM32 counts the parity bit in the word length: 8 data
+       bits plus parity is 9B. */
     sbusUart.Init.WordLength = UART_WORDLENGTH_9B;
     sbusUart.Init.StopBits = UART_STOPBITS_2;
     sbusUart.Init.Parity = UART_PARITY_EVEN;
@@ -290,8 +240,7 @@ void board_sbus_uart_init(void) {
     sbusUart.Init.OverSampling = UART_OVERSAMPLING_16;
     sbusUart.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
     sbusUart.Init.ClockPrescaler = UART_PRESCALER_DIV1;
-    /* Inverted line, no external/onboard inverter on this board -- see
-       board.h's comment. */
+    /* Inverted line, no inverter on the board. */
     sbusUart.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_RXINVERT_INIT;
     sbusUart.AdvancedInit.RxPinLevelInvert = UART_ADVFEATURE_RXINV_ENABLE;
 
@@ -307,8 +256,8 @@ bool board_sbus_uart_take_frame(uint8_t out[SBUS_UART_FRAME_LEN]) {
         return false;
     }
 
-    /* Short, bounded critical section against HAL_UARTEx_RxEventCallback
-       running in ISR context -- see that callback above. */
+    /* Short critical section: the callback writes these from the
+       interrupt. */
     __disable_irq();
     memcpy(out, sbusLatestFrame, SBUS_UART_FRAME_LEN);
     sbusFrameReady = false;
@@ -317,10 +266,7 @@ bool board_sbus_uart_take_frame(uint8_t out[SBUS_UART_FRAME_LEN]) {
     return true;
 }
 
-/* S.Port UART -- UART7/PE8. See board.h's own comment for the full
-   provenance (ported from aoa-boat-controller's bench-verified
-   SportUart) and why this bypasses HAL_UART_HandleTypeDef entirely for
-   this one peripheral. */
+/* S.Port: see board.h. */
 
 #define SPORT_UART_RING_SIZE 32
 
@@ -334,13 +280,13 @@ static volatile uint8_t sportTxTail;
 
 static TaskHandle_t sportRxTask;
 
-/* CR1: clear TE|RE, then set only RE -- idle/listening state. */
+/* Receive only: listening. */
 static void sport_uart_enable_receive(void) {
     CLEAR_BIT(UART7->CR1, USART_CR1_TE | USART_CR1_RE);
     SET_BIT(UART7->CR1, USART_CR1_RE);
 }
 
-/* CR1: clear TE|RE, then set only TE -- about to drive the line. */
+/* Transmit only: driving the line. */
 static void sport_uart_enable_transmit(void) {
     CLEAR_BIT(UART7->CR1, USART_CR1_TE | USART_CR1_RE);
     SET_BIT(UART7->CR1, USART_CR1_TE);
@@ -351,18 +297,10 @@ void board_sport_uart_set_rx_task(TaskHandle_t task) {
 }
 
 void board_sport_uart_init(void) {
-    /* HAL_HalfDuplex_Init only for the one-time peripheral config (it
-       reads the actual configured clock tree for BRR rather than
-       needing hand-derived baud math, same reasoning board_sbus_uart_
-       init() relies on HAL_UART_Init for, and triggers HAL_UART_MspInit
-       above for GPIO/clock/NVIC) -- LL_USART_Init/LL_USART_InitTypeDef
-       would need USE_FULL_LL_DRIVER, which this project doesn't define,
-       so this reaches the same register state through HAL's init path
-       instead. Everything AFTER this call bypasses HAL entirely (no
-       HAL_UART_Transmit_IT -- see board.h's comment on why); the LL
-       bit-level calls/macros used below and in UART7_IRQHandler are
-       plain inline register accessors, not gated behind
-       USE_FULL_LL_DRIVER the way the *_Init family is. */
+    /* HAL only for setup: it computes the baud rate from the real clock
+       and calls HAL_UART_MspInit(). LL's init functions would need
+       USE_FULL_LL_DRIVER. After this, registers only; the LL macros used
+       below don't need it. */
     UART_HandleTypeDef sportUart = {0};
     sportUart.Instance = UART7;
     sportUart.Init.BaudRate = 57600; /* S.Port's fixed rate */
@@ -374,9 +312,7 @@ void board_sport_uart_init(void) {
     sportUart.Init.OverSampling = UART_OVERSAMPLING_16;
     sportUart.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
     sportUart.Init.ClockPrescaler = UART_PRESCALER_DIV1;
-    /* S.Port is electrically inverted -- both directions, since this is
-       a real bus (SBUS's own RXINV-only AdvancedInit is one direction
-       for the same reason -- see board_sbus_uart_init()'s comment). */
+    /* Inverted both ways: S.Port is an inverted line. */
     sportUart.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_TXINVERT_INIT | UART_ADVFEATURE_RXINVERT_INIT;
     sportUart.AdvancedInit.TxPinLevelInvert = UART_ADVFEATURE_TXINV_ENABLE;
     sportUart.AdvancedInit.RxPinLevelInvert = UART_ADVFEATURE_RXINV_ENABLE;
@@ -385,20 +321,16 @@ void board_sport_uart_init(void) {
         Error_Handler();
     }
 
-    /* No overrun interrupt wired up -- this bus is low-traffic single-
-       byte polls; a slow reader just keeps the newest bytes instead of
-       needing an error-flag-clear path. Matches the reference driver. */
+    /* No overrun error: on this slow bus a late reader just keeps the
+       newest bytes. As the reference driver. */
     LL_USART_DisableOverrunDetect(UART7);
 
-    /* Idle state: listening -- narrows HAL_HalfDuplex_Init's TX_RX mode
-       down to RE-only. Every CR1 TE/RE change from here on goes through
-       this and sport_uart_enable_transmit() directly, never back
-       through HAL. */
+    /* Start listening. From here on only these two functions change
+       TE/RE, never HAL. */
     sport_uart_enable_receive();
 
-    /* RX stays armed permanently -- poll detection needs every byte.
-       TXEIE/TCIE are left off here; board_sport_uart_write()/the ISR
-       arm them only around an actual send. */
+    /* Receive interrupt always on: finding polls needs every byte. The
+       transmit interrupts are only on during a send. */
     LL_USART_EnableIT_RXNE(UART7);
 }
 
@@ -416,19 +348,15 @@ void board_sport_uart_write(const uint8_t *data, uint8_t length) {
     for (uint8_t i = 0; i < length; i++) {
         uint8_t const nextHead = (uint8_t)((sportTxHead + 1) % SPORT_UART_RING_SIZE);
         while (nextHead == sportTxTail) {
-            /* Ring buffer full -- wait for the ISR to drain space. S.Port
-               frames are far smaller than SPORT_UART_RING_SIZE, so this
-               should never actually spin in practice (same assumption
-               the reference driver makes). */
+            /* Full: wait for the ISR. A frame is half the ring, so this
+               shouldn't happen. */
         }
         sportTxBuf[sportTxHead] = data[i];
         sportTxHead = nextHead;
     }
 
-    /* Switch to drive mode before arming the interrupt that starts
-       feeding it, so there's no window where TXE could fire while still
-       listening. The ISR switches back once the whole frame has
-       genuinely finished (TC, not just TXE) -- see board.h's comment. */
+    /* Transmit mode first, then the interrupt that feeds it. The ISR
+       goes back to listening on TC (board.h). */
     sport_uart_enable_transmit();
     LL_USART_EnableIT_TXE(UART7);
 }
@@ -436,11 +364,8 @@ void board_sport_uart_write(const uint8_t *data, uint8_t length) {
 void UART7_IRQHandler(void) {
     BaseType_t higherPriorityTaskWoken = pdFALSE;
 
-    /* RX: pull any received byte into the ring buffer and wake the
-       registered task -- see board_sport_uart_set_rx_task(). Only
-       meaningful while RE is active (idle/listening). A full buffer
-       drops the byte rather than overwriting unread data; the notified
-       task drains every tick, so this realistically never fills. */
+    /* RX: store the byte and wake the task. A full buffer drops the new
+       byte; the task empties it every time it runs. */
     if (LL_USART_IsActiveFlag_RXNE(UART7)) {
         uint8_t const b = (uint8_t)UART7->RDR;
         uint8_t const nextHead = (uint8_t)((sportRxHead + 1) % SPORT_UART_RING_SIZE);
@@ -453,16 +378,11 @@ void UART7_IRQHandler(void) {
         }
     }
 
-    /* TX: while TXEIE is armed and the shift register is ready, either
-       send the next queued byte or, once the buffer is empty, disable
-       TXEIE and arm TCIE instead -- no chunking, no per-byte software
-       re-arm, the interrupt just keeps re-firing on its own every time
-       the shift register empties, for as long as TXEIE stays set. */
+    /* TX: while the TX-empty interrupt is on, send the next byte; when
+       the ring is empty, swap it for the transfer-complete interrupt. */
     if (LL_USART_IsEnabledIT_TXE(UART7) && LL_USART_IsActiveFlag_TXE(UART7)) {
         if (sportTxTail == sportTxHead) {
-            /* Nothing left to queue -- but the last byte handed to the
-               shift register is still physically shifting out. TC (not
-               TXE) confirms it's actually gone. */
+            /* The last byte is still going out; TC says when it's gone. */
             LL_USART_DisableIT_TXE(UART7);
             SET_BIT(UART7->CR1, USART_CR1_TCIE);
         } else {
@@ -471,9 +391,8 @@ void UART7_IRQHandler(void) {
         }
     }
 
-    /* Transmission genuinely complete -- switch back to listening. Only
-       reached once TCIE was armed above, never spuriously on a stale
-       flag from before a send started. */
+    /* Sent: back to listening. Only once TCIE is on, never on an
+       old TC flag. */
     if ((UART7->CR1 & USART_CR1_TCIE) && LL_USART_IsActiveFlag_TC(UART7)) {
         LL_USART_ClearFlag_TC(UART7);
         CLEAR_BIT(UART7->CR1, USART_CR1_TCIE);
@@ -483,19 +402,12 @@ void UART7_IRQHandler(void) {
     portYIELD_FROM_ISR(higherPriorityTaskWoken);
 }
 
-/* IWDG1 -- issue #5. STM32H7's IWDG is clocked from LSI regardless of
-   the main clock tree (RM0433, IWDG chapter), and HAL_IWDG_Init's
-   __HAL_IWDG_START forces LSI on itself -- no RCC LSI setup needed here
-   the way system_clock_config() sets up HSE/PLL.
+/* IWDG1 (#5) runs on LSI, which HAL_IWDG_Init starts itself.
 
-   Prescaler /32 against LSI_VALUE's nominal 32kHz (stm32h7xx_hal_conf.h)
-   gives a 1ms tick; Reload 249 (250 ticks) is a ~250ms nominal timeout --
-   roughly 25x SUPERVISOR_POLL_PERIOD_MS's 10ms sweep, so ordinary
-   scheduling jitter across other tasks can't false-trip it, while a
-   genuinely wedged supervisor still forces a reset well under a second.
-   Not bench-verified against real LSI drift yet (RM0433 gives it a wide
-   tolerance across temperature) -- revisit if bench testing shows the
-   margin is wrong in either direction. */
+   LSI 32 kHz nominal / 32 = 1 ms per count; reload 249 gives about 250 ms,
+   25 supervisor sweeps (10 ms), so scheduling jitter can't trip it and a
+   stuck supervisor resets well within a second. LSI varies a lot with
+   temperature (RM0433); not measured on this board. */
 static IWDG_HandleTypeDef iwdg;
 
 void board_iwdg_init(void) {
@@ -512,14 +424,8 @@ void board_iwdg_refresh(void) {
     HAL_IWDG_Refresh(&iwdg);
 }
 
-/* Onboard ICM42688P IMU -- SPI1, CS=PC15, SCK=PA5, MISO=PA6, MOSI=PD7.
-   See board.h's own comment on board_imu_spi_init() for the pin
-   provenance and the board-owns-the-bus/lib-owns-the-protocol split.
-   Blocking HAL_SPI_Transmit/Receive, not DMA/interrupt-driven -- this
-   bus is only ever touched a handful of times per 20ms IMU task tick
-   (lib/sensors/imu.c), nowhere near tight enough to need anything
-   fancier, same reasoning board_sbus_uart_init() gives for why *that*
-   peripheral needed DMA and this one doesn't. */
+/* IMU SPI: see board_imu_spi_init() in board.h. Blocking transfers: a
+   few per 20 ms IMU cycle. */
 
 static SPI_HandleTypeDef imuSpi;
 
@@ -537,9 +443,8 @@ void board_imu_spi_init(void) {
     __HAL_RCC_GPIOD_CLK_ENABLE();
     __HAL_RCC_SPI1_CLK_ENABLE();
 
-    /* SCK (PA5) + MISO (PA6) -- AF5, confirmed against real CubeMX-
-       generated STM32H7 reference projects using this same PD7/PA5/PA6
-       SPI1 pin trio (H750, same AF table as this board's H743). */
+    /* SCK PA5, MISO PA6: AF5, as in CubeMX's H750 projects with the same
+       pins. */
     GPIO_InitTypeDef gpioInit = {0};
     gpioInit.Pin = GPIO_PIN_5 | GPIO_PIN_6;
     gpioInit.Mode = GPIO_MODE_AF_PP;
@@ -548,14 +453,11 @@ void board_imu_spi_init(void) {
     gpioInit.Alternate = GPIO_AF5_SPI1;
     HAL_GPIO_Init(GPIOA, &gpioInit);
 
-    /* MOSI (PD7) -- same AF5/SPI1, different port. */
+    /* MOSI PD7, also AF5. */
     gpioInit.Pin = GPIO_PIN_7;
     HAL_GPIO_Init(GPIOD, &gpioInit);
 
-    /* CS (PC15) -- plain GPIO output, software-controlled: this chip's
-       CS needs to frame each register transaction explicitly (held low
-       for the address+data bytes, see board_imu_spi_write_reg()/
-       board_imu_spi_read_regs() below), not SPI1's own hardware NSS. */
+    /* Chip select PC15 as a GPIO: it frames every register transfer. */
     gpioInit.Pin = GPIO_PIN_15;
     gpioInit.Mode = GPIO_MODE_OUTPUT_PP;
     gpioInit.Pull = GPIO_NOPULL;
@@ -563,20 +465,10 @@ void board_imu_spi_init(void) {
     HAL_GPIO_Init(GPIOC, &gpioInit);
     imu_spi_cs_high(); /* idle high */
 
-    /* SPI1's kernel clock defaults to PLL1Q (RCC_SPI123CLKSOURCE_PLL,
-       the reset value of RCC_D2CCIP1R_SPI123SEL -- confirmed against
-       this project's own copy of stm32h7xx_hal_rcc_ex.h; nothing in
-       system_clock_config() overrides it, so this is the actual clock
-       feeding SPI1 today). PLL1Q = VCO/PLLQ = 400MHz/2 = 200MHz.
-       BaudRatePrescaler /256 lands at ~781kHz --
-       this project's own arithmetic (not sourced from a working
-       reference the way the register map below is), picked to land
-       comfortably under the ICM42688P's real 24MHz SPI max for a first
-       bring-up, same "conservative first bring-up clock" reasoning
-       aoa-boat-controller's own ImuReader used for its (Arduino-
-       library-derived) 1MHz choice. Bench-confirm the resulting SCK
-       frequency with a scope/logic analyzer once flashed; raise once
-       working. */
+    /* SPI1 runs on PLL1Q (the reset choice): 400 MHz / 2 = 200 MHz, / 256
+       = 781 kHz. Our own arithmetic, far below the ICM42688P's 24 MHz, as a
+       first setting. Works on the bench; SCK hasn't been measured, and it
+       could be raised. */
     imuSpi.Instance = SPI1;
     imuSpi.Init.Mode = SPI_MODE_MASTER;
     imuSpi.Init.Direction = SPI_DIRECTION_2LINES;
@@ -594,7 +486,7 @@ void board_imu_spi_init(void) {
     }
 }
 
-/* A 15-byte read takes about 0.15 ms at this SPI clock. */
+/* A 15-byte read takes about 0.15 ms at this clock. */
 #define IMU_SPI_TIMEOUT_MS 2U
 
 bool board_imu_spi_write_reg(uint8_t reg, uint8_t value) {
@@ -616,26 +508,12 @@ bool board_imu_spi_read_regs(uint8_t startReg, uint8_t *buf, uint8_t len) {
     return ok;
 }
 
-/* Onboard I2C2 -- SCL=PB10, SDA=PB11 (AF4). See board.h's own comment for
-   pin/bus provenance and the idempotent-init reasoning. This board's IMU
-   is SPI-only, so this is a fresh peripheral bring-up, not a bus shared
-   with anything else yet (unlike afroflight32's I2C2, shared with its
-   IMU).
+/* I2C2, AF4: see board.h. Only the baro uses it.
 
-   TIMINGR (Fast Mode, 400kHz) is computed, not guessed -- H7's I2C
-   peripheral takes a raw TIMINGR word (PRESC/SCLDEL/SDADEL/SCLH/SCLL),
-   not a simple ClockSpeed field the way F1's I2C does (see
-   boards/afroflight32/board.c's own I2C2 init for that simpler case).
-   Ported the exact calculation from Betaflight's real, deployed
-   drivers/bus_i2c_timing.c (i2cClockComputeRaw()/i2cClockTIMINGR(), the
-   same RM0433-derived formula ST's own CubeMX timing tool uses) and ran
-   it for this board's actual I2C2 kernel clock -- I2C123SEL defaults to
-   D2PCLK1 (APB1, confirmed against this project's own copy of
-   stm32h7xx_hal_rcc_ex.h: RCC_I2C123CLKSOURCE_D2PCLK1 is the reset
-   value, so nothing in system_clock_config() needs to override it),
-   which is 100MHz (PCLK1 = HCLK/2 = 200MHz/2). Result: 0x20C71435 for
-   400kHz with no extra digital filter
-   (dfcoeff=0, matching Betaflight's own AnalogFilter-only default). */
+   H7 takes a raw TIMINGR word. Computed with Betaflight's
+   bus_i2c_timing.c (the formula CubeMX uses) for this kernel clock: APB1
+   (the reset choice), 100 MHz. 0x20C71435 is 400 kHz with no digital
+   filter, as Betaflight. */
 #define I2C2_TIMING_100MHZ_400KHZ 0x20C71435U
 
 static I2C_HandleTypeDef baroI2c;
@@ -686,10 +564,7 @@ bool board_i2c2_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t le
     return HAL_I2C_Master_Receive(&baroI2c, (uint16_t)(devAddr << 1), buf, len, HAL_MAX_DELAY) == HAL_OK;
 }
 
-/* Battery voltage/current sense -- ADC1, PC0 (VBAT, ADC123_INP10) + PC1
-   (CURR, ADC123_INP11) per the STM32H743 datasheet's own pinout table.
-   See board.h's own comment on board_battery_adc_init() for the full
-   pin/clock provenance (issue #24). */
+/* Battery: see board.h. PC0 is ADC123_INP10, PC1 ADC123_INP11. */
 
 static ADC_HandleTypeDef batteryAdc;
 
@@ -703,13 +578,8 @@ void board_battery_adc_init(void) {
     gpioInit.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(GPIOC, &gpioInit);
 
-    /* CLKP (per_ck) defaults to HSI (~64MHz nominal) at reset --
-       RCC_CLKPSOURCE_HSI is 0, CKPERSEL is never touched by
-       system_clock_config() (only HSE/PLL1 for sysclk, HSI48 for USB),
-       and HSI itself stays enabled through the HSE/PLL1 switch
-       (HAL_RCC_OscConfig there never disables it) -- so selecting
-       RCC_ADCCLKSOURCE_CLKP reaches a real, already-running clock with
-       no PLL2/PLL3 configuration needed. */
+    /* The ADC runs on per_ck, which is HSI after reset. HSI stays on after
+       the switch to the PLL, so no other PLL is needed. */
     RCC_PeriphCLKInitTypeDef periphClkInit = {0};
     periphClkInit.PeriphClockSelection = RCC_PERIPHCLK_ADC;
     periphClkInit.AdcClockSelection = RCC_ADCCLKSOURCE_CLKP;
@@ -718,13 +588,10 @@ void board_battery_adc_init(void) {
     }
 
     batteryAdc.Instance = ADC1;
-    /* ASYNC_DIV16 against ~64MHz per_ck -> ~4MHz ADC kernel clock -- see
-       board.h's own comment on why this is deliberately conservative. */
+    /* 64 MHz / 16, about 4 MHz (board.h). */
     batteryAdc.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV16;
-    /* 12-bit, matching aoa-boat-controller's own analogReadResolution(12)
-       -- board_battery_adc_read_*_raw()'s callers (lib/sensors/battery.c)
-       reuse that project's already-bench-confirmed divider-scale math
-       (issue #24's own body), which assumes this same denominator. */
+    /* 12-bit, as aoa-boat-controller: battery.c's scale factors assume
+       it. */
     batteryAdc.Init.Resolution = ADC_RESOLUTION_12B;
     batteryAdc.Init.ScanConvMode = ADC_SCAN_DISABLE;
     batteryAdc.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
@@ -747,18 +614,10 @@ void board_battery_adc_init(void) {
     }
 }
 
-/* Blocking, polled single-conversion read -- battery voltage/current are
-   slow-changing (lib/sensors/battery.c's own task period), nowhere near
-   tight enough to need DMA/interrupt handling, same reasoning
-   board_imu_spi_init()'s own comment gives for its bus. A long sample
-   time (387.5 ADC clock cycles, the second-longest this chip offers) is
-   used deliberately -- no throughput pressure here, so there's no reason
-   not to let an unbuffered resistor-divider input settle generously.
-   The first conversion after a channel switch is discarded before the
-   real read -- carried over defensively from aoa-boat-controller's own
-   reference read (its own comment flags this as channel-switch/sample-
-   hold settling under STM32duino's analogRead(); unconfirmed whether
-   this raw-HAL path still needs it, but cheap enough to keep). */
+/* Blocking, polled reads. The longest but one sample time (387.5
+   cycles) lets the divider settle. The first conversion after a channel
+   switch is thrown away, as aoa-boat-controller did; whether HAL needs
+   that is unknown, and it costs little. */
 static uint16_t battery_adc_read_channel(uint32_t channel) {
     ADC_ChannelConfTypeDef chanConfig = {0};
     chanConfig.Channel = channel;
@@ -792,15 +651,8 @@ uint16_t board_battery_adc_read_curr_raw(void) {
     return battery_adc_read_channel(ADC_CHANNEL_11); /* PC1 */
 }
 
-/* GPS UART -- issue #56, dynamic Port B (UART2)/Port C (UART3) bind.
-   See board.h's own comment on board_gps_uart_init() for the full
-   port/protocol/source provenance. Ported the "no presence check,
-   non-blocking drain" shape from aoa-boat-controller's own GpsReader,
-   not the register-level driver itself (that project uses a
-   HardwareSerial/Arduino-core UART, not applicable here). One shared
-   ring buffer for both candidate ports -- only one is ever actually
-   initialized/has its RXNE armed at a time, so there's no concurrent-
-   writer risk between USART2_IRQHandler()/USART3_IRQHandler() below. */
+/* GPS: see board_gps_uart_init() in board.h. One ring buffer for both
+   ports: only one is ever set up, so the two ISRs never both write. */
 
 /* 115200 baud is 1150 bytes per 100 ms (GPS_TASK_PERIOD_MS). */
 #define GPS_UART_RING_SIZE 2048
@@ -810,19 +662,10 @@ static volatile uint16_t gpsRxHead;
 static volatile uint16_t gpsRxTail;
 static volatile uint32_t gpsRxDropped;
 
-/* Common tail end of both ports' init -- HAL_UART_Init purely to reach a
-   correctly-configured peripheral (real baud-rate math against the
-   actual clock tree) before switching to direct register access, same
-   reasoning board_sport_uart_init() gives for its own UART7 -- no
-   HAL_UART_Receive_IT chaining, which would leave a real re-arm gap
-   between one byte's callback returning and the next RXNE getting
-   re-armed; the ISRs below have no such gap since RXNE just stays
-   permanently enabled. Priority 5 -- this project's established floor
-   for any ISR alongside FreeRTOS, same as every other peripheral ISR in
-   this file. Neither ISR touches a FreeRTOS API (unlike UART7's, which
-   notifies a task) -- gps.c polls board_gps_uart_available() from task
-   context instead, no ISR-to-task handoff needed at NMEA's low sentence
-   rate. */
+/* HAL only for setup (baud rate from the real clock), then registers:
+   the receive interrupt stays on, with no gap between bytes as
+   HAL_UART_Receive_IT would leave. Priority 5. The ISRs don't call
+   FreeRTOS: gps.c polls the ring. */
 static bool gps_uart_common_init(UART_HandleTypeDef *huart, IRQn_Type irq) {
     huart->Init.BaudRate = 115200; /* NMEA's near-universal default rate */
     huart->Init.WordLength = UART_WORDLENGTH_8B;
@@ -842,10 +685,7 @@ static bool gps_uart_common_init(UART_HandleTypeDef *huart, IRQn_Type irq) {
     return true;
 }
 
-/* Port B -- UART2, PD5 (TX, unconfigured)/PD6 (RX). Matek's own
-   suggested "GPS1" use for this port (.docs/hardware.md's port
-   inventory), confirmed free against every UART/bus this board's
-   board.c already claims. */
+/* Port B: USART2, RX PD6. TX (PD5) stays free. */
 static bool gps_uart_init_port_b(void) {
     __HAL_RCC_GPIOD_CLK_ENABLE();
     __HAL_RCC_USART2_CLK_ENABLE();
@@ -865,10 +705,7 @@ static bool gps_uart_init_port_b(void) {
     return ok;
 }
 
-/* Port C -- UART3, PD8 (TX, unconfigured)/PD9 (RX). #40's original
-   (and, until this issue, only) GPS port -- Matek's own suggested
-   "GPS2" use, still this board's gps.port default (params.c) for the
-   boot-identical requirement #56 itself calls for. */
+/* Port C: USART3, RX PD9, the default gps.port. TX (PD8) stays free. */
 static bool gps_uart_init_port_c(void) {
     __HAL_RCC_GPIOD_CLK_ENABLE();
     __HAL_RCC_USART3_CLK_ENABLE();
@@ -895,10 +732,8 @@ bool board_gps_uart_init(uint8_t portIndex) {
         case 2: /* Port C */
             return gps_uart_init_port_c();
         default:
-            /* Not a port this board knows how to bind GPS to -- gps.c's
-               own comment on why this must degrade gracefully (treated
-               identically to "no module plugged in"), not
-               Error_Handler(). Nothing initialized, nothing armed. */
+            /* No GPS on this port: set nothing up. gps.c treats it like an
+               unplugged module. */
             return false;
     }
 }
@@ -917,9 +752,7 @@ uint8_t board_gps_uart_read_byte(void) {
     return b;
 }
 
-/* A full buffer drops the byte rather than overwriting unread data. Shared
-   by both ports below -- see this section's own top comment for why that's
-   safe. */
+/* A full ring drops the new byte and counts it. */
 static void gps_ring_push(uint8_t b) {
     uint16_t const nextHead = (uint16_t)((gpsRxHead + 1) % GPS_UART_RING_SIZE);
     if (nextHead != gpsRxTail) {
