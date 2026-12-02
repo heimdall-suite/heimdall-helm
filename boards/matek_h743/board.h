@@ -181,12 +181,13 @@ void board_iwdg_refresh(void);
 void board_imu_spi_init(void);
 
 /* Writes one register (7-bit address; the chip's own read/write bit is
-   applied by icm42688p.c, not here). */
-void board_imu_spi_write_reg(uint8_t reg, uint8_t value);
+   applied by icm42688p.c, not here). False if the bus failed or timed
+   out (#98). */
+bool board_imu_spi_write_reg(uint8_t reg, uint8_t value);
 
 /* Reads `len` bytes starting at register `startReg` into `buf`, in one
-   burst SPI transaction. */
-void board_imu_spi_read_regs(uint8_t startReg, uint8_t *buf, uint8_t len);
+   burst SPI transaction. False if the bus failed or timed out (#98). */
+bool board_imu_spi_read_regs(uint8_t startReg, uint8_t *buf, uint8_t len);
 
 /* Onboard I2C2 -- SCL=PB10, SDA=PB11. Confirmed against ArduPilot's
    MatekH743/hwdef.dat and Betaflight's MTKS/MATEKH743 config (both

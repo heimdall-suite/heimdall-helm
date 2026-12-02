@@ -16,16 +16,15 @@
 /* One-time chip bring-up: reset, identity check (WHO_AM_I or
    equivalent), and initial config (full-scale range, output data rate).
    Returns false if the chip didn't respond or its identity didn't
-   match -- imu.c then reports SENSOR_STATUS_FAILED permanently, same
-   honest failure mode the previous plumbing-only stub had for every
-   board. Called once, from the IMU task's own context, before its
-   polling loop starts. */
+   match. Called from the IMU task, at start and again while reads keep
+   failing (#98). */
 bool imu_chip_init(void);
 
 /* Blocking read of the current accel (g) + gyro (deg/s) sample, in each
    axis's raw physical-unit convention as the chip itself reports it (no
    board/orientation correction here -- that's a control-loop concern,
-   not this driver's). Returns false on a bus/communication failure --
+   not this driver's). Returns false on a bus/communication failure, or
+   when the chip no longer looks configured --
    imu.c reports SENSOR_STATUS_FAILED for that tick rather than
    publishing a stale or zeroed sample as OK. */
 bool imu_chip_read(float accel_g[3], float gyro_dps[3]);
