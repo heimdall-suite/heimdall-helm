@@ -3,6 +3,7 @@
 
 /* PC tests: the FreeRTOS types and macros Helm's code uses. One thread,
    a tick of 1 ms. The functions are in fake_rtos.c. */
+#include <stddef.h> /* the real FreeRTOS.h brings NULL and size_t */
 #include <stdint.h>
 
 typedef uint32_t TickType_t;
