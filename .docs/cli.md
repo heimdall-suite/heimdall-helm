@@ -141,7 +141,7 @@ bumping `proto`.
 
 ```json
 {"t":"info","proto":1,"board":"matek_h743","fw":"3a61cd7","reset":"software","servos":8,"uart":"abcdefg","i2c":"hi",
- "slots":[{"i":0,"label":"S3","src":"ch1"},{"i":1,"label":"S4","src":"pitch"}, ...]}
+ "slots":[{"i":0,"label":"S3","src":"ch1"},{"i":1,"label":"S4","src":"pitch"}, ...],"stream":["rc","out","telem"]}
 ```
 
 | Field | Meaning |
@@ -151,6 +151,7 @@ bumping `proto`.
 | `servos` | `HELM_SERVO_COUNT`. Only `out0`..`out<servos-1>` exist physically; the param table always has 8 |
 | `uart` / `i2c` | Port letters this board has for each transport (valid `.port` values) |
 | `slots` | Per output slot: silkscreen `label` and `src` — `chN` (1-based passthrough channel) or a function name (`pitch`). Trim/reverse only affect function-fed slots |
+| `stream` | Groups `cfg stream` can send (#71, below). Missing on older firmware: no live values there |
 
 **`cfg params`** → one `param` line per param, then `{"t":"end","n":47}`:
 
@@ -177,6 +178,72 @@ bumping `proto`.
 ```
 
 Anything else → `{"t":"error","status":"not_found","code":"unknown_command"}`.
+
+### Live values
+
+Added by [#71](https://github.com/heimdall-suite/heimdall-helm/issues/71)
+for the configurator's live views (receiver channels, output pulses,
+telemetry). Lines go out from the CLI task between commands
+(`lib/cli/cfg_live.c`), so a reply never has a stream line inside it, but
+stream lines can come between a command and its reply: **match a reply
+by its `t`, and route `rc`/`out`/`telem` lines elsewhere**.
+
+**`cfg mode`** → `{"t":"mode","status":"ok"}`. Turns the shell's echo off
+until the session lapses (below). Send it first.
+
+**`cfg fields`** → one `field` line per live value, in display order, then
+`{"t":"end","n":15}` (matek_h743):
+
+```json
+{"t":"field","name":"batt.v","group":"battery","unit":"V","dp":2}
+{"t":"field","name":"gps.date","group":"gps","kind":"date"}
+{"t":"field","name":"pitch.mode","group":"pitch","kind":"enum","choices":[[0,"OFF"],[1,"LIMIT"],[2,"ACTIVE"]]}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Key in a `telem` line, and the client's translation key. Only what this board has: matek_h743 lists battery, GPS, baro, temperatures; afroflight32 baro and temperatures |
+| `group` | Which card the client shows it on |
+| `kind` | Absent for a plain number. `enum` (has `choices`, like `cfg params`), `date` (`yymmdd`), `time` (`hhmmss`, UTC) |
+| `unit` | Absent when there is none: `V`, `A`, `deg`, `m`, `m/s`, `Pa`, `degC`, `s` |
+| `dp` | Decimals the value is sent with; absent for 0 |
+
+The list is `kFields` in `lib/cli/cfg_live.c`: a new value is one row
+there, and the configurator shows it without a release of its own.
+
+**`cfg stream <group>[,<group>...] <hz>`** sets those groups to `hz`
+(clamped to 1..25; `0` stops them; groups not named keep their rate).
+**`cfg stream off`** stops all. → the rates now running:
+
+```json
+{"t":"stream","status":"ok","rates":{"rc":20,"out":20,"telem":2}}
+{"t":"stream","status":"rejected","code":"unknown_group","group":"link"}
+{"t":"stream","status":"rejected","code":"format"}
+```
+
+Then, at those rates:
+
+```json
+{"t":"rc","ch":[992,992,172,1811,992,992,992,992,1811,992,992,1240,992,992,992,992],"fs":0,"lost":3,"age":4}
+{"t":"out","us":[1500,1652,1500,1500,1500,1500,1500,1500]}
+{"t":"telem","batt.v":12.61,"batt.a":1.4,"gps.lat":null,"gps.sats":4,"temp.baro":null,"pitch.mode":1,"sys.up":312}
+```
+
+| Line | Fields |
+|---|---|
+| `rc` | `ch`: 16 raw channels (172/992/1811 = -100/0/+100 %, `RX_CHANNEL_RAW_*`). `fs`: 1 in failsafe. `lost`: frames lost since boot. `age`: ms since the last frame. Like `diag rx`, `fs` with a low `age` is the receiver's own failsafe; a growing `age` is no frames at all |
+| `out` | The pulse each output gets, in µs, as the servo stage wrote it (`diag pipeline`); `0` = no pulses. `servos` entries |
+| `telem` | Every `cfg fields` name. `null` when there is no value (failed sensor, no GPS fix) — never a made-up 0 |
+
+**`cfg ping`** → `{"t":"pong"}`.
+
+**The session lapses 2 s after the last `cfg` command** (any of them,
+`ping` included): every rate drops to 0 and the echo comes back. So a
+closed tab or a pulled cable can't leave the board streaming. A client
+pings about once a second while it streams.
+
+Bandwidth: afroflight32's CLI is a 115200 baud UART (~11 KB/s). rc and out
+at 20 Hz plus telem at 5 Hz is under half of that.
 
 ### Status and codes
 
@@ -205,6 +272,7 @@ localizes the code. The human `param set` prints the same result as text.
 | `unknown_param` | 8 | not_found | — |
 | `flash_write` | 9 | failed | — |
 | `unknown_command` | — | not_found | — (`cfg` only, not a param result) |
+| `unknown_group` | — | rejected | `group` (`cfg stream` only) |
 
 `#` is the `ParamResult` enum value (`lib/params/params.h`), append-only
 like `ParamId`. Binary transports (S.Port/CRSF param CRUD, future) send
