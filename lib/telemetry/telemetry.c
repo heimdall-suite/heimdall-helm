@@ -82,6 +82,11 @@ static void telemetry_gather_task(void *arg) {
         telemetry_set(TELEM_FIELD_GPS_SPEED, gpsFix.speed_mps, gpsStatus);
         telemetry_set(TELEM_FIELD_GPS_SATELLITES, (float)gpsFix.satellites,
                       gpsFix.alive ? TELEM_STATUS_OK : TELEM_STATUS_FAILED);
+        TelemetryStatus const timeStatus = gpsFix.time_valid ? TELEM_STATUS_OK : TELEM_STATUS_FAILED;
+        telemetry_set(TELEM_FIELD_GPS_DATE,
+                      (float)(gpsFix.utc_year * 10000UL + gpsFix.utc_month * 100UL + gpsFix.utc_day), timeStatus);
+        telemetry_set(TELEM_FIELD_GPS_TIME,
+                      (float)(gpsFix.utc_hour * 10000UL + gpsFix.utc_min * 100UL + gpsFix.utc_sec), timeStatus);
 #endif
 
         /* Target in percent of slider travel in OFF, degrees in LIMIT/ACTIVE, as

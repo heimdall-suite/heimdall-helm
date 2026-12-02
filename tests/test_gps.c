@@ -131,6 +131,27 @@ static void test_reference(void) {
     f = run(kRmc, 1);
     near("RMC: 22.4 knots -> 11.5235 m/s", f.speed_mps, 22.4 * 0.514444, 1e-4);
     check("RMC doesn't change the fix", f.status == SENSOR_STATUS_OK);
+    check("RMC: UTC 1994-03-23 12:35:19", f.time_valid && f.utc_year == 94 && f.utc_month == 3 && f.utc_day == 23 &&
+                                              f.utc_hour == 12 && f.utc_min == 35 && f.utc_sec == 19);
+}
+
+static void test_time(void) {
+    GpsFix f = run(sentence("GNRMC,235959.90,A,4807.038,N,01131.000,E,0.0,,311226,,,A"), 1);
+    check("23:59:59.90 on 2026-12-31: seconds truncated", f.time_valid && f.utc_hour == 23 && f.utc_sec == 59 &&
+                                                              f.utc_year == 26 && f.utc_month == 12 && f.utc_day == 31);
+    f = run(sentence("GNRMC,000000.00,V,,,,,,,020126,,,N"), 1);
+    check("void RMC: time not valid", !f.time_valid);
+    run(kRmc, 1);
+    f = run(sentence("GNRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,231394,003.1,W"), 1);
+    check("month 13: not valid", !f.time_valid);
+    run(kRmc, 1);
+    f = run(sentence("GNRMC,123519,A,4807.038,N,01131.000,E,022.4,084.4,,003.1,W"), 1);
+    check("no date: not valid", !f.time_valid);
+    run(kRmc, 1);
+    f = run(sentence("GNRMC,1235,A,4807.038,N,01131.000,E,022.4,084.4,230394,003.1,W"), 1);
+    check("short time field: not valid", !f.time_valid);
+    f = run(kRmc, 1);
+    check("a valid RMC again: valid", f.time_valid);
 }
 
 static void test_parsing(void) {
@@ -202,12 +223,14 @@ static void test_broken_lines(void) {
 }
 
 static void test_silence(void) {
+    run(kRmc, 1);
     GpsFix f = run(kGga, 1);
-    check("fresh GGA: OK", f.status == SENSOR_STATUS_OK);
+    check("fresh GGA: OK", f.status == SENSOR_STATUS_OK && f.time_valid);
     f = run("", 25);
     check("2.5 s without GGA: still OK", f.status == SENSOR_STATUS_OK && f.alive);
     f = run("", 1);
     check("2.6 s: FAILED, not alive", f.status == SENSOR_STATUS_FAILED && !f.alive);
+    check("2.6 s: time not valid either", !f.time_valid);
     f = run(kGga, 1);
     check("GGA again: OK", f.status == SENSOR_STATUS_OK);
 }
@@ -370,6 +393,7 @@ int main(void) {
     gps_get_latest(&f);
     check("before anything: FAILED", f.status == SENSOR_STATUS_FAILED);
     test_reference();
+    test_time();
     test_parsing();
     test_broken_lines();
     test_silence();

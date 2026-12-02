@@ -57,6 +57,14 @@
                                           sport_encode_gps_coord()'s own comment */
 #define SPORT_GPS_ALT_DATA_ID 0x0820  /* FSSP_DATAID_GPS_ALT -- centimeters */
 #define SPORT_SPEED_DATA_ID 0x0830    /* FSSP_DATAID_SPEED -- knots * 1000 */
+/* FSSP_DATAID_GPS_TIME_DATE: EdgeTX's "Date" sensor. Two values on the
+   one ID, as FrSky's GPS sends them: date (yy, month, day, low byte non-
+   zero) and time (hh, min, sec, low byte 0). EdgeTX takes the year as
+   2000 + yy, and with "Adjust RTC" on sets the radio's clock when a time
+   arrives, using the date before it: so date goes first in sport_fields.
+   EdgeTX telemetry_sensors.cpp, UNIT_DATETIME. */
+#define SPORT_GPS_TIME_DATE_DATA_ID 0x0850
+
 /* T2 ("Tmp2" on the radio). S.Port has no ID for satellites. Plain
    count; AoA packed fix and quality into the same ID, but no radio script
    reads it (#63). */
@@ -74,6 +82,8 @@ typedef enum {
     SPORT_ENCODE_GPS_LON,           /* degrees -> FrSky packed lat/lon, bit31 set */
     SPORT_ENCODE_AOA_MODE_TARGET,   /* pitch mode -> mode<<16 | target*100, reading
                                         TELEM_FIELD_PITCH_TARGET itself (#63) */
+    SPORT_ENCODE_GPS_DATE,          /* yymmdd -> yy<<24 | mm<<16 | dd<<8 | 0xFF */
+    SPORT_ENCODE_GPS_TIME,          /* hhmmss -> hh<<24 | mm<<16 | ss<<8 */
 } SportEncodeKind;
 
 /* What Helm answers, one value per poll in turn, as multi-value FrSky
@@ -99,6 +109,8 @@ static const struct {
     {TELEM_FIELD_GPS_ALTITUDE, SPORT_GPS_ALT_DATA_ID, SPORT_ENCODE_ALT_CM},
     {TELEM_FIELD_GPS_SPEED, SPORT_SPEED_DATA_ID, SPORT_ENCODE_SPEED_KNOTS_X1000},
     {TELEM_FIELD_GPS_SATELLITES, SPORT_GPS_SATS_DATA_ID, SPORT_ENCODE_RAW},
+    {TELEM_FIELD_GPS_DATE, SPORT_GPS_TIME_DATE_DATA_ID, SPORT_ENCODE_GPS_DATE},
+    {TELEM_FIELD_GPS_TIME, SPORT_GPS_TIME_DATE_DATA_ID, SPORT_ENCODE_GPS_TIME},
 #endif
 };
 #define SPORT_FIELD_COUNT (sizeof(sport_fields) / sizeof(sport_fields[0]))
@@ -142,6 +154,13 @@ static int32_t sport_encode_value(SportEncodeKind encode, float value) {
         uint16_t const mode = (uint16_t)(int16_t)value;
         uint16_t const targetX100 = (uint16_t)(int16_t)(target.value * 100.0f);
         return (int32_t)(((uint32_t)mode << 16) | targetX100);
+    }
+    case SPORT_ENCODE_GPS_DATE:
+    case SPORT_ENCODE_GPS_TIME: {
+        /* Six decimal digits, two per byte from the top. */
+        uint32_t const v = (uint32_t)value;
+        uint32_t const packed = ((v / 10000U) << 24) | (((v / 100U) % 100U) << 16) | ((v % 100U) << 8);
+        return (int32_t)(encode == SPORT_ENCODE_GPS_DATE ? packed | 0xFFU : packed);
     }
     case SPORT_ENCODE_RAW:
     default:

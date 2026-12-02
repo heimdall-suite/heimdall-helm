@@ -140,6 +140,23 @@ static void test_encoding(void) {
     check_eq("LIMIT, 7 deg -> 0x000102BC", sport_encode_value(SPORT_ENCODE_AOA_MODE_TARGET, 1.0f), 0x000102BC);
     telem_set(TELEM_FIELD_PITCH_TARGET, -5.5f, TELEM_STATUS_OK);
     check_eq("ACTIVE, -5.5 deg -> 0x0002FDDA", sport_encode_value(SPORT_ENCODE_AOA_MODE_TARGET, 2.0f), 0x0002FDDA);
+
+    /* 0x0850, as EdgeTX decodes it: date yy|mm|dd|FF, time hh|mm|ss|00. */
+    check_eq("date 1994-03-23 -> 0x5E0317FF", sport_encode_value(SPORT_ENCODE_GPS_DATE, 940323.0f), 0x5E0317FF);
+    check_eq("date 2026-12-02 -> 0x1A0C02FF", sport_encode_value(SPORT_ENCODE_GPS_DATE, 261202.0f), 0x1A0C02FF);
+    check_eq("time 12:35:19 -> 0x0C231300", sport_encode_value(SPORT_ENCODE_GPS_TIME, 123519.0f), 0x0C231300);
+    check_eq("time 23:59:59 -> 0x173B3B00", sport_encode_value(SPORT_ENCODE_GPS_TIME, 235959.0f), 0x173B3B00);
+    check_eq("time 00:00:00 -> 0, low byte 0 = a time", sport_encode_value(SPORT_ENCODE_GPS_TIME, 0.0f), 0);
+
+    /* EdgeTX sets its clock on the time, with the date it has: date first. */
+    int dateAt = -1, timeAt = -1;
+    for (int i = 0; i < (int)SPORT_FIELD_COUNT; i++) {
+        dateAt = sport_fields[i].field == TELEM_FIELD_GPS_DATE ? i : dateAt;
+        timeAt = sport_fields[i].field == TELEM_FIELD_GPS_TIME ? i : timeAt;
+    }
+    check("date sent right before time, both on 0x0850",
+          dateAt >= 0 && timeAt == dateAt + 1 && sport_fields[dateAt].dataId == 0x0850 &&
+              sport_fields[timeAt].dataId == 0x0850);
 }
 
 /* ---- Receiving ---- */

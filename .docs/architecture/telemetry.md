@@ -184,7 +184,9 @@ that firmware (stored sensors + `aoamon.lua`) reads Helm correctly:
 
 Native IDs in use: `0x0400` (T1, baro temp), `0x0410` (T2, GPS satellites,
 sent without a fix too), `0x0210` (VFAS), `0x0200`
-(current), `0x0800`/`0x0820`/`0x0830` (GPS lat-lon/alt/speed). Pick any
+(current), `0x0800`/`0x0820`/`0x0830` (GPS lat-lon/alt/speed), `0x0850`
+(GPS date and time, alternating, date first: EdgeTX's "Date" sensor, which
+with the radio's "Adjust RTC" setting also sets the radio's clock). Pick any
 new DIY ID against #63 first -- a collision shows up on the radio as a
 plausible-looking wrong value, not an error. The `aoa-boat-controller` `aoamon.lua`-style
 config-over-telemetry precedent has a first real answer: S.Port's

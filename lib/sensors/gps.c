@@ -158,15 +158,47 @@ static void parse_gga(char *fields[]) {
     latestFix.status = SENSOR_STATUS_OK;
 }
 
-/* RMC: 2 status (A valid, V void), 7 speed in knots. Only adds speed;
-   GGA alone decides whether there is a fix. A void RMC leaves the speed
-   as it was. */
-static void parse_rmc(char *fields[]) {
+/* Two decimal digits at p, if both are digits and the value is in
+   [lo, hi]. */
+static bool two_digits(char const *p, uint8_t lo, uint8_t hi, uint8_t *out) {
+    if (p[0] < '0' || p[0] > '9' || p[1] < '0' || p[1] > '9') {
+        return false;
+    }
+    uint8_t const v = (uint8_t)((p[0] - '0') * 10 + (p[1] - '0'));
+    if (v < lo || v > hi) {
+        return false;
+    }
+    *out = v;
+    return true;
+}
+
+/* RMC: 1 UTC time hhmmss.ss, 2 status (A valid, V void), 7 speed in knots,
+   9 date ddmmyy. Adds speed and UTC; GGA alone decides whether there is a
+   fix. A void RMC leaves the speed as it was and marks the time not
+   valid. Out of line, keeping gps_task's frame under its limit. */
+__attribute__((noinline)) static void parse_rmc(char *fields[]) {
     if (fields[2][0] != 'A') {
+        latestFix.time_valid = false;
         return;
     }
     double const speedKnots = strtod(fields[7], NULL);
     latestFix.speed_mps = (float)(speedKnots * 0.514444); /* 1 knot = 0.514444 m/s */
+
+    char const *t = fields[1];
+    char const *d = fields[9];
+    uint8_t hh, mi, ss, dd, mo, yy;
+    bool const ok = strlen(t) >= 6 && strlen(d) == 6 && two_digits(t, 0, 23, &hh) && two_digits(t + 2, 0, 59, &mi) &&
+                    two_digits(t + 4, 0, 60, &ss) && two_digits(d, 1, 31, &dd) && two_digits(d + 2, 1, 12, &mo) &&
+                    two_digits(d + 4, 0, 99, &yy);
+    if (ok) {
+        latestFix.utc_hour = hh;
+        latestFix.utc_min = mi;
+        latestFix.utc_sec = ss;
+        latestFix.utc_day = dd;
+        latestFix.utc_month = mo;
+        latestFix.utc_year = yy;
+    }
+    latestFix.time_valid = ok;
 }
 
 static void gps_process_sentence(char *sentence) {
@@ -188,7 +220,7 @@ static void gps_process_sentence(char *sentence) {
 
     if (strcmp(type, "GGA") == 0 && fieldCount >= 10) {
         parse_gga(fields);
-    } else if (strcmp(type, "RMC") == 0 && fieldCount >= 9) {
+    } else if (strcmp(type, "RMC") == 0 && fieldCount >= 10) {
         parse_rmc(fields);
     } else if (strcmp(type, "TXT") == 0 && fieldCount >= 5) {
         keep_text(fields[4]);
@@ -326,6 +358,7 @@ static void gps_task(void *arg) {
         if (latestFix.alive && xTaskGetTickCount() - lastGgaTick > pdMS_TO_TICKS(GPS_SILENT_MS)) {
             latestFix.alive = false;
             latestFix.status = SENSOR_STATUS_FAILED;
+            latestFix.time_valid = false;
         }
 
         xQueueOverwrite(gps_queue, &latestFix);
