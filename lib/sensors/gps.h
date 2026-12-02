@@ -37,4 +37,23 @@ void gps_get_latest(GpsFix *out);
    without sky view. */
 void gps_get_counters(uint32_t *bytesReceived, uint32_t *validSentences, uint32_t *bytesDropped);
 
+/* For `diag gps`: valid sentences per full ID, talker and type ("GNGGA",
+   "GPGSV"...), so the mix and update rate show. The first
+   GPS_MAX_SENTENCE_IDS IDs seen are counted, in that order; later new IDs
+   only add to `other`. `sinceMs` is the uptime of the first valid
+   sentence. Returns the number of entries written. */
+#define GPS_MAX_SENTENCE_IDS 16
+typedef struct {
+    char id[8];
+    uint32_t count;
+} GpsSentenceCount;
+uint8_t gps_get_sentence_counts(GpsSentenceCount *out, uint8_t max, uint32_t *other, uint32_t *sinceMs);
+
+/* The last GPS_MAX_TEXTS different $..TXT texts, oldest first. Modules
+   name their make, hardware and firmware this way, mostly at power-on.
+   Returns the number written; each is cut to GPS_TEXT_LEN - 1 chars. */
+#define GPS_MAX_TEXTS 4
+#define GPS_TEXT_LEN 48
+uint8_t gps_get_texts(char out[][GPS_TEXT_LEN], uint8_t max);
+
 #endif /* HELM_GPS_H */

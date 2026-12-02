@@ -187,6 +187,65 @@ static void test_binding(void) {
     check("port D, which the board can't give GPS: not bound", initCalls == 1 && initPort == 3U && !gps_uart_bound);
 }
 
+static uint32_t count_of(char const *id) {
+    GpsSentenceCount counts[GPS_MAX_SENTENCE_IDS];
+    uint32_t other, since;
+    uint8_t const n = gps_get_sentence_counts(counts, GPS_MAX_SENTENCE_IDS, &other, &since);
+    for (uint8_t i = 0; i < n; i++) {
+        if (strcmp(counts[i].id, id) == 0) {
+            return counts[i].count;
+        }
+    }
+    return 0;
+}
+
+/* Runs before test_binding(), which leaves the GPS unbound. */
+static void test_sentence_stats(void) {
+    uint32_t const gga = count_of("GPGGA");
+    uint32_t const gsv = count_of("GPGSV");
+    run(kGga, 1);
+    run(kGga, 1);
+    char bad[sizeof(kGga)];
+    memcpy(bad, kGga, sizeof(kGga));
+    bad[20] = '9';
+    run(bad, 1);
+    check("GPGGA counted per valid sentence, not for a bad checksum", count_of("GPGGA") == gga + 2U);
+    check("GPGSV counted by its full ID", count_of("GPGSV") == gsv);
+    run(sentence("GLGSV,1,1,00"), 1);
+    check("a new talker gets its own row", count_of("GLGSV") == 1U);
+
+    /* More IDs than the table holds: the rest go to `other`. */
+    char many[2000] = "";
+    for (int i = 0; i < GPS_MAX_SENTENCE_IDS + 4; i++) {
+        char body[16];
+        snprintf(body, sizeof(body), "Z%02dXX,1", i);
+        strcat(many, sentence(body));
+    }
+    run(many, 1);
+    GpsSentenceCount counts[GPS_MAX_SENTENCE_IDS];
+    uint32_t other = 0, since = 0;
+    uint8_t const n = gps_get_sentence_counts(counts, GPS_MAX_SENTENCE_IDS, &other, &since);
+    check("table full at GPS_MAX_SENTENCE_IDS", n == GPS_MAX_SENTENCE_IDS);
+    check("the rest counted as other", other > 0U);
+    check("a copy can be smaller than the table", gps_get_sentence_counts(counts, 2, &other, &since) == 2);
+
+    /* Module texts, as a u-blox sends them at power-on. */
+    run(sentence("GNTXT,01,01,02,u-blox AG - www.u-blox.com"), 1);
+    run(sentence("GNTXT,01,01,02,HW UBX-M8030 00080000"), 1);
+    run(sentence("GNTXT,01,01,02,u-blox AG - www.u-blox.com"), 1);
+    char texts[GPS_MAX_TEXTS][GPS_TEXT_LEN];
+    uint8_t t = gps_get_texts(texts, GPS_MAX_TEXTS);
+    check("two different texts kept, a repeat ignored", t == 2 && strcmp(texts[0], "u-blox AG - www.u-blox.com") == 0 &&
+                                                          strcmp(texts[1], "HW UBX-M8030 00080000") == 0);
+    run(sentence("GNTXT,01,01,02,ROM CORE 3.01 (107888)"), 1);
+    run(sentence("GNTXT,01,01,02,FWVER=SPG 3.01"), 1);
+    run(sentence("GNTXT,01,01,02,PROTVER=18.00 and a text far longer than the forty-seven characters kept"), 1);
+    t = gps_get_texts(texts, GPS_MAX_TEXTS);
+    check("only the last four kept, oldest first", t == 4 && strcmp(texts[0], "HW UBX-M8030 00080000") == 0);
+    check("a long text cut to 47 characters", strlen(texts[3]) == GPS_TEXT_LEN - 1 &&
+                                                   strncmp(texts[3], "PROTVER=18.00", 13) == 0);
+}
+
 int main(void) {
     params_init();
     gps_start();
@@ -198,6 +257,7 @@ int main(void) {
     test_parsing();
     test_broken_lines();
     test_silence();
+    test_sentence_stats();
     test_binding();
     printf("%s\n", failures ? "FAILED" : "passed");
     return failures ? 1 : 0;

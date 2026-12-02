@@ -41,6 +41,55 @@ static uint8_t lineLen;
 static uint32_t bytesReceivedCount;
 static uint32_t validSentenceCount;
 
+/* Sentence mix and module texts (gps.h). Written by the GPS task; the CLI
+   copies them inside a critical section, so a text is never half new. */
+static GpsSentenceCount sentenceCounts[GPS_MAX_SENTENCE_IDS];
+static uint8_t sentenceIdCount;
+static uint32_t otherSentenceCount;
+static TickType_t firstSentenceTick;
+static char texts[GPS_MAX_TEXTS][GPS_TEXT_LEN];
+static uint8_t textCount;
+
+__attribute__((noinline)) static void count_sentence(char const *id) {
+    if (validSentenceCount == 1U) {
+        firstSentenceTick = xTaskGetTickCount();
+    }
+    for (uint8_t i = 0; i < sentenceIdCount; i++) {
+        if (strcmp(sentenceCounts[i].id, id) == 0) {
+            sentenceCounts[i].count++;
+            return;
+        }
+    }
+    if (sentenceIdCount < GPS_MAX_SENTENCE_IDS && strlen(id) < sizeof(sentenceCounts[0].id)) {
+        taskENTER_CRITICAL();
+        strcpy(sentenceCounts[sentenceIdCount].id, id);
+        sentenceCounts[sentenceIdCount].count = 1U;
+        sentenceIdCount++;
+        taskEXIT_CRITICAL();
+    } else {
+        otherSentenceCount++;
+    }
+}
+
+/* TXT: 1 total, 2 number, 3 severity, 4 text. Keeps the last different
+   texts; a repeat of one already kept changes nothing. */
+__attribute__((noinline)) static void keep_text(char const *text) {
+    for (uint8_t i = 0; i < textCount; i++) {
+        if (strncmp(texts[i], text, GPS_TEXT_LEN - 1) == 0) {
+            return;
+        }
+    }
+    taskENTER_CRITICAL();
+    if (textCount == GPS_MAX_TEXTS) {
+        memmove(texts[0], texts[1], sizeof(texts[0]) * (GPS_MAX_TEXTS - 1));
+        textCount--;
+    }
+    strncpy(texts[textCount], text, GPS_TEXT_LEN - 1);
+    texts[textCount][GPS_TEXT_LEN - 1] = '\0';
+    textCount++;
+    taskEXIT_CRITICAL();
+}
+
 /* ddmm.mmmm / dddmm.mmmm plus N/S/E/W to signed degrees. Truncating is
    floor() here (NMEA gives the sign as a letter), and avoids libm. */
 static float nmea_to_decimal_degrees(const char *field, char dir) {
@@ -133,11 +182,14 @@ static void gps_process_sentence(char *sentence) {
         return;
     }
     char const *type = fields[0] + idLen - 3;
+    count_sentence(fields[0] + 1); /* without the '$' */
 
     if (strcmp(type, "GGA") == 0 && fieldCount >= 10) {
         parse_gga(fields);
     } else if (strcmp(type, "RMC") == 0 && fieldCount >= 9) {
         parse_rmc(fields);
+    } else if (strcmp(type, "TXT") == 0 && fieldCount >= 5) {
+        keep_text(fields[4]);
     }
     /* Other sentences only count as valid. */
 }
@@ -241,6 +293,24 @@ void gps_get_counters(uint32_t *bytesReceived, uint32_t *validSentences, uint32_
     *bytesDropped = board_gps_uart_dropped();
     *bytesReceived = bytesReceivedCount;
     *validSentences = validSentenceCount;
+}
+
+uint8_t gps_get_sentence_counts(GpsSentenceCount *out, uint8_t max, uint32_t *other, uint32_t *sinceMs) {
+    taskENTER_CRITICAL();
+    uint8_t const n = sentenceIdCount < max ? sentenceIdCount : max;
+    memcpy(out, sentenceCounts, n * sizeof(out[0]));
+    *other = otherSentenceCount;
+    *sinceMs = firstSentenceTick * portTICK_PERIOD_MS;
+    taskEXIT_CRITICAL();
+    return n;
+}
+
+uint8_t gps_get_texts(char out[][GPS_TEXT_LEN], uint8_t max) {
+    taskENTER_CRITICAL();
+    uint8_t const n = textCount < max ? textCount : max;
+    memcpy(out, texts, n * sizeof(texts[0]));
+    taskEXIT_CRITICAL();
+    return n;
 }
 
 #endif /* HELM_HAS_GPS_UART_TRANSPORT */
