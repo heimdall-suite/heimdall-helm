@@ -104,7 +104,11 @@ bool imu_chip_init(void) {
     return true;
 }
 
-bool imu_chip_read(float accel_g[3], float gyro_dps[3]) {
+/* Temperature: raw / 132.48 + 25 deg C (datasheet, TEMP_DATA). */
+#define TEMP_LSB_PER_DEGC 132.48f
+#define TEMP_OFFSET_DEGC 25.0f
+
+bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c) {
     if (++readsSinceCheck >= CONFIG_CHECK_EVERY_READS) {
         readsSinceCheck = 0U;
         uint8_t check[2]; /* PWR_MGMT0, GYRO_CONFIG0 */
@@ -125,6 +129,7 @@ bool imu_chip_read(float accel_g[3], float gyro_dps[3]) {
         accel_g[axis] = (float)rawAccel * ACCEL_G_PER_LSB;
         gyro_dps[axis] = (float)rawGyro * GYRO_DPS_PER_LSB;
     }
+    *temp_c = (float)combine_big_endian(burst[0], burst[1]) / TEMP_LSB_PER_DEGC + TEMP_OFFSET_DEGC;
 
     /* A floating MISO line reads all ones or all zeros. */
     bool allSame = true;

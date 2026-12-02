@@ -6,10 +6,13 @@ path:
 
     python scripts/ci_check.py
 
-- **Tests** (#107): `python scripts/run_tests.py`, needs gcc. Plain C tests
-  in `tests/`, run on the PC. `tests/stubs/` stands in for FreeRTOS and a
-  board, so code that only uses those is tested unchanged. Linux (CI) adds
-  the address and undefined-behavior sanitizers.
+- **Tests** (#107): plain C tests in `tests/`, run on the PC with gcc;
+  `ci_check.py` runs them first, or alone `python scripts/run_tests.py`.
+  `tests/stubs/` stands in for FreeRTOS and a board, so code that only
+  uses those is tested unchanged. In CI they're a step of their own, before
+  PlatformIO is installed, and Linux adds the address and
+  undefined-behavior sanitizers. A failing test fails `build`, so blocks
+  the merge.
 - **Build:** `matek_h743`, `matek_h743_test` and `afroflight32`. Not
   `nexus_xr`, which fails on purpose.
 - **RAM and flash:** a ceiling per board. The change against the base is in

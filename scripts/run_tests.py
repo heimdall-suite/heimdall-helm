@@ -16,9 +16,19 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+# Most tests link the settings store over a RAM flash, and the fake RTOS.
+_WITH_PARAMS = ["lib/params/params.c", "tests/stubs/fake_flash.c", "tests/stubs/fake_rtos.c"]
+_RTOS_HEADERS = ["lib/supervisor", "lib/pipeline", "lib/params"]
+
 TESTS = {
     "test_attitude": {"sources": ["lib/control/attitude.c"], "include": ["lib/control"]},
     "test_params": {"sources": [], "include": ["lib/params"]},
+    "test_output": {"sources": _WITH_PARAMS,
+                    "include": ["lib/output", "lib/rx", "lib/mapping", "lib/control", *_RTOS_HEADERS]},
+    "test_sbus": {"sources": ["lib/rx/shared/rx_timeout.c", "tests/stubs/fake_rtos.c"],
+                  "include": ["lib/rx", *_RTOS_HEADERS]},
+    "test_sport": {"sources": _WITH_PARAMS, "include": ["lib/telemetry", *_RTOS_HEADERS]},
+    "test_gps": {"sources": _WITH_PARAMS, "include": ["lib/sensors", *_RTOS_HEADERS]},
 }
 
 

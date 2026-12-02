@@ -651,6 +651,82 @@ uint16_t board_battery_adc_read_curr_raw(void) {
     return battery_adc_read_channel(ADC_CHANNEL_11); /* PC1 */
 }
 
+/* CPU temperature: see board.h. ADC3 shares the ADC clock choice with
+   ADC1 (per_ck, battery above). The sensor needs a sample time of at
+   least 9 us: 387.5 cycles at about 4 MHz is about 97 us. */
+static ADC_HandleTypeDef cpuTempAdc;
+static bool cpuTempReady;
+
+static bool cpu_temp_init(void) {
+    __HAL_RCC_ADC3_CLK_ENABLE();
+
+    RCC_PeriphCLKInitTypeDef periphClkInit = {0};
+    periphClkInit.PeriphClockSelection = RCC_PERIPHCLK_ADC;
+    periphClkInit.AdcClockSelection = RCC_ADCCLKSOURCE_CLKP;
+    if (HAL_RCCEx_PeriphCLKConfig(&periphClkInit) != HAL_OK) {
+        return false;
+    }
+
+    cpuTempAdc.Instance = ADC3;
+    cpuTempAdc.Init.ClockPrescaler = ADC_CLOCK_ASYNC_DIV16;
+    cpuTempAdc.Init.Resolution = ADC_RESOLUTION_16B; /* as the calibration values */
+    cpuTempAdc.Init.ScanConvMode = ADC_SCAN_DISABLE;
+    cpuTempAdc.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+    cpuTempAdc.Init.LowPowerAutoWait = DISABLE;
+    cpuTempAdc.Init.ContinuousConvMode = DISABLE;
+    cpuTempAdc.Init.NbrOfConversion = 1;
+    cpuTempAdc.Init.DiscontinuousConvMode = DISABLE;
+    cpuTempAdc.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+    cpuTempAdc.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
+    cpuTempAdc.Init.ConversionDataManagement = ADC_CONVERSIONDATA_DR;
+    cpuTempAdc.Init.Overrun = ADC_OVR_DATA_OVERWRITTEN;
+    cpuTempAdc.Init.LeftBitShift = ADC_LEFTBITSHIFT_NONE;
+    cpuTempAdc.Init.OversamplingMode = DISABLE;
+    if (HAL_ADC_Init(&cpuTempAdc) != HAL_OK ||
+        HAL_ADCEx_Calibration_Start(&cpuTempAdc, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED) != HAL_OK) {
+        return false;
+    }
+
+    /* Selecting the channel also turns the sensor on (TSEN). */
+    ADC_ChannelConfTypeDef chanConfig = {0};
+    chanConfig.Channel = ADC_CHANNEL_TEMPSENSOR;
+    chanConfig.Rank = ADC_REGULAR_RANK_1;
+    chanConfig.SamplingTime = ADC_SAMPLETIME_387CYCLES_5;
+    chanConfig.SingleDiff = ADC_SINGLE_ENDED;
+    chanConfig.OffsetNumber = ADC_OFFSET_NONE;
+    if (HAL_ADC_ConfigChannel(&cpuTempAdc, &chanConfig) != HAL_OK) {
+        return false;
+    }
+    HAL_Delay(1); /* sensor start-up, at most 25 us */
+    return true;
+}
+
+bool board_cpu_temp_read_c(float *out) {
+    if (!cpuTempReady) {
+        cpuTempReady = cpu_temp_init();
+        if (!cpuTempReady) {
+            return false;
+        }
+    }
+    if (HAL_ADC_Start(&cpuTempAdc) != HAL_OK) {
+        return false;
+    }
+    bool const ok = HAL_ADC_PollForConversion(&cpuTempAdc, 5) == HAL_OK;
+    uint32_t const raw = HAL_ADC_GetValue(&cpuTempAdc);
+    HAL_ADC_Stop(&cpuTempAdc);
+    if (!ok) {
+        return false;
+    }
+    /* Straight line through the two factory points, taken at 3.3 V (this
+       board's supply): 30 deg C and 110 (revision Y) or 130 (V). The same
+       as __LL_ADC_CALC_TEMPERATURE, which gives whole degrees only. */
+    float const cal1 = (float)*TEMPSENSOR_CAL1_ADDR;
+    float const cal2 = (float)*TEMPSENSOR_CAL2_ADDR;
+    float const span = (float)(TEMPSENSOR_CAL2_TEMP - TEMPSENSOR_CAL1_TEMP);
+    *out = ((float)raw - cal1) * span / (cal2 - cal1) + (float)TEMPSENSOR_CAL1_TEMP;
+    return true;
+}
+
 /* GPS: see board_gps_uart_init() in board.h. One ring buffer for both
    ports: only one is ever set up, so the two ISRs never both write. */
 

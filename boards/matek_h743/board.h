@@ -133,6 +133,12 @@ void board_battery_adc_init(void);
 uint16_t board_battery_adc_read_vbat_raw(void);
 uint16_t board_battery_adc_read_curr_raw(void);
 
+/* The H743's own temperature sensor (ADC3), deg C, from the two factory
+   calibration points. The die, so warmer than the board. Sets ADC3 up on
+   the first call; blocks about 0.3 ms. One caller at a time (the CLI).
+   False if the ADC failed. */
+bool board_cpu_temp_read_c(float *out);
+
 /* GPS in (#56): NMEA at 115200 8N1, receive only. gps.c resolves
    gps.port at start and passes the port index (A=0). Two ports work:
    B (USART2, RX PD6, Matek's "GPS1") and C (USART3, RX PD9, "GPS2", the
