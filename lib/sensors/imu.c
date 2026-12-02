@@ -365,8 +365,9 @@ static void imu_task(void *arg) {
         static ImuSample sample;
         static float accel[3];
         static float gyro[3];
+        static float temp;
         sample = (ImuSample){0};
-        bool readOk = chipReady && imu_chip_read(accel, gyro);
+        bool readOk = chipReady && imu_chip_read(accel, gyro, &temp);
         readOk = readOk && !imu_frozen(accel, gyro);
         if (readOk) {
             failures = 0U;
@@ -383,6 +384,7 @@ static void imu_task(void *arg) {
                 }
             }
             sample.calibrated = axes.calibrated;
+            sample.temperature_c = temp;
             sample.status = SENSOR_STATUS_OK;
         } else {
             /* Never an old or zeroed sample marked OK. */

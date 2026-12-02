@@ -7,8 +7,9 @@ bool imu_chip_init(void) {
     return false;
 }
 
-bool imu_chip_read(float accel_g[3], float gyro_dps[3]) {
+bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c) {
     (void)accel_g;
     (void)gyro_dps;
+    (void)temp_c;
     return false;
 }

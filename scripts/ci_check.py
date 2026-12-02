@@ -37,6 +37,7 @@ MAX_FRAME = 176
 FRAME_EXCEPTIONS = {
     ("board.c", "system_clock_config"): (352, "startup, main stack"),
     ("board.c", "board_battery_adc_init"): (232, "battery task, 4x stack"),
+    ("board.c", "board_cpu_temp_read_c"): (264, "CLI task, 4x stack; ADC3 set up on the first call"),
     ("board.c", "board_gps_uart_init"): (192, "GPS task, 4x stack"),
     ("diag.c", "diag_dispatch"): (336, "CLI task, 4x stack"),
     ("imu.c", "load_calibration"): (224, "startup, and CLI task, 4x stack"),

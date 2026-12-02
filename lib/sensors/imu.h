@@ -21,6 +21,7 @@ typedef struct {
     float gyro_dps[3]; /* deg/s, bias removed -- only meaningful when status is OK */
     SensorStatus status;
     bool calibrated; /* `imu calibrate` has been run on this board */
+    float temperature_c; /* the chip's own, deg C -- only meaningful when status is OK */
 } ImuSample;
 
 typedef enum {

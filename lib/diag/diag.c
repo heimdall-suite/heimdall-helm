@@ -18,6 +18,9 @@
 #include "imu.h"
 #include "baro.h"
 #include "gps.h"
+#if HELM_HAS_CPU_TEMP
+#include "board.h"
+#endif
 
 /* `pipeline`: the pulses the servo stage wrote, one per output
    (HELM_SERVO_COUNT), without a scope on a pin. */
@@ -283,12 +286,56 @@ static void diag_imu(void) {
 
     float bias[3];
     imu_get_bias(bias);
-    snprintf(line, sizeof(line), "imu: calibrated=%s bias=%s [%ld %ld %ld]\r\n", sample.calibrated ? "yes" : "no",
-             imu_bias_measured() ? "measured" : "saved", (long)(bias[0] * 1000.0f), (long)(bias[1] * 1000.0f),
-             (long)(bias[2] * 1000.0f));
+    snprintf(line, sizeof(line), "imu: calibrated=%s bias=%s [%ld %ld %ld] temp_mdegc=%ld\r\n",
+             sample.calibrated ? "yes" : "no", imu_bias_measured() ? "measured" : "saved",
+             (long)(bias[0] * 1000.0f), (long)(bias[1] * 1000.0f), (long)(bias[2] * 1000.0f),
+             (long)(sample.temperature_c * 1000.0f));
     shell_print(line);
 }
 #endif
+
+/* `temp`: every temperature the board can read, in deg C, "-" where a
+   sensor is missing or FAILED. Each is its chip's own die: warmer than
+   the board, and much warmer than the air. */
+static void temp_part(char *line, size_t size, char const *name, bool ok, float value) {
+    char num[16] = "-";
+    if (ok) {
+        format_fixed(num, sizeof(num), value, false);
+    }
+    size_t const n = strlen(line);
+    snprintf(line + n, size - n, " %s=%s", name, num);
+}
+
+static void diag_temp(void) {
+    char line[96] = "temp_degc:";
+    float value = 0.0f;
+    bool ok = false;
+#if HELM_HAS_CPU_TEMP
+    ok = board_cpu_temp_read_c(&value);
+#endif
+    temp_part(line, sizeof(line), "cpu", ok, value);
+
+    ok = false;
+#if HELM_HAS_IMU
+    ImuSample imu;
+    imu_get_latest(&imu);
+    ok = imu.status == SENSOR_STATUS_OK;
+    value = imu.temperature_c;
+#endif
+    temp_part(line, sizeof(line), "imu", ok, value);
+
+    ok = false;
+#if HELM_HAS_BARO
+    BaroSample baro;
+    baro_get_latest(&baro);
+    ok = baro.status == SENSOR_STATUS_OK;
+    value = baro.temperature_c;
+#endif
+    temp_part(line, sizeof(line), "baro", ok, value);
+    size_t const n = strlen(line);
+    snprintf(line + n, sizeof(line) - n, "\r\n");
+    shell_print(line);
+}
 
 #if HELM_HAS_BARO
 /* `baro`: pressure in whole Pa, temperature in milli-degrees. Gated like
@@ -322,6 +369,8 @@ void diag_dispatch(const char *args) {
         diag_wedge_one(args + 6);
     } else if (strcmp(args, "telemetry") == 0) {
         diag_telemetry();
+    } else if (strcmp(args, "temp") == 0) {
+        diag_temp();
 #if HELM_HAS_SPORT_UART
     } else if (strcmp(args, "sport") == 0) {
         diag_sport();
@@ -339,7 +388,7 @@ void diag_dispatch(const char *args) {
         diag_gps();
 #endif
     } else {
-        shell_print("usage: diag <subcommand> -- available: pipeline, rx, mapping, control, frame, wedge, telemetry"
+        shell_print("usage: diag <subcommand> -- available: pipeline, rx, mapping, control, frame, wedge, telemetry, temp"
 #if HELM_HAS_SPORT_UART
                     ", sport"
 #endif
