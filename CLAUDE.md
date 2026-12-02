@@ -54,7 +54,10 @@ lint/test commands yet.
   that macro to `0` in the env (see matek_h743's) rather than dropping
   the flag
 - `boards/<target>/` — per-board `board.c`/`board.h` (clock config,
-  `board_init()`), `board_features.h` (capability flags), `FreeRTOSConfig.h`
+  `board_init()`), `board_features.h` (capability flags, output labels,
+  default ports), `board_servo.h` (servo pins/timers), `board_hal.h`,
+  `FreeRTOSConfig.h`. Board facts go here, never `#if defined(STM32...)`
+  in shared code (#105)
 - `lib/` — chip/protocol-based drivers and hardware-independent logic,
   shared across boards (see `lib/README.md` for the convention before
   adding anything here)

@@ -9,13 +9,7 @@
 #include "pipeline.h"
 #include "output.h"
 
-#if defined(STM32H7)
-#include "stm32h7xx_hal.h"
-#elif defined(STM32F1)
-#include "stm32f1xx_hal.h"
-#else
-#error "servo.c needs a HAL include for this chip family"
-#endif
+#include "board_servo.h"
 
 #if HELM_FEATURE_PARAMS_PERSIST
 #include "params.h"
@@ -42,72 +36,22 @@ static uint32_t servoPeriodUs;
 /* Frame clock (#78): a timer compare this long before every frame edge
    wakes Control -> Output -> Servo, so the frame carries the freshest
    input. Must be longer than the chain takes; `diag frame` measures it.
-   If the chain is late the frame just repeats the previous pulse.
-
-   matek_h743 uses TIM3, since TIM4/TIM5 have every channel on a servo.
-   afroflight32 uses TIM1's own spare channel 2 (no pin: compare only). */
+   If the chain is late the frame just repeats the previous pulse. Which
+   timer and channel: board_servo.h. */
 #define SERVO_FRAME_LEAD_US 1000U
-#if defined(STM32H7)
-#define FRAME_CLOCK_TIMER TIM3
-#define FRAME_CLOCK_CCR CCR1
-#define FRAME_CLOCK_FLAG TIM_SR_CC1IF
-#define FRAME_CLOCK_ENABLE TIM_DIER_CC1IE
-#define FRAME_CLOCK_IRQn TIM3_IRQn
-#define FRAME_CLOCK_IRQHandler TIM3_IRQHandler
-#elif defined(STM32F1)
-#define FRAME_CLOCK_TIMER TIM1
-#define FRAME_CLOCK_CCR CCR2
-#define FRAME_CLOCK_FLAG TIM_SR_CC2IF
-#define FRAME_CLOCK_ENABLE TIM_DIER_CC2IE
-#define FRAME_CLOCK_IRQn TIM1_CC_IRQn
-#define FRAME_CLOCK_IRQHandler TIM1_CC_IRQHandler
-#endif
 
 static ServoFrameStats frameStats;
-
-/* Distinct timers the pin table uses: TIM4+TIM5 on matek_h743, TIM1+TIM4
-   on afroflight32. Check enable_timer_clock()/timer_clock_hz() before
-   adding a third. */
-#define SERVO_MAX_TIMERS 2
 
 typedef struct {
     GPIO_TypeDef *port;
     uint16_t pin;
-    uint32_t alternate; /* unused on F1, which has no per-pin AF */
+    uint32_t alternate; /* only with HELM_SERVO_PIN_AF */
     TIM_TypeDef *timer;
     uint32_t channel;
 } ServoPadConfig;
 
-/* Pins and timers (#31), from aoa-boat-controller's pin headers.
-   matek_h743: S3 (PA0/TIM5_CH1) is bench-confirmed; S4-S10 come from
-   ArduPilot and Betaflight agreeing. PA0-PA3 = TIM5_CH1-4, PD12-PD15 =
-   TIM4_CH1-4, both AF2. S3-S6 share TIM5, S7-S10 share TIM4. */
-#if defined(STM32H7)
-static const ServoPadConfig padConfigs[HELM_SERVO_COUNT] = {
-    {GPIOA, GPIO_PIN_0, GPIO_AF2_TIM5, TIM5, TIM_CHANNEL_1},  /* S3 */
-    {GPIOA, GPIO_PIN_1, GPIO_AF2_TIM5, TIM5, TIM_CHANNEL_2},  /* S4 */
-    {GPIOA, GPIO_PIN_2, GPIO_AF2_TIM5, TIM5, TIM_CHANNEL_3},  /* S5 */
-    {GPIOA, GPIO_PIN_3, GPIO_AF2_TIM5, TIM5, TIM_CHANNEL_4},  /* S6 */
-    {GPIOD, GPIO_PIN_12, GPIO_AF2_TIM4, TIM4, TIM_CHANNEL_1}, /* S7 */
-    {GPIOD, GPIO_PIN_13, GPIO_AF2_TIM4, TIM4, TIM_CHANNEL_2}, /* S8 */
-    {GPIOD, GPIO_PIN_14, GPIO_AF2_TIM4, TIM4, TIM_CHANNEL_3}, /* S9 */
-    {GPIOD, GPIO_PIN_15, GPIO_AF2_TIM4, TIM4, TIM_CHANNEL_4}, /* S10 */
-};
-#elif defined(STM32F1)
-/* afroflight32: OUT1-6 (PA8/PA11/PB6-PB9) from cleanflight's target.c, not
-   bench-confirmed. Default (non-remapped) pins. OUT1/OUT2 share TIM1,
-   OUT3-6 share TIM4. */
-static const ServoPadConfig padConfigs[HELM_SERVO_COUNT] = {
-    {GPIOA, GPIO_PIN_8, 0, TIM1, TIM_CHANNEL_1},  /* OUT1 */
-    {GPIOA, GPIO_PIN_11, 0, TIM1, TIM_CHANNEL_4}, /* OUT2 */
-    {GPIOB, GPIO_PIN_6, 0, TIM4, TIM_CHANNEL_1},  /* OUT3 */
-    {GPIOB, GPIO_PIN_7, 0, TIM4, TIM_CHANNEL_2},  /* OUT4 */
-    {GPIOB, GPIO_PIN_8, 0, TIM4, TIM_CHANNEL_3},  /* OUT5 */
-    {GPIOB, GPIO_PIN_9, 0, TIM4, TIM_CHANNEL_4},  /* OUT6 */
-};
-#else
-#error "servo.c needs a padConfigs[] table for this chip family -- see matek_h743/afroflight32's own for the shape"
-#endif
+/* Pins and timers per output, from the board (board_servo.h). */
+static const ServoPadConfig padConfigs[HELM_SERVO_COUNT] = HELM_SERVO_PADS;
 
 typedef struct {
     TIM_TypeDef *instance;
@@ -116,56 +60,11 @@ typedef struct {
 
 /* Zero-initialised, which matters for fields a timer doesn't use but its
    handle still holds (e.g. TIM1's RepetitionCounter). */
-static ServoTimer servoTimers[SERVO_MAX_TIMERS];
+static ServoTimer servoTimers[HELM_SERVO_TIMER_COUNT];
 static uint8_t servoTimerCount;
 static TIM_HandleTypeDef *slotTimerHandle[HELM_SERVO_COUNT];
 
 static QueueHandle_t servo_queue;
-
-/* Clock for each timer in padConfigs[]; an unknown one is a bug. */
-static void enable_timer_clock(TIM_TypeDef *instance) {
-    if (instance == TIM4) {
-        __HAL_RCC_TIM4_CLK_ENABLE();
-#if defined(STM32H7)
-    } else if (instance == TIM5) {
-        __HAL_RCC_TIM5_CLK_ENABLE();
-#elif defined(STM32F1)
-    } else if (instance == TIM1) {
-        __HAL_RCC_TIM1_CLK_ENABLE();
-#endif
-    } else {
-        Error_Handler();
-    }
-}
-
-/* Clock for each GPIO port in padConfigs[]; safe to call more than once. */
-static void enable_gpio_port_clock(GPIO_TypeDef *port) {
-    if (port == GPIOA) {
-        __HAL_RCC_GPIOA_CLK_ENABLE();
-#if defined(STM32H7)
-    } else if (port == GPIOD) {
-        __HAL_RCC_GPIOD_CLK_ENABLE();
-#elif defined(STM32F1)
-    } else if (port == GPIOB) {
-        __HAL_RCC_GPIOB_CLK_ENABLE();
-#endif
-    } else {
-        Error_Handler();
-    }
-}
-
-/* Timer clock. matek_h743: read from the clock tree (200 MHz, board.c);
-   the *2 is because APB1 is divided by 2, which doubles the timer clock.
-   afroflight32: TIM1 (APB2 /1) and TIM4 (APB1 /2, doubled) both end up at
-   72 MHz. */
-static uint32_t timer_clock_hz(TIM_TypeDef *instance) {
-    (void)instance;
-#if defined(STM32H7)
-    return HAL_RCC_GetPCLK1Freq() * 2UL;
-#elif defined(STM32F1)
-    return 72000000UL;
-#endif
-}
 
 /* Returns the one handle for this timer, creating it the first time. Never
    one handle per channel: a second HAL_TIM_PWM_Init() on a timer resets
@@ -178,16 +77,14 @@ static TIM_HandleTypeDef *find_or_create_timer(TIM_TypeDef *instance) {
         }
     }
 
-    if (servoTimerCount >= SERVO_MAX_TIMERS) {
+    if (servoTimerCount >= HELM_SERVO_TIMER_COUNT) {
         Error_Handler();
     }
 
     ServoTimer *timer = &servoTimers[servoTimerCount++];
     timer->instance = instance;
 
-    enable_timer_clock(instance);
-
-    uint32_t const prescaler = (timer_clock_hz(instance) / 1000000UL) - 1UL; /* 1 tick == 1us */
+    uint32_t const prescaler = (board_servo_timer_clock_hz() / 1000000UL) - 1UL; /* 1 tick == 1us */
 
     timer->handle.Instance = instance;
     timer->handle.Init.Prescaler = prescaler;
@@ -206,14 +103,12 @@ static TIM_HandleTypeDef *find_or_create_timer(TIM_TypeDef *instance) {
 static void configure_slot(uint8_t slot) {
     const ServoPadConfig *pad = &padConfigs[slot];
 
-    enable_gpio_port_clock(pad->port);
-
     GPIO_InitTypeDef gpioInit = {0};
     gpioInit.Pin = pad->pin;
     gpioInit.Mode = GPIO_MODE_AF_PP;
     gpioInit.Pull = GPIO_NOPULL;
     gpioInit.Speed = GPIO_SPEED_FREQ_LOW;
-#if defined(STM32H7)
+#if HELM_SERVO_PIN_AF
     gpioInit.Alternate = pad->alternate;
 #endif
     HAL_GPIO_Init(pad->port, &gpioInit);
@@ -234,6 +129,7 @@ static void configure_slot(uint8_t slot) {
 /* Configure every channel first, then start the timers (#31), so no
    timer starts with only some of its channels set up. */
 static void servo_hw_init(void) {
+    board_servo_clocks_enable();
     for (uint8_t i = 0; i < HELM_SERVO_COUNT; i++) {
         configure_slot(i);
     }
@@ -254,9 +150,8 @@ static void timer_stop_and_zero(TIM_TypeDef *timer) {
    time is right for all of them (#78). They share a clock source, so they
    stay in phase. No output has a pulse yet, so none is cut short. */
 static void start_timers_in_phase(void) {
-#if defined(STM32H7)
-    __HAL_RCC_TIM3_CLK_ENABLE();
-    FRAME_CLOCK_TIMER->PSC = (timer_clock_hz(FRAME_CLOCK_TIMER) / 1000000UL) - 1UL;
+#if HELM_FRAME_CLOCK_OWN_TIMER
+    FRAME_CLOCK_TIMER->PSC = (board_servo_timer_clock_hz() / 1000000UL) - 1UL;
     FRAME_CLOCK_TIMER->ARR = servoPeriodUs - 1U;
     timer_stop_and_zero(FRAME_CLOCK_TIMER);
 #endif
@@ -268,7 +163,7 @@ static void start_timers_in_phase(void) {
 
     uint32_t const primask = __get_PRIMASK();
     __disable_irq();
-#if defined(STM32H7)
+#if HELM_FRAME_CLOCK_OWN_TIMER
     FRAME_CLOCK_TIMER->CR1 |= TIM_CR1_CEN;
 #endif
     for (uint8_t i = 0; i < servoTimerCount; i++) {

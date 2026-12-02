@@ -15,8 +15,8 @@
    This file is built by add_params.py without PlatformIO's dependency
    scan, so it can't include lib/rx, lib/servo or lib/sensors: values such
    as RX_INPUT_MODE_* and SERVO_RATE_* are written as plain numbers here
-   and must be kept in step by hand. Board defaults are chosen per chip
-   family for the same reason (no board.h here); see #105. */
+   and must be kept in step by hand. Board defaults come from
+   board_features.h. */
 /* One macro per ParamKind (#69), so each entry states its metadata next
    to its name and default. */
 #define P_NUM(n, def, lo, hi, u, fl)                                                                 \
@@ -67,18 +67,9 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     /* 50 Hz on every board: it works with any servo. */
     P_ENUM("servo_rate", 0U, "0=50 Hz,1=250 Hz,3=333 Hz", PARAM_FLAG_REBOOT),
 
-    /* .port/.protocol/.source per subsystem (#54; params.h explains).
-       PARAM_PORT_UNSET (0xFF) means no port: 0 is port A. GPS defaults to the
-       port it's wired to on matek_h743 (#56). mag.* stays unclaimed until it
-       has a driver (#57). */
-#if defined(STM32H7) /* matek_h743, the only board with a GPS UART */
-#define HELM_GPS_DEFAULT_PORT 2U /* Port C, UART3. Port B also works (#56). */
-#define HELM_GPS_DEFAULT_SOURCE PARAM_PORT_SOURCE_DIRECT
-#else /* afroflight32/nexus_xr: no GPS UART */
-#define HELM_GPS_DEFAULT_PORT PARAM_PORT_UNSET
-#define HELM_GPS_DEFAULT_SOURCE PARAM_PORT_SOURCE_NONE
-#endif
-
+    /* .port/.protocol/.source per subsystem (#54; params.h explains). The
+       defaults are the board's (board_features.h). mag.* stays unclaimed
+       until it has a driver (#57). */
     P_PORT("gps.port", HELM_GPS_DEFAULT_PORT, PARAM_FLAG_REBOOT),
     P_ENUM("gps.protocol", 0U, "0=NMEA", PARAM_FLAG_REBOOT), /* GPS_PROTOCOL_NMEA (gps.h) */
     P_ENUM("gps.source", HELM_GPS_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
@@ -89,38 +80,11 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
 
     /* Receiver and telemetry ports (#55) default to where they're wired, so a
        fresh board claims the right ports. Nothing reads these yet (#103). */
-#if defined(STM32H7) /* matek_h743 */
-#define HELM_INPUT_DEFAULT_PORT 4U         /* Port E, UART6 -- SBUS today (#8) */
-#define HELM_TELEMETRY_DEFAULT_PORT 5U     /* Port F, UART7 -- S.Port today (#18) */
-#define HELM_TELEMETRY_DEFAULT_PROTOCOL 0U /* S.Port, the only one */
-#elif defined(STM32F1)                            /* afroflight32 */
-#define HELM_INPUT_DEFAULT_PORT 0U                /* Port A, USART2 -- SBUS today (#52's audit) */
-#define HELM_TELEMETRY_DEFAULT_PORT PARAM_PORT_UNSET /* no S.Port UART on this board
-                                                          (HELM_HAS_SPORT_UART 0) */
-#define HELM_TELEMETRY_DEFAULT_PROTOCOL 0U
-#else /* nexus_xr: onboard ELRS receiver (UART5), `source = onboard`, no port */
-#define HELM_INPUT_DEFAULT_PORT PARAM_PORT_UNSET
-#define HELM_TELEMETRY_DEFAULT_PORT PARAM_PORT_UNSET
-#define HELM_TELEMETRY_DEFAULT_PROTOCOL 0U
-#endif
-
-#if defined(STM32F7) /* nexus_xr -- see the #define block above */
-#define HELM_INPUT_DEFAULT_SOURCE PARAM_PORT_SOURCE_ONBOARD
-#else /* matek_h743/afroflight32 -- both wired directly, no onboard/bridge case for RX today */
-#define HELM_INPUT_DEFAULT_SOURCE PARAM_PORT_SOURCE_DIRECT
-#endif
-
-#if defined(STM32H7) /* matek_h743 -- the only board with a real S.Port UART today */
-#define HELM_TELEMETRY_DEFAULT_SOURCE PARAM_PORT_SOURCE_DIRECT
-#else
-#define HELM_TELEMETRY_DEFAULT_SOURCE PARAM_PORT_SOURCE_NONE
-#endif
-
     P_PORT("input.port", HELM_INPUT_DEFAULT_PORT, PARAM_FLAG_REBOOT),
     P_ENUM("input.protocol", HELM_RX_DEFAULT_PROTOCOL_CRSF ? 1U : 0U, CHOICES_INPUT_PROTOCOL, PARAM_FLAG_REBOOT), /* successor of input_mode (#55) */
     P_ENUM("input.source", HELM_INPUT_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
     P_PORT("telemetry.port", HELM_TELEMETRY_DEFAULT_PORT, PARAM_FLAG_REBOOT),
-    P_ENUM("telemetry.protocol", HELM_TELEMETRY_DEFAULT_PROTOCOL, "0=S.Port", PARAM_FLAG_REBOOT),
+    P_ENUM("telemetry.protocol", 0U, "0=S.Port", PARAM_FLAG_REBOOT),
     P_ENUM("telemetry.source", HELM_TELEMETRY_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
 
     /* Trim per output (#39), for HELM_PARAMS_MAX_OUTPUT_SLOTS on every board.

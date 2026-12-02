@@ -27,15 +27,7 @@
 #endif
 #endif
 
-#if defined(STM32H7)
-#include "stm32h7xx_hal.h"
-#elif defined(STM32F7)
-#include "stm32f7xx_hal.h"
-#elif defined(STM32F1)
-#include "stm32f1xx_hal.h"
-#else
-#error "Unknown MCU family -- add its HAL include here for this board."
-#endif
+#include "board_hal.h"
 
 /* `status`: board name, uptime and why it last restarted (#101). */
 static void cmd_status(const char *args) {

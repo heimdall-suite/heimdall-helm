@@ -121,6 +121,6 @@ with the user before treating them as settled.
 
 Toolchain, multi-target structure and the module architecture are done —
 don't re-litigate them, and don't add a board without following the
-`boards/<target>/` pattern (and #105: some board facts still live in
-shared files). Still open, and to confirm with the user before building:
+`boards/<target>/` pattern: board facts live there, never as
+`#if defined(STM32...)` in shared code (#105). Still open, and to confirm with the user before building:
 the control law (#50), attitude estimation (#49) and logging (#43).

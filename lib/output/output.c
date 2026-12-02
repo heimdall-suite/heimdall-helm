@@ -50,9 +50,8 @@ _Static_assert(OUTPUT_FS_HOLD == PARAM_FS_HOLD && OUTPUT_FS_NO_PULSE == PARAM_FS
                "output.c's failsafe encoding must match params.h's PARAM_FS_*");
 #endif
 
-/* Per-output board facts. Nothing outside this file needs them. */
+/* Per-output defaults. Nothing outside this file needs them. */
 typedef struct {
-    const char *name;
     /* Source without a settings store; params.c's default matches it. */
     uint8_t defaultSrc;
 
@@ -72,93 +71,30 @@ typedef struct {
     bool reversed;
 } OutputSlotConfig;
 
-/* Default source per output, matching params.c: slot 1 is Pitch, the rest
-   pass through their own channel number. Slot 0's reverse and 1550 center
-   are an old bench fixture with no effect: passthrough ignores trim
-   (#106). Per chip family until board facts move to boards/ (#105). */
-/* Names are the silkscreen labels. matek_h743's S1/S2 and S11/S12 aren't
-   driven by Helm. */
-#if defined(STM32H7)
-static const OutputSlotConfig slotConfigs[HELM_SERVO_COUNT] = {
-    {.name = "S3",
-     .defaultSrc = 1U, /* CH1 */
+/* Defaults per output, the same on every board and matching params.c:
+   slot 1 is Pitch, the rest pass through their own channel number. Slot
+   0's reverse and 1550 center are an old bench fixture with no effect:
+   passthrough ignores trim (#106). */
+#define OUTPUT_SLOT_DEFAULT(src)                                                                         {.defaultSrc = (src),                                                                                 .outputMin = OUTPUT_SERVO_MIN_US,                                                                    .outputCenter = OUTPUT_SERVO_CENTER_US,                                                              .outputMax = OUTPUT_SERVO_MAX_US}
+static const OutputSlotConfig slotConfigs[] = {
+    {.defaultSrc = 1U, /* CH1 */
      .outputMin = OUTPUT_SERVO_MIN_US,
      .outputCenter = 1550,
      .outputMax = OUTPUT_SERVO_MAX_US,
      .reversed = true},
-    {.name = "S4",
-     .defaultSrc = OUTPUT_SRC_PITCH,
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "S5",
-     .defaultSrc = 3U, /* CH3 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "S6",
-     .defaultSrc = 4U, /* CH4 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "S7",
-     .defaultSrc = 5U, /* CH5 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "S8",
-     .defaultSrc = 6U, /* CH6 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "S9",
-     .defaultSrc = 7U, /* CH7 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "S10",
-     .defaultSrc = 8U, /* CH8 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
+    OUTPUT_SLOT_DEFAULT(OUTPUT_SRC_PITCH),
+    OUTPUT_SLOT_DEFAULT(3U),
+    OUTPUT_SLOT_DEFAULT(4U),
+    OUTPUT_SLOT_DEFAULT(5U),
+    OUTPUT_SLOT_DEFAULT(6U),
+    OUTPUT_SLOT_DEFAULT(7U),
+    OUTPUT_SLOT_DEFAULT(8U),
 };
-#elif defined(STM32F1)
-static const OutputSlotConfig slotConfigs[HELM_SERVO_COUNT] = {
-    {.name = "OUT1",
-     .defaultSrc = 1U, /* CH1 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = 1550,
-     .outputMax = OUTPUT_SERVO_MAX_US,
-     .reversed = true},
-    {.name = "OUT2",
-     .defaultSrc = OUTPUT_SRC_PITCH,
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "OUT3",
-     .defaultSrc = 3U, /* CH3 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "OUT4",
-     .defaultSrc = 4U, /* CH4 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "OUT5",
-     .defaultSrc = 5U, /* CH5 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-    {.name = "OUT6",
-     .defaultSrc = 6U, /* CH6 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = OUTPUT_SERVO_CENTER_US,
-     .outputMax = OUTPUT_SERVO_MAX_US},
-};
-#else
-#error "output.c needs a slotConfigs[] table for this chip family -- see matek_h743/afroflight32's own for the shape"
-#endif
+_Static_assert(HELM_SERVO_COUNT <= sizeof(slotConfigs) / sizeof(slotConfigs[0]),
+               "add defaults to slotConfigs[] for a board with more outputs");
+
+/* Silkscreen labels, from the board (board_features.h). */
+static const char *const slotNames[] = HELM_OUTPUT_NAMES;
 
 /* Trim and failsafe per output, from the settings (#39, #66). Re-read
    every pass, so a change from the CLI or the radio applies at once. Not
@@ -453,7 +389,7 @@ bool output_slot_info(uint8_t slot, OutputSlotInfo *out) {
         return false;
     }
     uint8_t const src = slotSrc[slot];
-    out->label = slotConfigs[slot].name;
+    out->label = slotNames[slot];
     out->isPassthrough = src_is_channel(src);
     out->channelIndex = out->isPassthrough ? (uint8_t)(src - OUTPUT_SRC_CHANNEL_FIRST) : 0U;
     out->function = out->isPassthrough ? NULL : (src == OUTPUT_SRC_PITCH ? "pitch" : "off");
