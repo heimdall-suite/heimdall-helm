@@ -21,12 +21,7 @@
 
 #define IMU_RAD_PER_DEG 0.017453293f
 
-/* 20ms period: comfortably slower than any of this project's real onboard
-   IMU's own output data rate (icm42688p.c/mpu6500.c both configure
-   ~1kHz ODR), matching the reasoning every other stage's stub period
-   uses (see rx.c's own comment) -- module-architecture.md's priority
-   tiers still aren't decided, so this is a placeholder value, not one
-   picked against a designed control-loop rate yet. */
+/* 50 Hz. The chips run at 1 kHz. Not tuned to a control law yet (#50). */
 #define IMU_TASK_PERIOD_MS 20
 
 /* A live chip's noise changes the last bits of every sample. This many
@@ -350,10 +345,7 @@ void imu_get_bias(float bias_dps[3]) {
 static void imu_task(void *arg) {
     (void)arg;
 
-    /* Registers from this task's own context, not imu_start() -- see
-       supervisor_register()'s header comment: concurrent module tasks
-       registering after the scheduler starts is exactly the race its
-       critical section protects against. */
+    /* Registers from its own task, as every module does. */
     /* Static here and below: afroflight32's task has 384 bytes of stack,
        and the I2C read alone needs about 200 of them. */
     static ImuSample fallback;
@@ -361,8 +353,8 @@ static void imu_task(void *arg) {
     SupervisorHandle handle = supervisor_register("imu", imu_queue, &fallback, sizeof(fallback),
                                                    pdMS_TO_TICKS(IMU_TASK_PERIOD_MS * 3));
 
-    /* Bring-up against whichever chip file this board's env selected (see
-       imu_chip.h), tried again below while reads keep failing (#98). */
+    /* Start the chip (imu_chip.h); again below while reads keep failing
+       (#98). */
     static bool chipReady;
     static uint8_t failures;
     chipReady = imu_chip_init();
@@ -393,8 +385,7 @@ static void imu_task(void *arg) {
             sample.calibrated = axes.calibrated;
             sample.status = SENSOR_STATUS_OK;
         } else {
-            /* Either init never succeeded, or this tick's read failed --
-               never publish a stale/zeroed sample dressed up as OK. */
+            /* Never an old or zeroed sample marked OK. */
             sample.status = SENSOR_STATUS_FAILED;
         }
 
@@ -407,9 +398,7 @@ void imu_start(void) {
     load_calibration();
     imu_queue = xQueueCreate(1, sizeof(ImuSample));
 
-    /* Seed the queue before anything downstream can peek it -- a
-       length-1 overwrite queue only holds a valid value once something
-       has actually written to it once. */
+    /* Seed the queue before anything reads it. */
     ImuSample initial = {0};
     initial.status = SENSOR_STATUS_FAILED;
     xQueueOverwrite(imu_queue, &initial);
