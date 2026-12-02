@@ -39,6 +39,16 @@
 #define HELM_HAS_SPORT_UART 0
 #define HELM_HAS_GPS_UART_TRANSPORT 0
 #define HELM_SERVO_COUNT 0
+#define HELM_OUTPUT_NAMES {""}
+
+/* Default ports (#54-#56), so a fresh board claims what is wired. Values
+   are params.h's port index (A=0) and PARAM_PORT_SOURCE_*. */
+#define HELM_GPS_DEFAULT_PORT PARAM_PORT_UNSET
+#define HELM_GPS_DEFAULT_SOURCE PARAM_PORT_SOURCE_NONE
+#define HELM_INPUT_DEFAULT_PORT PARAM_PORT_UNSET /* the onboard ELRS receiver, UART5 */
+#define HELM_INPUT_DEFAULT_SOURCE PARAM_PORT_SOURCE_ONBOARD
+#define HELM_TELEMETRY_DEFAULT_PORT PARAM_PORT_UNSET
+#define HELM_TELEMETRY_DEFAULT_SOURCE PARAM_PORT_SOURCE_NONE
 
 /* Bench-only Test function (#79). Only [env:matek_h743_test] turns it on. */
 #ifndef HELM_FEATURE_TEST_FUNCTION

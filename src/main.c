@@ -11,15 +11,7 @@
 #include "supervisor.h"
 #include "telemetry.h"
 
-#if defined(STM32H7)
-#include "stm32h7xx_hal.h"
-#elif defined(STM32F7)
-#include "stm32f7xx_hal.h"
-#elif defined(STM32F1)
-#include "stm32f1xx_hal.h"
-#else
-#error "Unknown MCU family -- add its HAL include here for this board."
-#endif
+#include "board_hal.h"
 
 #if HELM_HAS_ROM_BOOTLOADER_JUMP
 #include "bootloader.h"
@@ -91,12 +83,6 @@ int main(void) {
     // Must come before HAL_Init()/board_init() touch any clock or
     // peripheral: the ROM bootloader expects reset state.
     bootloader_jump_if_requested();
-#endif
-
-#if defined(STM32F1)
-    // After the serial bootloader's "Go" (not a reset), VTOR still points
-    // at the bootloader's vector table, so the first interrupt would hang.
-    SCB->VTOR = FLASH_BASE;
 #endif
 
     HAL_Init();

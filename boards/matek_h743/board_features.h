@@ -65,8 +65,20 @@
    gps.port/gps.source at run time. Gates lib/sensors/gps.c. */
 #define HELM_HAS_GPS_UART_TRANSPORT 1
 
-/* S3-S10, from aoa-boat-controller's pin headers; S3 bench-confirmed. */
+/* S3-S10, from aoa-boat-controller's pin headers; S3 bench-confirmed.
+   Pins and timers: board_servo.h. S1/S2 and S11/S12 aren't driven. */
 #define HELM_SERVO_COUNT 8
+/* Silkscreen labels, in output order. */
+#define HELM_OUTPUT_NAMES {"S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"}
+
+/* Default ports (#54-#56), so a fresh board claims what is wired. Values
+   are params.h's port index (A=0) and PARAM_PORT_SOURCE_*. */
+#define HELM_GPS_DEFAULT_PORT 2U /* C, UART3; B also works (#56) */
+#define HELM_GPS_DEFAULT_SOURCE PARAM_PORT_SOURCE_DIRECT
+#define HELM_INPUT_DEFAULT_PORT 4U /* E, UART6: SBUS (#8) */
+#define HELM_INPUT_DEFAULT_SOURCE PARAM_PORT_SOURCE_DIRECT
+#define HELM_TELEMETRY_DEFAULT_PORT 5U /* F, UART7: S.Port (#18) */
+#define HELM_TELEMETRY_DEFAULT_SOURCE PARAM_PORT_SOURCE_DIRECT
 
 /* Bench-only Test function (#79). Only [env:matek_h743_test] turns it on. */
 #ifndef HELM_FEATURE_TEST_FUNCTION
