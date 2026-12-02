@@ -52,7 +52,7 @@ uint8_t gps_get_sentence_counts(GpsSentenceCount *out, uint8_t max, uint32_t *ot
 /* The last GPS_MAX_TEXTS different $..TXT texts, oldest first. Modules
    name their make, hardware and firmware this way, mostly at power-on.
    Returns the number written; each is cut to GPS_TEXT_LEN - 1 chars. */
-#define GPS_MAX_TEXTS 4
+#define GPS_MAX_TEXTS 12 /* a u-blox power-on banner is about ten lines */
 #define GPS_TEXT_LEN 48
 uint8_t gps_get_texts(char out[][GPS_TEXT_LEN], uint8_t max);
 

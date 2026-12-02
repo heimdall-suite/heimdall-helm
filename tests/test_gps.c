@@ -237,13 +237,20 @@ static void test_sentence_stats(void) {
     uint8_t t = gps_get_texts(texts, GPS_MAX_TEXTS);
     check("two different texts kept, a repeat ignored", t == 2 && strcmp(texts[0], "u-blox AG - www.u-blox.com") == 0 &&
                                                           strcmp(texts[1], "HW UBX-M8030 00080000") == 0);
-    run(sentence("GNTXT,01,01,02,ROM CORE 3.01 (107888)"), 1);
-    run(sentence("GNTXT,01,01,02,FWVER=SPG 3.01"), 1);
+    /* Enough further texts to push the first one out. */
+    for (int i = 0; i < GPS_MAX_TEXTS - 2; i++) {
+        char body[48];
+        snprintf(body, sizeof(body), "GNTXT,01,01,02,line %d", i);
+        run(sentence(body), 1);
+    }
     run(sentence("GNTXT,01,01,02,PROTVER=18.00 and a text far longer than the forty-seven characters kept"), 1);
     t = gps_get_texts(texts, GPS_MAX_TEXTS);
-    check("only the last four kept, oldest first", t == 4 && strcmp(texts[0], "HW UBX-M8030 00080000") == 0);
-    check("a long text cut to 47 characters", strlen(texts[3]) == GPS_TEXT_LEN - 1 &&
-                                                   strncmp(texts[3], "PROTVER=18.00", 13) == 0);
+    check("only the last GPS_MAX_TEXTS kept, oldest first",
+          t == GPS_MAX_TEXTS && strcmp(texts[0], "HW UBX-M8030 00080000") == 0);
+    check("a long text cut to 47 characters", strlen(texts[t - 1]) == GPS_TEXT_LEN - 1 &&
+                                                   strncmp(texts[t - 1], "PROTVER=18.00", 13) == 0);
+    check("a copy can be smaller than the list", gps_get_texts(texts, 3) == 3 &&
+                                                     strcmp(texts[0], "HW UBX-M8030 00080000") == 0);
 }
 
 int main(void) {
