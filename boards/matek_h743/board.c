@@ -937,7 +937,41 @@ void USART3_IRQHandler(void) {
     }
 }
 
+/* Reset flags (#101). Read once, then cleared, so the next restart shows
+   only its own cause. bootloader_jump_if_requested() reads SFTRSTF before
+   this runs. More than one flag is set on most resets (the pin flag
+   nearly always), so the most specific one is reported. */
+static uint32_t resetFlags;
+
+static void capture_reset_flags(void) {
+    resetFlags = RCC->RSR;
+    RCC->RSR |= RCC_RSR_RMVF;
+}
+
+uint32_t board_reset_flags(void) {
+    return resetFlags;
+}
+
+const char *board_reset_cause(void) {
+    static const struct {
+        uint32_t flag;
+        const char *name;
+    } kCauses[] = {
+        {RCC_RSR_IWDG1RSTF, "watchdog"},     {RCC_RSR_WWDG1RSTF, "window watchdog"},
+        {RCC_RSR_LPWRRSTF, "low power"},     {RCC_RSR_SFTRSTF, "software"},
+        {RCC_RSR_PORRSTF, "power-on"},       {RCC_RSR_BORRSTF, "brownout"},
+        {RCC_RSR_PINRSTF, "reset pin"},
+    };
+    for (size_t i = 0; i < sizeof(kCauses) / sizeof(kCauses[0]); i++) {
+        if ((resetFlags & kCauses[i].flag) != 0U) {
+            return kCauses[i].name;
+        }
+    }
+    return "unknown";
+}
+
 void board_init(void) {
+    capture_reset_flags();
     system_clock_config();
     led_init();
 }

@@ -99,7 +99,7 @@ Open either in any serial terminal once connected.
 | Command | Does |
 |---|---|
 | `help` | Lists every registered command and its help text (built in, registered by `shell_init()`) |
-| `status` | Prints the board name and uptime |
+| `status` | Prints the board name, uptime and why it last restarted (`watchdog`, `software`, `power-on`, `brownout`, `reset pin`, ...; #101), with the raw reset flags |
 | `dfu` | Only on boards with `HELM_HAS_ROM_BOOTLOADER_JUMP` set (`matek_h743`, `afroflight32`) — reboots into the chip's ROM bootloader (USB DFU on matek_h743, plain UART/AN3155 on afroflight32), ready for `pio run -t upload` with no manual BOOT0-strap needed |
 | `reboot` | Plain system reset ([#69](https://github.com/heimdall-suite/heimdall-helm/issues/69)). Applies params marked reboot-only (`servo_rate`, `input.*`, `gps.*`, ...) — `param set` prints `(takes effect after reboot)` for those. The USB port disappears during the reset; reconnect afterwards |
 | `imu calibrate` | Measures gyro bias and level and saves them (#75). The boat must be still and level; takes about 2 s and says why if it refuses. See [sensors.md](architecture/sensors.md#imu-axes-and-calibration) |
@@ -138,7 +138,7 @@ bumping `proto`.
 **`cfg info`** → one line:
 
 ```json
-{"t":"info","proto":1,"board":"matek_h743","fw":"3a61cd7","servos":8,"uart":"abcdefg","i2c":"hi",
+{"t":"info","proto":1,"board":"matek_h743","fw":"3a61cd7","reset":"software","servos":8,"uart":"abcdefg","i2c":"hi",
  "slots":[{"i":0,"label":"S3","src":"ch1"},{"i":1,"label":"S4","src":"pitch"}, ...]}
 ```
 

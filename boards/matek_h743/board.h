@@ -14,6 +14,12 @@
    hardware. */
 void board_init(void);
 
+/* Why the chip last restarted, read and cleared in board_init() (#101):
+   "watchdog", "software", "power-on", "brownout", "reset pin", ...
+   board_reset_flags() is the raw register value, for diagnostics. */
+const char *board_reset_cause(void);
+uint32_t board_reset_flags(void);
+
 /* Toggles the onboard "CAL" LED (PE3) -- pin/polarity ported from this
    project's sibling aoa-boat-controller (include/pins_h743.h: PIN_CAL_LED
    PE3, active-low, confirmed against this unit's live Betaflight
