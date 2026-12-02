@@ -22,7 +22,7 @@
 #define MPU_RA_WHO_AM_I 0x75
 #define MPU_RA_ACCEL_XOUT_H 0x3B
 
-/* 0x3B-0x48 in one burst: accel (6), temperature (2, unused), gyro (6),
+/* 0x3B-0x48 in one burst: accel (6), temperature (2), gyro (6),
    high byte first. */
 #define BURST_LEN 14
 
@@ -96,7 +96,11 @@ bool imu_chip_init(void) {
     return true;
 }
 
-bool imu_chip_read(float accel_g[3], float gyro_dps[3]) {
+/* Temperature: raw / 333.87 + 21 deg C (MPU-6500 register map, TEMP_OUT). */
+#define TEMP_LSB_PER_DEGC 333.87f
+#define TEMP_OFFSET_DEGC 21.0f
+
+bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c) {
     uint8_t burst[BURST_LEN];
     if (!board_i2c2_read_regs(MPU6500_ADDR, MPU_RA_ACCEL_XOUT_H, burst, BURST_LEN)) {
         return false;
@@ -104,11 +108,11 @@ bool imu_chip_read(float accel_g[3], float gyro_dps[3]) {
 
     for (uint8_t axis = 0; axis < 3; ++axis) {
         int16_t const rawAccel = combine_big_endian(burst[axis * 2], burst[axis * 2 + 1]);
-        /* Skip the 2 temp bytes at burst[6:7] -- gyro starts at burst[8]. */
         int16_t const rawGyro = combine_big_endian(burst[8 + axis * 2], burst[9 + axis * 2]);
         accel_g[axis] = (float)rawAccel * ACCEL_G_PER_LSB;
         gyro_dps[axis] = (float)rawGyro * GYRO_DPS_PER_LSB;
     }
+    *temp_c = (float)combine_big_endian(burst[6], burst[7]) / TEMP_LSB_PER_DEGC + TEMP_OFFSET_DEGC;
 
     return true;
 }

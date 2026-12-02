@@ -13,10 +13,10 @@
    while reads keep failing (#98). */
 bool imu_chip_init(void);
 
-/* Reads accel (g) and gyro (deg/s) in the chip's own axes; imu.c turns
-   them into boat axes and removes the bias. False on a bus failure or
-   when the chip no longer looks configured: imu.c then reports FAILED,
-   never an old or zeroed sample. */
-bool imu_chip_read(float accel_g[3], float gyro_dps[3]);
+/* Reads accel (g) and gyro (deg/s) in the chip's own axes, and the chip's
+   temperature (deg C); imu.c turns them into boat axes and removes the
+   bias. False on a bus failure or when the chip no longer looks
+   configured: imu.c then reports FAILED, never an old or zeroed sample. */
+bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c);
 
 #endif /* HELM_IMU_CHIP_H */
