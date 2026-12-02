@@ -37,4 +37,30 @@ void gps_get_latest(GpsFix *out);
    without sky view. */
 void gps_get_counters(uint32_t *bytesReceived, uint32_t *validSentences, uint32_t *bytesDropped);
 
+/* For `diag gps`: valid sentences per full ID, talker and type ("GNGGA",
+   "GPGSV"...), so the mix and update rate show. The first
+   GPS_MAX_SENTENCE_IDS IDs seen are counted, in that order; later new IDs
+   only add to `other`. `sinceMs` is the uptime of the first valid
+   sentence. Returns the number of entries written. */
+#define GPS_MAX_SENTENCE_IDS 16
+typedef struct {
+    char id[8];
+    uint32_t count;
+} GpsSentenceCount;
+uint8_t gps_get_sentence_counts(GpsSentenceCount *out, uint8_t max, uint32_t *other, uint32_t *sinceMs);
+
+/* The last GPS_MAX_TEXTS different $..TXT texts, oldest first. Modules
+   name their make, hardware and firmware this way, mostly at power-on.
+   Returns the number written; each is cut to GPS_TEXT_LEN - 1 chars. */
+#define GPS_MAX_TEXTS 12 /* a u-blox power-on banner is about ten lines */
+#define GPS_TEXT_LEN 48
+uint8_t gps_get_texts(char out[][GPS_TEXT_LEN], uint8_t max);
+
+/* `gps setup`: configures a u-blox M9/M10 over UBX CFG-VALSET: GGA and
+   RMC at 10 Hz, every other NMEA sentence off, the sea motion model, and
+   saves it in the module (flash, else battery-backed RAM). First asks the
+   module what it is (MON-VER). Prints each step through `print`; blocks
+   the caller up to a few seconds. Call from one task only (the CLI). */
+bool gps_setup(void (*print)(char const *line));
+
 #endif /* HELM_GPS_H */

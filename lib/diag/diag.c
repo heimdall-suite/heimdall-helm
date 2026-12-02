@@ -254,8 +254,14 @@ static void diag_sport(void) {
 #endif
 
 #if HELM_HAS_GPS_UART_TRANSPORT
-/* `gps`: bytes, valid sentences and dropped bytes (gps.h). */
+/* `gps`: bytes, valid sentences and dropped bytes; then each sentence ID
+   with its count and average rate since the first sentence (GGA's rate is
+   the module's update rate), and the module's last TXT texts (gps.h).
+   Static copies: only the CLI calls this, and they'd crowd its frame. */
 static void diag_gps(void) {
+    static GpsSentenceCount counts[GPS_MAX_SENTENCE_IDS];
+    static char texts[GPS_MAX_TEXTS][GPS_TEXT_LEN];
+
     uint32_t bytesReceived, validSentences, bytesDropped;
     gps_get_counters(&bytesReceived, &validSentences, &bytesDropped);
 
@@ -263,6 +269,29 @@ static void diag_gps(void) {
     snprintf(line, sizeof(line), "gps: bytes=%lu valid_sentences=%lu dropped=%lu\r\n", (unsigned long)bytesReceived,
              (unsigned long)validSentences, (unsigned long)bytesDropped);
     shell_print(line);
+
+    uint32_t other = 0;
+    uint32_t sinceMs = 0;
+    uint8_t const n = gps_get_sentence_counts(counts, GPS_MAX_SENTENCE_IDS, &other, &sinceMs);
+    uint32_t const nowMs = (uint32_t)(xTaskGetTickCount() * portTICK_PERIOD_MS);
+    uint32_t const spanMs = nowMs > sinceMs ? nowMs - sinceMs : 0U;
+    for (uint8_t i = 0; i < n; i++) {
+        /* Tenths of a sentence per second. */
+        uint32_t const rateX10 = spanMs ? (uint32_t)(((uint64_t)counts[i].count * 10000U) / spanMs) : 0U;
+        snprintf(line, sizeof(line), "gps: %-6s count=%lu rate=%lu.%lu/s\r\n", counts[i].id,
+                 (unsigned long)counts[i].count, (unsigned long)(rateX10 / 10U), (unsigned long)(rateX10 % 10U));
+        shell_print(line);
+    }
+    if (other != 0U) {
+        snprintf(line, sizeof(line), "gps: (more IDs) count=%lu\r\n", (unsigned long)other);
+        shell_print(line);
+    }
+
+    uint8_t const t = gps_get_texts(texts, GPS_MAX_TEXTS);
+    for (uint8_t i = 0; i < t; i++) {
+        snprintf(line, sizeof(line), "gps: text \"%s\"\r\n", texts[i]);
+        shell_print(line);
+    }
 }
 #endif
 
