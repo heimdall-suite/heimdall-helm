@@ -66,6 +66,10 @@
    gps.port/gps.source at run time. Gates lib/sensors/gps.c. */
 #define HELM_HAS_GPS_UART_TRANSPORT 1
 
+/* board_ext_i2c_*() drive port H (I2C1), the external I2C bus a GPS
+   module's compass hangs on (#57). Gates `diag i2c`. */
+#define HELM_HAS_EXT_I2C 1
+
 /* S3-S10, from aoa-boat-controller's pin headers; S3 bench-confirmed.
    Pins and timers: board_servo.h. S1/S2 and S11/S12 aren't driven. */
 #define HELM_SERVO_COUNT 8

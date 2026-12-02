@@ -18,7 +18,7 @@
 #include "imu.h"
 #include "baro.h"
 #include "gps.h"
-#if HELM_HAS_CPU_TEMP
+#if HELM_HAS_CPU_TEMP || HELM_HAS_EXT_I2C
 #include "board.h"
 #endif
 
@@ -395,6 +395,32 @@ static void diag_baro(void) {
 }
 #endif
 
+#if HELM_HAS_EXT_I2C
+/* `i2c`: which 7-bit addresses answer on the external I2C bus
+   (matek_h743: port H).
+   For identifying a module (a GPS's compass) before a driver claims it
+   (#57). Each empty address costs one timeout at most, a few ms. */
+static void diag_i2c(void) {
+    board_ext_i2c_init();
+
+    char line[72];
+    unsigned found = 0;
+    for (uint8_t addr = 0x08; addr <= 0x77; addr++) {
+        if (board_ext_i2c_probe(addr)) {
+            /* Register 0x00 is many chips' ID (IST8310: 0x10). */
+            uint8_t reg0 = 0;
+            bool const read = board_ext_i2c_read_regs(addr, 0x00, &reg0, 1);
+            snprintf(line, sizeof(line), "i2c ext: 0x%02X answers, reg 0x00 = %s0x%02X\r\n", addr,
+                     read ? "" : "(read failed) ", reg0);
+            shell_print(line);
+            found++;
+        }
+    }
+    snprintf(line, sizeof(line), "i2c ext: %u device(s)\r\n", found);
+    shell_print(line);
+}
+#endif
+
 void diag_dispatch(const char *args) {
     if (strcmp(args, "pipeline") == 0) {
         diag_pipeline();
@@ -430,6 +456,10 @@ void diag_dispatch(const char *args) {
     } else if (strcmp(args, "gps") == 0) {
         diag_gps();
 #endif
+#if HELM_HAS_EXT_I2C
+    } else if (strcmp(args, "i2c") == 0) {
+        diag_i2c();
+#endif
     } else {
         shell_print("usage: diag <subcommand> -- available: pipeline, rx, mapping, control, frame, wedge, telemetry, temp"
 #if HELM_HAS_SPORT_UART
@@ -443,6 +473,9 @@ void diag_dispatch(const char *args) {
 #endif
 #if HELM_HAS_GPS_UART_TRANSPORT
                     ", gps"
+#endif
+#if HELM_HAS_EXT_I2C
+                    ", i2c"
 #endif
                     "\r\n");
     }

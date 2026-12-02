@@ -61,6 +61,9 @@
 /* No GPS UART (#46). Port A, the only UART, is the receiver's. */
 #define HELM_HAS_GPS_UART_TRANSPORT 0
 
+/* No external I2C bus driver; port B carries the onboard IMU and baro. */
+#define HELM_HAS_EXT_I2C 0
+
 /* OUT1-6, from aoa-boat-controller's pin headers. Pins and timers:
    board_servo.h. */
 #define HELM_SERVO_COUNT 6

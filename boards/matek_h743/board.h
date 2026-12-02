@@ -112,15 +112,27 @@ bool board_imu_spi_write_reg(uint8_t reg, uint8_t value);
 bool board_imu_spi_read_regs(uint8_t startReg, uint8_t *buf, uint8_t len);
 
 /* I2C2: SCL PB10, SDA PB11 (#23; ArduPilot, Betaflight and
-   aoa-boat-controller agree). The DPS310 baro is on it. The external
-   compass connector is I2C1 (PB6/PB7), which nothing uses yet. Init may
-   be called more than once. */
+   aoa-boat-controller agree). The DPS310 baro is on it. Init may be
+   called more than once. */
 void board_i2c2_init(void);
 
 /* False on NACK, bus error or arbitration loss. No timeout: a stuck
    bus blocks the caller. */
 bool board_i2c2_write_reg(uint8_t devAddr, uint8_t reg, uint8_t value);
 bool board_i2c2_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t len);
+
+/* External I2C: I2C1 on port H, SCL PB6, SDA PB7, silk `CL1 DA1`
+   (ArduPilot and INAV put the external compass here). External
+   modules, so every transfer has a timeout: a missing or stuck module
+   returns false instead of blocking (#98). Init may be called more
+   than once. */
+void board_ext_i2c_init(void);
+
+/* True if a device answers (ACKs) at this 7-bit address. */
+bool board_ext_i2c_probe(uint8_t devAddr);
+
+bool board_ext_i2c_write_reg(uint8_t devAddr, uint8_t reg, uint8_t value);
+bool board_ext_i2c_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t len);
 
 /* Battery voltage and current (#24): ADC1, PC0 (VBAT) and PC1 (CURR),
    from the power board; ArduPilot and Betaflight agree. Raw 12-bit
