@@ -1,4 +1,5 @@
 #include "board.h"
+#include "board_features.h"
 #include "stm32h7xx_hal.h"
 #include "stm32h7xx_ll_usart.h"
 #include <stdbool.h>
@@ -573,9 +574,12 @@ bool board_i2c2_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t le
 static I2C_HandleTypeDef extI2c;
 static bool extI2cInitialized = false;
 
-void board_ext_i2c_init(void) {
+bool board_ext_i2c_init(uint8_t portIndex) {
+    if (portIndex != HELM_EXT_I2C_PORT) {
+        return false;
+    }
     if (extI2cInitialized) {
-        return;
+        return true;
     }
 
     __HAL_RCC_GPIOB_CLK_ENABLE();
@@ -603,6 +607,7 @@ void board_ext_i2c_init(void) {
     }
 
     extI2cInitialized = true;
+    return true;
 }
 
 bool board_ext_i2c_probe(uint8_t devAddr) {

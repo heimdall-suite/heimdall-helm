@@ -124,9 +124,12 @@ bool board_i2c2_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t le
 /* External I2C: I2C1 on port H, SCL PB6, SDA PB7, silk `CL1 DA1`
    (ArduPilot and INAV put the external compass here). External
    modules, so every transfer has a timeout: a missing or stuck module
-   returns false instead of blocking (#98). Init may be called more
-   than once. */
-void board_ext_i2c_init(void);
+   returns false instead of blocking (#98).
+
+   Init sets up the bus behind port `portIndex` (A=0): false if that
+   port has no external I2C (only H, HELM_EXT_I2C_PORT). May be called
+   more than once. */
+bool board_ext_i2c_init(uint8_t portIndex);
 
 /* True if a device answers (ACKs) at this 7-bit address. */
 bool board_ext_i2c_probe(uint8_t devAddr);

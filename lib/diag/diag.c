@@ -18,8 +18,12 @@
 #include "imu.h"
 #include "baro.h"
 #include "gps.h"
-#if HELM_HAS_CPU_TEMP || HELM_HAS_EXT_I2C
+#if HELM_HAS_CPU_TEMP
 #include "board.h"
+#endif
+#if HELM_HAS_EXT_I2C
+#include <math.h>
+#include "mag.h"
 #endif
 
 /* `pipeline`: the pulses the servo stage wrote, one per output
@@ -396,27 +400,54 @@ static void diag_baro(void) {
 #endif
 
 #if HELM_HAS_EXT_I2C
-/* `i2c`: which 7-bit addresses answer on the external I2C bus
-   (matek_h743: port H).
-   For identifying a module (a GPS's compass) before a driver claims it
-   (#57). Each empty address costs one timeout at most, a few ms. */
-static void diag_i2c(void) {
-    board_ext_i2c_init();
+/* `i2c`: which 7-bit addresses answer on mag.port's I2C bus
+   (matek_h743: port H), each with its register 0x00, many chips' ID
+   (IST8310: 0x10). For identifying a module before a driver claims it
+   (#57). Takes turns on the bus with the mag task. */
+__attribute__((noinline)) static void diag_i2c(void) {
+    static uint8_t addrs[16];
+    static uint8_t reg0[16];
+    bool portOk = false;
+    uint8_t const n = mag_scan_bus(addrs, reg0, (uint8_t)sizeof(addrs), &portOk);
 
     char line[72];
-    unsigned found = 0;
-    for (uint8_t addr = 0x08; addr <= 0x77; addr++) {
-        if (board_ext_i2c_probe(addr)) {
-            /* Register 0x00 is many chips' ID (IST8310: 0x10). */
-            uint8_t reg0 = 0;
-            bool const read = board_ext_i2c_read_regs(addr, 0x00, &reg0, 1);
-            snprintf(line, sizeof(line), "i2c ext: 0x%02X answers, reg 0x00 = %s0x%02X\r\n", addr,
-                     read ? "" : "(read failed) ", reg0);
-            shell_print(line);
-            found++;
-        }
+    if (!portOk) {
+        shell_print("i2c ext: mag.port has no external I2C on this board\r\n");
+        return;
     }
-    snprintf(line, sizeof(line), "i2c ext: %u device(s)\r\n", found);
+    for (uint8_t i = 0; i < n; i++) {
+        snprintf(line, sizeof(line), "i2c ext: 0x%02X answers, reg 0x00 = 0x%02X\r\n", addrs[i], reg0[i]);
+        shell_print(line);
+    }
+    snprintf(line, sizeof(line), "i2c ext: %u device(s)\r\n", n);
+    shell_print(line);
+}
+
+/* `mag`: the compass field in uT, chip axes, and its total, which is
+   the Earth's field when nothing magnetic is near (about 50 uT in
+   Scandinavia). Then the driver's counters. Static buffers: CLI task
+   only, and kept out of diag_dispatch's frame. */
+__attribute__((noinline)) static void diag_mag(void) {
+    MagSample sample;
+    MagCounters c;
+    mag_get_latest(&sample);
+    mag_get_counters(&c);
+
+    float const total = sqrtf(sample.field_ut[0] * sample.field_ut[0] + sample.field_ut[1] * sample.field_ut[1] +
+                              sample.field_ut[2] * sample.field_ut[2]);
+    static char x[16], y[16], z[16], t[16];
+    format_fixed(x, sizeof(x), sample.field_ut[0], false);
+    format_fixed(y, sizeof(y), sample.field_ut[1], false);
+    format_fixed(z, sizeof(z), sample.field_ut[2], false);
+    format_fixed(t, sizeof(t), total, false);
+
+    static char line[112];
+    snprintf(line, sizeof(line), "mag: status=%-6s x_ut=%s y_ut=%s z_ut=%s total_ut=%s\r\n",
+             sensor_status_name(sample.status), x, y, z, t);
+    shell_print(line);
+    snprintf(line, sizeof(line), "mag: bound=%s addr=0x%02X reads_ok=%lu misses=%lu found=%lu\r\n",
+             c.bound ? "yes" : "no", c.addr, (unsigned long)c.reads_ok, (unsigned long)c.misses,
+             (unsigned long)c.found);
     shell_print(line);
 }
 #endif
@@ -459,6 +490,8 @@ void diag_dispatch(const char *args) {
 #if HELM_HAS_EXT_I2C
     } else if (strcmp(args, "i2c") == 0) {
         diag_i2c();
+    } else if (strcmp(args, "mag") == 0) {
+        diag_mag();
 #endif
     } else {
         shell_print("usage: diag <subcommand> -- available: pipeline, rx, mapping, control, frame, wedge, telemetry, temp"
@@ -475,7 +508,7 @@ void diag_dispatch(const char *args) {
                     ", gps"
 #endif
 #if HELM_HAS_EXT_I2C
-                    ", i2c"
+                    ", i2c, mag"
 #endif
                     "\r\n");
     }

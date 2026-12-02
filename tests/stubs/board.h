@@ -26,4 +26,9 @@ uint8_t board_gps_uart_read_byte(void);
 uint32_t board_gps_uart_dropped(void);
 bool board_gps_uart_write(uint8_t const *data, uint16_t len);
 
+bool board_ext_i2c_init(uint8_t portIndex);
+bool board_ext_i2c_probe(uint8_t devAddr);
+bool board_ext_i2c_write_reg(uint8_t devAddr, uint8_t reg, uint8_t value);
+bool board_ext_i2c_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t len);
+
 #endif

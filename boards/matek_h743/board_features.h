@@ -11,7 +11,7 @@
    axes (#75). The chip sits upside down on the PCB. */
 #define HELM_IMU_CHIP_TO_BOARD {{-1.0f, 0.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}
 #define HELM_HAS_BARO 1  /* DPS310, I2C2 */
-#define HELM_HAS_MAG 0   /* none onboard; an external one goes on port H (#48) */
+#define HELM_HAS_MAG 0   /* none onboard; an external one is mag.* on port H (#57) */
 #define HELM_HAS_BLACKBOX_STORAGE 0 /* no logging storage driver yet (#44) */
 #define HELM_HAS_BATTERY_SENSE 1 /* power board, ADC1: PC0 voltage, PC1 current (#24) */
 #define HELM_HAS_CPU_TEMP 1 /* the H743's own sensor, ADC3, factory-calibrated */
@@ -67,8 +67,10 @@
 #define HELM_HAS_GPS_UART_TRANSPORT 1
 
 /* board_ext_i2c_*() drive port H (I2C1), the external I2C bus a GPS
-   module's compass hangs on (#57). Gates `diag i2c`. */
+   module's compass hangs on (#57). Gates lib/sensors/mag.c and
+   `diag i2c`. */
 #define HELM_HAS_EXT_I2C 1
+#define HELM_EXT_I2C_PORT 7U /* H */
 
 /* S3-S10, from aoa-boat-controller's pin headers; S3 bench-confirmed.
    Pins and timers: board_servo.h. S1/S2 and S11/S12 aren't driven. */
@@ -80,6 +82,8 @@
    are params.h's port index (A=0) and PARAM_PORT_SOURCE_*. */
 #define HELM_GPS_DEFAULT_PORT 2U /* C, UART3; B also works (#56) */
 #define HELM_GPS_DEFAULT_SOURCE PARAM_PORT_SOURCE_DIRECT
+#define HELM_MAG_DEFAULT_PORT HELM_EXT_I2C_PORT /* the M9N's IST8310 (#57) */
+#define HELM_MAG_DEFAULT_SOURCE PARAM_PORT_SOURCE_DIRECT
 #define HELM_INPUT_DEFAULT_PORT 4U /* E, UART6: SBUS (#8) */
 #define HELM_INPUT_DEFAULT_SOURCE PARAM_PORT_SOURCE_DIRECT
 #define HELM_TELEMETRY_DEFAULT_PORT 5U /* F, UART7: S.Port (#18) */
@@ -90,7 +94,7 @@
 #define HELM_FEATURE_TEST_FUNCTION 0
 #endif
 
-/* Size of the supervisor's module table (#80): 9 register today. Too small stops the
+/* Size of the supervisor's module table (#80): 10 register today. Too small stops the
    board at boot (supervisor_register()). */
 #define HELM_SUPERVISOR_MAX_MODULES 12
 
