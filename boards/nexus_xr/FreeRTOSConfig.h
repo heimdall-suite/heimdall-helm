@@ -1,17 +1,13 @@
 #ifndef FREERTOS_CONFIG_H
 #define FREERTOS_CONFIG_H
 
-/* Placeholder only -- board.c #errors before this matters. STM32F722 is
-   Cortex-M7 with a single-precision-only FPU (fpv5-sp-d16, unlike the
-   H743's double-precision fpv5-d16) -- platformio.ini's per-env FPU flags
-   need to reflect that once this target is real, not copy the H743's. */
-
+/* configCPU_CLOCK_HZ must match system_clock_config() in board.c. */
 #define configUSE_PREEMPTION 1
-#define configCPU_CLOCK_HZ (0UL) /* TODO: unknown until HSE + PLL config is confirmed */
+#define configCPU_CLOCK_HZ (216000000UL) /* from HSE or HSI, the same either way */
 #define configTICK_RATE_HZ 1000
 #define configMAX_PRIORITIES 7
 #define configMINIMAL_STACK_SIZE 128
-#define configTOTAL_HEAP_SIZE (32 * 1024) /* TODO: placeholder, tune against real RAM budget */
+#define configTOTAL_HEAP_SIZE (64 * 1024)
 #define configMAX_TASK_NAME_LEN 16
 #define configUSE_16_BIT_TICKS 0
 #define configUSE_MUTEXES 1
@@ -46,6 +42,11 @@
 #define INCLUDE_uxTaskGetStackHighWaterMark 1
 #define INCLUDE_xTaskGetHandle 1 /* `diag wedge <task>` (#80) */
 
+/* Cortex-M7 port handlers: renaming FreeRTOS's own function names to the
+   CMSIS vector table's weak symbol names, so port.c's definitions satisfy
+   the vector table directly. SysTick_Handler is NOT renamed here — this
+   project provides its own (src/main.c), which calls HAL_IncTick() and
+   xPortSysTickHandler() in sequence; see that file for why. */
 #define vPortSVCHandler SVC_Handler
 #define xPortPendSVHandler PendSV_Handler
 

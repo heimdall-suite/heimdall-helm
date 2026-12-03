@@ -64,10 +64,26 @@ Not a transmitter — a flybarless-helicopter flight-controller board
 (STM32F722RET6, ICM42688P IMU, SPL06-001 baro, 256Mb blackbox flash
 W25N02KVZEIR, 9-pin servo header, 3 independent UART ports A/B/C, XR
 variant adds an onboard dual-SX1281 ExpressLRS receiver on its own UART5).
-No unit on the bench yet, no confirmed HSE crystal value, no bench-verified
-pin map — `boards/nexus_xr/board.c` deliberately refuses to guess (see
-that file). Don't fill in real values without real hardware or a real
-schematic to confirm against.
+Pins come from Rotorflight's RDMS-NEXUS_XR.config (the reference design)
+and INAV's NEXUSX target; `boards/nexus_xr/board.h` lists them and where
+the two disagree (UART4/UART6 TX and RX swapped, IMU CW180 vs CW0). The HSE
+crystal is in neither: `board.c` measures it against HSI at boot and only
+uses it if it is 8 MHz (`diag clock`). Not yet run on the board.
+
+Bring-up order, each step checked before the next:
+
+1. Save the stock setup: Rotorflight's `diff all`, dump and version; the
+   ELRS receiver's version and binding phrase.
+2. FC button held while plugging in: DFU (0483:df11)? Find out what the RX
+   button does.
+3. Flash Helm (`pio run -e nexus_xr -t upload`). LED PC10 blinks; the USB
+   CLI answers.
+4. `diag clock`: `source=HSE`, `hse_khz` near 8000.
+5. `dfu` from the CLI comes back as 0483:df11.
+6. `diag rx` with the radio on: channels move, the link line fills in;
+   radio off gives FAILSAFE.
+7. `diag imu`: OK; tilt the nose down and up to check the axes (#75).
+8. A servo on S1: the pulse follows its channel.
 
 ## Port inventory
 

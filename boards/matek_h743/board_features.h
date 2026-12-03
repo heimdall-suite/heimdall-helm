@@ -15,6 +15,7 @@
 #define HELM_HAS_BLACKBOX_STORAGE 0 /* no logging storage driver yet (#44) */
 #define HELM_HAS_BATTERY_SENSE 1 /* power board, ADC1: PC0 voltage, PC1 current (#24) */
 #define HELM_HAS_CPU_TEMP 1 /* the H743's own sensor, ADC3, factory-calibrated */
+#define HELM_HAS_HSE_MEASUREMENT 0 /* 8 MHz crystal, as ArduPilot and Betaflight */
 
 /* HELM_FEATURE_*: what Helm runs on it. */
 #define HELM_FEATURE_BLACKBOX 1
