@@ -47,6 +47,24 @@ bool board_sbus_uart_take_frame(uint8_t out[SBUS_UART_FRAME_LEN]);
    frame with board_sbus_uart_take_frame(). */
 void board_sbus_uart_set_rx_task(TaskHandle_t task);
 
+/* CRSF in (#9): a receiver's RX pin on one of the UART ports below,
+   420000 baud 8N1, not inverted; the port is `input.port`. Only the RX
+   pin is set up; TX stays free for CRSF telemetry (#19). Bytes go into a
+   ring; the RX task is notified when the line goes idle after a burst
+   (a frame). Supported, not yet tested with a receiver.
+
+     A  USART1  RX PA10  (TX PA9)
+     D  UART4   RX PB8   (TX PB9)
+     E  USART6  RX PC7   (TX PC6), SBUS's port: one or the other per boot
+     G  UART8   RX PE0   (TX PE1)
+
+   B and C are left out: their interrupts belong to the GPS (#56), and F
+   is S.Port's. False for any other port; rx then stays in FAILSAFE. */
+bool board_crsf_uart_init(uint8_t portIndex);
+bool board_crsf_uart_available(void);
+uint8_t board_crsf_uart_read_byte(void);
+void board_crsf_uart_set_rx_task(TaskHandle_t task);
+
 /* S.Port: UART7 TX, PE8 ("TX7"), one wire, half duplex, 57600 baud.
    Ported from aoa-boat-controller's SportUart, which worked on this board
    (its decisions.md has the history). HAL only configures the UART; after
@@ -145,8 +163,9 @@ bool board_ext_i2c_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t
    boost mode off. The voltage reading matched a 9.85 V battery
    (battery.c); the current hasn't been checked against a known load. */
 void board_battery_adc_init(void);
-uint16_t board_battery_adc_read_vbat_raw(void);
-uint16_t board_battery_adc_read_curr_raw(void);
+/* index: battery.c's voltage input, 0 (VBAT) only here. */
+uint16_t board_battery_adc_read_voltage_raw(uint8_t index);
+uint16_t board_battery_adc_read_current_raw(void);
 
 /* The H743's own temperature sensor (ADC3), deg C, from the two factory
    calibration points. The die, so warmer than the board. Sets ADC3 up on

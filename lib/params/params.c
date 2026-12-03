@@ -47,6 +47,12 @@
     P_NUM("out" #N ".fs_value", 1500U, PARAM_OUTPUT_PULSE_MIN_US, PARAM_OUTPUT_PULSE_MAX_US, PARAM_UNIT_US, 0U)
 
 #define CHOICES_FS "0=hold,1=no pulses,2=value" /* PARAM_FS_* */
+/* The board's voltage inputs, in board_features.h's order (battery.c). */
+#if HELM_HAS_BATTERY_SENSE
+#define CHOICES_BATTERY_INPUT HELM_BATTERY_INPUT_CHOICES
+#else
+#define CHOICES_BATTERY_INPUT "0=none"
+#endif
 #define CHOICES_INPUT_PROTOCOL "0=SBUS,1=CRSF"     /* RX_INPUT_MODE_* (rx.h) */
 #define CHOICES_SOURCE "0=none,1=direct,2=onboard" /* ParamPortSource */
 #define CHOICES_CHANNELS                                                                             \
@@ -77,7 +83,8 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_ENUM("mag.source", HELM_MAG_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
 
     /* Receiver and telemetry ports (#55) default to where they're wired, so a
-       fresh board claims the right ports. Nothing reads these yet (#103). */
+       fresh board claims the right ports. CRSF reads input.port and
+       input.source (#9); SBUS and telemetry don't yet (#103). */
     P_PORT("input.port", HELM_INPUT_DEFAULT_PORT, PARAM_FLAG_REBOOT),
     P_ENUM("input.protocol", HELM_RX_DEFAULT_PROTOCOL_CRSF ? 1U : 0U, CHOICES_INPUT_PROTOCOL, PARAM_FLAG_REBOOT), /* successor of input_mode (#55) */
     P_ENUM("input.source", HELM_INPUT_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
@@ -138,6 +145,7 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_INT("imu.level.pitch", 0, -3000, 3000, PARAM_UNIT_CDEG, PARAM_FLAG_REBOOT),
     P_INT("imu.level.roll", 0, -3000, 3000, PARAM_UNIT_CDEG, PARAM_FLAG_REBOOT),
     P_BOOL("imu.calibrated", 0U, PARAM_FLAG_REBOOT),
+    P_ENUM("battery.input", 0U, CHOICES_BATTERY_INPUT, 0U),
 };
 
 /* Stored record, with magic, version and CRC as aoa-boat-controller's

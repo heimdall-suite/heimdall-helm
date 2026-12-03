@@ -11,23 +11,35 @@
 #include "task_priorities.h"
 #include "supervisor.h"
 #include "board.h"
+#if HELM_FEATURE_PARAMS_PERSIST
+#include "params.h"
+#endif
 
-/* Scale factors of matek_h743's power board, from aoa-boat-controller:
-   - voltage 21.0, checked against a 9.85 V battery (11.0, used by other
-     Matek H743 variants, read about half)
-   - current 66.7, from Matek's manual, not checked against a known load
-   A second board with sensing would make these per-board facts. */
-#define H743_VBAT_DIVIDER_SCALE 21.0f
-#define H743_BATT_CURR_SCALE 66.7f
 #define ADC_VREF_VOLTS 3.3f
-#define ADC_MAX_COUNTS 4095.0f /* 12-bit, matches board_battery_adc_init()'s ADC_RESOLUTION_12B */
+#define ADC_MAX_COUNTS 4095.0f /* 12-bit, as each board's board_battery_adc_init() sets */
 
 #define BATTERY_TASK_PERIOD_MS 500 /* changes slowly */
+
+_Static_assert(HELM_BATTERY_VOLTAGE_COUNT >= 1 && HELM_BATTERY_VOLTAGE_COUNT <= BATTERY_MAX_VOLTAGES,
+               "HELM_BATTERY_VOLTAGE_COUNT must be 1..BATTERY_MAX_VOLTAGES");
+
+static char const *const kNames[HELM_BATTERY_VOLTAGE_COUNT] = HELM_BATTERY_VOLTAGE_NAMES;
+static float const kScales[HELM_BATTERY_VOLTAGE_COUNT] = HELM_BATTERY_VOLTAGE_SCALES;
 
 static QueueHandle_t battery_queue;
 
 static float adc_raw_to_volts(uint16_t raw) {
     return ((float)raw / ADC_MAX_COUNTS) * ADC_VREF_VOLTS;
+}
+
+/* battery.input, read each pass so a change applies at once. An index the
+   board doesn't have (a record from another board) falls back to 0. */
+static uint8_t selected_input(void) {
+    uint32_t input = 0;
+#if HELM_FEATURE_PARAMS_PERSIST
+    param_get_u32(PARAM_BATTERY_INPUT, &input);
+#endif
+    return input < HELM_BATTERY_VOLTAGE_COUNT ? (uint8_t)input : 0U;
 }
 
 static void battery_task(void *arg) {
@@ -43,9 +55,16 @@ static void battery_task(void *arg) {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(BATTERY_TASK_PERIOD_MS));
 
-        BatterySample sample;
-        sample.voltage_v = adc_raw_to_volts(board_battery_adc_read_vbat_raw()) * H743_VBAT_DIVIDER_SCALE;
-        sample.current_a = adc_raw_to_volts(board_battery_adc_read_curr_raw()) * H743_BATT_CURR_SCALE;
+        BatterySample sample = {0};
+        sample.voltage_count = HELM_BATTERY_VOLTAGE_COUNT;
+        for (uint8_t i = 0; i < HELM_BATTERY_VOLTAGE_COUNT; i++) {
+            sample.voltages_v[i] = adc_raw_to_volts(board_battery_adc_read_voltage_raw(i)) * kScales[i];
+        }
+        sample.voltage_v = sample.voltages_v[selected_input()];
+#if HELM_BATTERY_HAS_CURRENT
+        sample.current_a = adc_raw_to_volts(board_battery_adc_read_current_raw()) * HELM_BATTERY_CURRENT_SCALE;
+        sample.has_current = true;
+#endif
         sample.status = SENSOR_STATUS_OK;
 
         xQueueOverwrite(battery_queue, &sample);
@@ -68,6 +87,10 @@ void battery_start(void) {
 
 void battery_get_latest(BatterySample *out) {
     xQueuePeek(battery_queue, out, 0);
+}
+
+char const *battery_voltage_name(uint8_t index) {
+    return index < HELM_BATTERY_VOLTAGE_COUNT ? kNames[index] : "?";
 }
 
 #endif /* HELM_HAS_BATTERY_SENSE */

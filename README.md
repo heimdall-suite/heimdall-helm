@@ -31,7 +31,7 @@ multiple board targets stay in scope.
 |---|---|---|
 | `matek_h743` | STM32H743 (Cortex-M7, dual-precision FPU) | [![bench-verified #7](https://img.shields.io/badge/bench--verified-%237-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/7) bring-up chain <br />[![bench-verified #31](https://img.shields.io/badge/bench--verified-%2331-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/31) servo/output <br />flashed over USB DFU |
 | `afroflight32` | STM32F103 (Cortex-M3, no FPU) | [![bench-verified #13](https://img.shields.io/badge/bench--verified-%2313-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/13) bring-up chain <br />[![bench-verified #28](https://img.shields.io/badge/bench--verified-%2328-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/28) DFU <br />flashed over its UART ROM bootloader, deliberately reduced feature set (20KB RAM) |
-| `nexus_xr` | STM32F722 (Cortex-M7, single-precision FPU) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) <br />`board.c` intentionally `#error`s, no confirmed pin/clock data exists yet |
+| `nexus_xr` | STM32F722 (Cortex-M7, single-precision FPU) | [![pending verify](https://img.shields.io/badge/pending_verify-yellow)](boards/nexus_xr/board.h) <br />builds from the reference design's pin map; not yet run on the board |
 
 See [boards/](boards/) for the per-target wiring/clock config/feature
 flags themselves.
@@ -63,7 +63,7 @@ not applicable / blocked on hardware.
 | Output: params-backed trim | [![done #39](https://img.shields.io/badge/done-%2339-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/39) | [![done #39](https://img.shields.io/badge/done-%2339-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/39) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
 | Peripheral: GPS — NMEA 0183 decode | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) | [![pending verify #40](https://img.shields.io/badge/pending_verify-%2340-yellow)](https://github.com/heimdall-suite/heimdall-helm/issues/40) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
 | Peripheral: magnetometer | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) | [![done #57](https://img.shields.io/badge/done-%2357-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/57) <br />(IST8310, raw &micro;T; calibration not started) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
-| RX: CRSF decode | [![planned #9](https://img.shields.io/badge/planned-%239-blue)](https://github.com/heimdall-suite/heimdall-helm/issues/9) <br />(stub) | [![planned #9](https://img.shields.io/badge/planned-%239-blue)](https://github.com/heimdall-suite/heimdall-helm/issues/9) <br />(stub) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
+| RX: CRSF decode | [![planned #29](https://img.shields.io/badge/planned-%2329-blue)](https://github.com/heimdall-suite/heimdall-helm/issues/29) <br />(port A, instead of SBUS) | [![pending verify #9](https://img.shields.io/badge/pending_verify-%239-yellow)](https://github.com/heimdall-suite/heimdall-helm/issues/9) <br />(any of ports A, D, E, G; not yet tested with a receiver) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
 | RX: SBUS decode | [![planned #29](https://img.shields.io/badge/planned-%2329-blue)](https://github.com/heimdall-suite/heimdall-helm/issues/29) <br />(stub today) | [![done #8](https://img.shields.io/badge/done-%238-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/8) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
 | Sensor: barometer | [![done #23](https://img.shields.io/badge/done-%2323-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/23) <br />(BMP280) | [![done #23](https://img.shields.io/badge/done-%2323-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/23) <br />(DPS310) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
 | Sensor: battery voltage/current sense | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) <br />(no PDB equivalent documented) | [![pending verify #24](https://img.shields.io/badge/pending_verify-%2324-yellow)](https://github.com/heimdall-suite/heimdall-helm/issues/24) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
@@ -142,10 +142,11 @@ fixed test data: USART6/PC7, DMA with idle-line detection, the STM32H7
 hardware RX-invert bit instead of an external inverter — bench-verified
 end to end with a real receiver and transmitter, both the explicit SBUS
 failsafe bit and the receive-timeout backstop correctly reporting
-`FAILSAFE` and recovering back to `OK`. `afroflight32`/`nexus_xr` don't
-have a confirmed SBUS UART wiring yet ([#29](https://github.com/heimdall-suite/heimdall-helm/issues/29))
-and use a stub that always reports failsafe; so does CRSF, on every
-board ([#9](https://github.com/heimdall-suite/heimdall-helm/issues/9)).
+`FAILSAFE` and recovering back to `OK`. `afroflight32` has no receiver
+input yet ([#29](https://github.com/heimdall-suite/heimdall-helm/issues/29)).
+CRSF ([#9](https://github.com/heimdall-suite/heimdall-helm/issues/9)) decodes on `matek_h743` (ports A/D/E/G) and
+`nexus_xr` (its built-in receiver), not yet tested with a receiver on
+either.
 Mapping, output mapping (with per-slot failsafe/reverse/endpoint
 trim), and the PWM servo driver are shared code that runs
 identically on both boards.

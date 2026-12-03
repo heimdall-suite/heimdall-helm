@@ -14,7 +14,18 @@
 #define HELM_HAS_MAG 0   /* none onboard; an external one is mag.* on port H (#57) */
 #define HELM_HAS_BLACKBOX_STORAGE 0 /* no logging storage driver yet (#44) */
 #define HELM_HAS_BATTERY_SENSE 1 /* power board, ADC1: PC0 voltage, PC1 current (#24) */
+/* Scales from aoa-boat-controller: voltage 21.0, checked against a 9.85 V
+   battery (11.0, used by other Matek H743 variants, read about half);
+   current 66.7 A per volt, from Matek's manual, not checked against a
+   known load. */
+#define HELM_BATTERY_VOLTAGE_COUNT 1
+#define HELM_BATTERY_VOLTAGE_NAMES {"VBAT"}
+#define HELM_BATTERY_VOLTAGE_SCALES {21.0f}
+#define HELM_BATTERY_INPUT_CHOICES "0=VBAT"
+#define HELM_BATTERY_HAS_CURRENT 1
+#define HELM_BATTERY_CURRENT_SCALE 66.7f
 #define HELM_HAS_CPU_TEMP 1 /* the H743's own sensor, ADC3, factory-calibrated */
+#define HELM_HAS_HSE_MEASUREMENT 0 /* 8 MHz crystal, as ArduPilot and Betaflight */
 
 /* HELM_FEATURE_*: what Helm runs on it. */
 #define HELM_FEATURE_BLACKBOX 1
@@ -22,6 +33,7 @@
    adapters that put it on a wire (S.Port #18, CRSF #19). */
 #define HELM_FEATURE_TELEMETRY 1
 #define HELM_FEATURE_TELEMETRY_SPORT 1
+#define HELM_FEATURE_TELEMETRY_CRSF 1 /* wanted; needs HELM_HAS_CRSF_TX */
 #define HELM_FEATURE_PARAMS_PERSIST 1
 
 /* `dfu` jumps into the chip's USB DFU ROM bootloader
@@ -57,6 +69,13 @@
 
 /* SBUS on USART6/PC7 (#8). Without it lib/rx/sbus.c reports FAILSAFE. */
 #define HELM_HAS_SBUS_UART 1
+/* CRSF on port A, D, E or G, whichever input.port names (#9; board.h).
+   Supported, not yet tested with a receiver. input.protocol picks SBUS or
+   CRSF per boot. */
+#define HELM_HAS_CRSF_UART 1
+/* No board_crsf_uart_write() yet: CRSF telemetry (#19) is nexus_xr only so
+   far. */
+#define HELM_HAS_CRSF_TX 0
 
 /* S.Port on UART7/PE8 (#18). Gates lib/telemetry/sport.c. Separate from
    HELM_FEATURE_TELEMETRY_SPORT: "has the transport" vs "wants it". */

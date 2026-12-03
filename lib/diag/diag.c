@@ -18,8 +18,14 @@
 #include "imu.h"
 #include "baro.h"
 #include "gps.h"
-#if HELM_HAS_CPU_TEMP
+#if HELM_HAS_BATTERY_SENSE
+#include "battery.h"
+#endif
+#if HELM_HAS_CPU_TEMP || HELM_HAS_HSE_MEASUREMENT
 #include "board.h"
+#endif
+#if HELM_HAS_HSE_MEASUREMENT
+#include "board_hal.h" /* SystemCoreClock */
 #endif
 #if HELM_HAS_EXT_I2C
 #include <math.h>
@@ -42,6 +48,23 @@ static void diag_pipeline(void) {
     shell_print(line);
 }
 
+/* `rx`, second line: CRSF's link statistics, once a receiver has sent
+   any (#9); nothing on a board without CRSF. RSSI per antenna in dBm, LQ
+   (% of packets heard), SNR in dB, then the telemetry link back to the
+   radio. */
+__attribute__((noinline)) static void diag_rx_link(void) {
+    RxLinkStats s;
+    if (!rx_crsf_link_stats(&s)) {
+        return;
+    }
+    char line[112];
+    snprintf(line, sizeof(line),
+             "rx: link rssi=%d/%d lq=%u snr=%d ant=%u mode=%u pwr=%u down_rssi=%d down_lq=%u down_snr=%d\r\n",
+             s.uplink_rssi1_dbm, s.uplink_rssi2_dbm, s.uplink_lq, s.uplink_snr_db, s.active_antenna, s.rf_mode,
+             s.uplink_tx_power, s.downlink_rssi_dbm, s.downlink_lq, s.downlink_snr_db);
+    shell_print(line);
+}
+
 /* `rx`: the receiver frame, with frame age and lost-frame count. A small
    age with FAILSAFE means the receiver sends its failsafe bit (e.g.
    transmitter off); a growing age means no frames at all. */
@@ -58,6 +81,7 @@ static void diag_rx(void) {
     }
     snprintf(line + n, sizeof(line) - n, "]\r\n");
     shell_print(line);
+    diag_rx_link();
 }
 
 /* `mapping`: Pitch mode and target as mapping read them (#34). */
@@ -353,6 +377,20 @@ static void temp_part(char *line, size_t size, char const *name, bool ok, float 
     snprintf(line + n, size - n, " %s=%s", name, num);
 }
 
+#if HELM_HAS_HSE_MEASUREMENT
+/* `clock`: the crystal as measured at boot against the internal
+   oscillator, and whether the board runs on it. On a board whose crystal
+   isn't confirmed (nexus_xr), the first thing to check. */
+static void diag_clock(void) {
+    char line[96];
+    uint32_t const khz = board_hse_measured_khz();
+    snprintf(line, sizeof(line), "clock: hse_khz=%lu source=%s core_hz=%lu\r\n", (unsigned long)khz,
+             board_clock_on_hse() ? "HSE" : (khz == 0U ? "HSI (no crystal answer)" : "HSI (crystal not 8 MHz)"),
+             (unsigned long)SystemCoreClock);
+    shell_print(line);
+}
+#endif
+
 static void diag_temp(void) {
     char line[96] = "temp_degc:";
     float value = 0.0f;
@@ -395,6 +433,37 @@ static void diag_baro(void) {
     snprintf(line, sizeof(line), "baro: status=%-6s pressure_pa=%ld temp_mdegc=%ld\r\n",
              sensor_status_name(sample.status), (long)sample.pressure_pa,
              (long)(sample.temperature_c * 1000.0f));
+    shell_print(line);
+}
+#endif
+
+#if HELM_HAS_BATTERY_SENSE
+/* `battery`: every voltage input by the board's own names, which one
+   battery.input sends as the battery, and the current where there is a
+   sensor. Static buffers: CLI task only, kept out of diag_dispatch's
+   frame. */
+__attribute__((noinline)) static void diag_battery(void) {
+    BatterySample s;
+    battery_get_latest(&s);
+
+    static char line[128];
+    static char num[16];
+    snprintf(line, sizeof(line), "battery: status=%-6s", sensor_status_name(s.status));
+    for (uint8_t i = 0; i < s.voltage_count; i++) {
+        format_fixed(num, sizeof(num), s.voltages_v[i], false);
+        size_t const n = strlen(line);
+        snprintf(line + n, sizeof(line) - n, " %s=%sV", battery_voltage_name(i), num);
+    }
+    format_fixed(num, sizeof(num), s.voltage_v, false);
+    size_t n = strlen(line);
+    snprintf(line + n, sizeof(line) - n, " battery=%sV", num);
+    if (s.has_current) {
+        format_fixed(num, sizeof(num), s.current_a, false);
+        n = strlen(line);
+        snprintf(line + n, sizeof(line) - n, " current=%sA", num);
+    }
+    n = strlen(line);
+    snprintf(line + n, sizeof(line) - n, "\r\n");
     shell_print(line);
 }
 #endif
@@ -471,6 +540,10 @@ void diag_dispatch(const char *args) {
         diag_telemetry();
     } else if (strcmp(args, "temp") == 0) {
         diag_temp();
+#if HELM_HAS_HSE_MEASUREMENT
+    } else if (strcmp(args, "clock") == 0) {
+        diag_clock();
+#endif
 #if HELM_HAS_SPORT_UART
     } else if (strcmp(args, "sport") == 0) {
         diag_sport();
@@ -487,6 +560,10 @@ void diag_dispatch(const char *args) {
     } else if (strcmp(args, "gps") == 0) {
         diag_gps();
 #endif
+#if HELM_HAS_BATTERY_SENSE
+    } else if (strcmp(args, "battery") == 0) {
+        diag_battery();
+#endif
 #if HELM_HAS_EXT_I2C
     } else if (strcmp(args, "i2c") == 0) {
         diag_i2c();
@@ -495,6 +572,9 @@ void diag_dispatch(const char *args) {
 #endif
     } else {
         shell_print("usage: diag <subcommand> -- available: pipeline, rx, mapping, control, frame, wedge, telemetry, temp"
+#if HELM_HAS_HSE_MEASUREMENT
+                    ", clock"
+#endif
 #if HELM_HAS_SPORT_UART
                     ", sport"
 #endif
@@ -503,6 +583,9 @@ void diag_dispatch(const char *args) {
 #endif
 #if HELM_HAS_BARO
                     ", baro"
+#endif
+#if HELM_HAS_BATTERY_SENSE
+                    ", battery"
 #endif
 #if HELM_HAS_GPS_UART_TRANSPORT
                     ", gps"

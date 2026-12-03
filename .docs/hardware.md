@@ -37,7 +37,7 @@ open issue, no code yet; grey = not applicable / blocked on hardware.
 | Output: params-backed trim | [![done #39](https://img.shields.io/badge/done-%2339-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/39) | [![done #39](https://img.shields.io/badge/done-%2339-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/39) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
 | Peripheral: GPS — NMEA 0183 decode | [![pending verify #40](https://img.shields.io/badge/pending_verify-%2340-yellow)](https://github.com/heimdall-suite/heimdall-helm/issues/40) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
 | Peripheral: magnetometer | [![done #57](https://img.shields.io/badge/done-%2357-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/57) <br />(IST8310, raw &micro;T; calibration not started) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
-| RX: CRSF decode | [![planned #9](https://img.shields.io/badge/planned-%239-blue)](https://github.com/heimdall-suite/heimdall-helm/issues/9) <br />(stub today, all boards) | [![planned #9](https://img.shields.io/badge/planned-%239-blue)](https://github.com/heimdall-suite/heimdall-helm/issues/9) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
+| RX: CRSF decode | [![pending verify #9](https://img.shields.io/badge/pending_verify-%239-yellow)](https://github.com/heimdall-suite/heimdall-helm/issues/9) <br />(any of ports A, D, E, G; not yet tested with a receiver) | [![planned #29](https://img.shields.io/badge/planned-%2329-blue)](https://github.com/heimdall-suite/heimdall-helm/issues/29) <br />(port A, instead of SBUS) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
 | RX: SBUS decode | [![done #8](https://img.shields.io/badge/done-%238-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/8) | [![planned #29](https://img.shields.io/badge/planned-%2329-blue)](https://github.com/heimdall-suite/heimdall-helm/issues/29) <br />(stub today) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
 | Sensor: barometer | [![done #23](https://img.shields.io/badge/done-%2323-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/23) <br />(DPS310) | [![done #23](https://img.shields.io/badge/done-%2323-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/23) <br />(BMP280) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
 | Sensor: battery voltage/current sense | [![pending verify #24](https://img.shields.io/badge/pending_verify-%2324-yellow)](https://github.com/heimdall-suite/heimdall-helm/issues/24) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) <br />(no PDB equivalent documented) | ![not ported](https://img.shields.io/badge/not_ported-lightgrey) |
@@ -64,10 +64,60 @@ Not a transmitter — a flybarless-helicopter flight-controller board
 (STM32F722RET6, ICM42688P IMU, SPL06-001 baro, 256Mb blackbox flash
 W25N02KVZEIR, 9-pin servo header, 3 independent UART ports A/B/C, XR
 variant adds an onboard dual-SX1281 ExpressLRS receiver on its own UART5).
-No unit on the bench yet, no confirmed HSE crystal value, no bench-verified
-pin map — `boards/nexus_xr/board.c` deliberately refuses to guess (see
-that file). Don't fill in real values without real hardware or a real
-schematic to confirm against.
+Pins come from Rotorflight's RDMS-NEXUS_XR.config (the reference design)
+and INAV's NEXUSX target; `boards/nexus_xr/board.h` lists them and where
+the two disagree (UART4/UART6 TX and RX swapped, IMU CW180 vs CW0). The HSE
+crystal is in neither: `board.c` measures it against HSI at boot and only
+uses it if it is 8 MHz (`diag clock`).
+
+The case has no arrow: **forward is the servo-header end**, USB-C at the
+back. On USB alone the MCU, the IMU and the ELRS receiver all run; the
+servo `+` pins carry only the ESC/BEC voltage. The case's buttons are
+"FC BOOT" (STM32 DFU) and "RX BOOT" (the receiver's ESP32 bootloader, not
+bind).
+
+Bring-up, 2026-12-03, USB only:
+
+1. Stock setup saved (Rotorflight 4.5.0 / RF 2.2: `version`, `diff all`,
+   `dump`); the receiver came unbound. The live dump agrees with the pin
+   map here.
+2. FC BOOT button -> DFU: not tried yet. Rotorflight's own `dfu` worked.
+3. Flashed over DFU; the USB CLI answers; the LED blinks.
+4. `diag clock`: `hse_khz` 7961-7992, `source=HSE`, 216 MHz.
+5. Helm's `dfu` comes back as 0483:df11.
+6. `diag rx`, bound to a GX15: sticks over the full range, link stats
+   (LQ 100), radio off gives FAILSAFE (#9).
+7. `diag imu`: CW180 is right (nose up +49°, nose down −44°, right side
+   down roll +49°).
+8. S1, S2, S3 and TAIL put out their own pulse widths at 50 Hz (logic
+   analyser, via failsafe values). Pulses and period read 0.25 % short;
+   whether that's the analyser or the board isn't known. ESC and a real
+   servo (needs a battery) not tried yet.
+9. `diag battery` with a receiver pack on the servo rail: BEC 6.65 V
+   against 6.6 V measured, BUS 5.08 V, EXT-V 0.04 V with nothing on it.
+   Ratios from Rotorflight's dump (`board_features.h`). `battery.input`
+   picks which one telemetry sends as the battery (CRSF: RxBt); BEC by
+   default. EXT-V not yet tried with a voltage on it.
+
+The first settings save reset the board through the watchdog; fixed in
+#128 (single flash bank, see #97).
+
+### Radio settings for the built-in ELRS receiver
+
+Set on the radio, in the ExpressLRS Lua (bench, GX15, 2026-12-03). The
+receiver follows the radio; nothing to set on the board.
+
+| Setting | Value | Why |
+|---|---|---|
+| Packet Rate | **333Hz Full** (or 100Hz Full) | The switch modes below appear only at the "Full" rates. |
+| Switch Mode | **16ch Rate/2** | All 16 channels at full resolution, about 166 Hz each. With "Wide" or "Hybrid" only CH1-4 are; CH5-12 arrive as 191..1792 in coarse steps, so a slider on CH12 (pitch target) topped out at 1792, 14.8° instead of 15°. Helm takes 172..1811 as full travel on every channel. |
+| Telem Ratio | **1:8** | At "Std" the FM sensor (#19) updated only every 1-2 s. Rotorflight uses 1:8 on this board too. |
+
+Binding: the receiver comes unbound. Power-cycle the board three times
+(USB in for about a second, out; leave it in the third time) until the RX
+LED double-blinks, then press Bind in the ExpressLRS Lua. A solid RX LED
+means bound. Unbound, it starts its WiFi ("ExpressLRS RX") after about
+60 s and then doesn't listen for the radio until power-cycled.
 
 ## Port inventory
 
@@ -86,9 +136,9 @@ its A/B/C pin-order listing — INAV's corrected version is the one to trust.
 confirmed directly against the doc's "Marking on the case" column: the
 case itself is printed "A" next to the UART4 connector, "B" next to
 UART6, "C" next to the UART3-or-I2C2 one, exactly matching the table
-below. **Ports D and E do not exist as letters on the physical board —
+below. **Ports D, E and F do not exist as letters on the physical board —
 they're this project's own naming, not silkscreen.** The case prints
-"AUX"/"SBUS" where Port D is, and nothing at all where Port E is (an
+"AUX"/"SBUS" where Port D is, "TLM" where Port F is, and nothing at all where Port E is (an
 internal, non-connectorized UART). Don't go looking for a "D" or "E"
 printed on a real unit; use the case's own "AUX"/"SBUS" markings or the
 peripheral name instead when working from hardware in hand.
@@ -100,6 +150,7 @@ peripheral name instead when working from hardware in hand.
 | C | UART3 *or* I2C2 | Alternate-function, genuinely exclusive (shared pins) | Needs a `.mode` field once params land (#54) |
 | D | UART1 *or* I2C1 *or* Servo (case labels "AUX"/"SBUS", pins PB6/PB7) | 3-way alternate-function, genuinely exclusive (shared pins) | Resolves this section's old open item (was "needs its own name... UART1 may already be claimed — resolve, don't assume", see #52) — needs a `.mode` field once params land (#54), same as Port C. See note below for why this one's a 3-way choice, not 2-way |
 | E | UART5 (PC12/PD2) | Onboard, not exposed to any connector — case prints "built-in ELRS" here, not "E" | Hardwired to the built-in dual-SX1281 ExpressLRS receiver (XR variant only — plain `NEXUS` has no such chip); matches `HELM_RX_DEFAULT_PROTOCOL_CRSF`. Not a port candidate, same category as `matek_h743`'s onboard I2C2 baro (Port I) — this is the `input` subsystem's `source = onboard` case in `ports.md`'s model, not `direct`+`.port` |
+| F | UART2, RX only (PA3; case label "TLM") | UART only, receive | Rotorflight's RDMS-NEXUS_XR.config assigns RX PA3 and leaves TX (PA2) unassigned; RadioMaster's manual lists TELEM as UART2. Meant for ESC telemetry in. Not yet tried on the board |
 
 Port D resolves cleanly, not just gets a name: INAV's own "Pin
 configuration" table shows PB6/PB7 default to plain servo outputs

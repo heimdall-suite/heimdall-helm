@@ -45,6 +45,21 @@ static TelemetryStatus sensor_status_to_telemetry_status(SensorStatus status) {
 }
 #endif /* HELM_HAS_BARO || HELM_HAS_BATTERY_SENSE || HELM_HAS_GPS_UART_TRANSPORT */
 
+#if HELM_HAS_BATTERY_SENSE
+/* Static sample: BatterySample holds every voltage input, and on
+   matek_h743 the gather task's stack ran out with it on the stack. Only
+   this task calls it. */
+static void gather_battery(void) {
+    static BatterySample batterySample;
+    battery_get_latest(&batterySample);
+    TelemetryStatus const batteryStatus = sensor_status_to_telemetry_status(batterySample.status);
+    telemetry_set(TELEM_FIELD_BATTERY_VOLTAGE, batterySample.voltage_v, batteryStatus);
+    /* FAILED without a current sensor, so no adapter sends a made-up 0 A. */
+    telemetry_set(TELEM_FIELD_BATTERY_CURRENT, batterySample.current_a,
+                  batterySample.has_current ? batteryStatus : TELEM_STATUS_FAILED);
+}
+#endif
+
 static void telemetry_gather_task(void *arg) {
     (void)arg;
 
@@ -65,11 +80,7 @@ static void telemetry_gather_task(void *arg) {
 #endif
 
 #if HELM_HAS_BATTERY_SENSE
-        BatterySample batterySample;
-        battery_get_latest(&batterySample);
-        TelemetryStatus const batteryStatus = sensor_status_to_telemetry_status(batterySample.status);
-        telemetry_set(TELEM_FIELD_BATTERY_VOLTAGE, batterySample.voltage_v, batteryStatus);
-        telemetry_set(TELEM_FIELD_BATTERY_CURRENT, batterySample.current_a, batteryStatus);
+        gather_battery();
 #endif
 
 #if HELM_HAS_GPS_UART_TRANSPORT

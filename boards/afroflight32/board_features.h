@@ -15,6 +15,7 @@
 #define HELM_HAS_BLACKBOX_STORAGE 1 /* 2 MB SPI NOR on SPI2 */
 #define HELM_HAS_BATTERY_SENSE 0 /* no voltage/current sensing on this board (#46) */
 #define HELM_HAS_CPU_TEMP 0 /* the F103 has a sensor, uncalibrated; not read */
+#define HELM_HAS_HSE_MEASUREMENT 0 /* 12 MHz crystal, confirmed by the owner */
 
 /* HELM_FEATURE_*: what Helm runs on it. Kept smaller than matek_h743's:
    RAM is the limit here. */
@@ -23,6 +24,7 @@
    S.Port adapter below (#18). */
 #define HELM_FEATURE_TELEMETRY 1
 #define HELM_FEATURE_TELEMETRY_SPORT 1 /* wanted on every board */
+#define HELM_FEATURE_TELEMETRY_CRSF 1  /* wanted on every board */
 #define HELM_FEATURE_PARAMS_PERSIST 1  /* lib/params/stm32f1.c, a 1 KB flash page (#32) */
 
 /* CLI over USART1, which the board's onboard USB-serial converter is
@@ -52,8 +54,10 @@
 #define HELM_HAS_PORT_A_UART 1 /* USART2, PA2/PA3, silk `3`/`4` */
 #define HELM_HAS_PORT_B_I2C 1  /* I2C2, PB10/PB11, silk `SDA`/`SCL`; carries the IMU and baro */
 
-/* No receiver input yet (#29): rx reports FAILSAFE. */
+/* No receiver input yet, SBUS or CRSF (#29): rx reports FAILSAFE. */
 #define HELM_HAS_SBUS_UART 0
+#define HELM_HAS_CRSF_UART 0
+#define HELM_HAS_CRSF_TX 0
 
 /* No S.Port transport (#30). */
 #define HELM_HAS_SPORT_UART 0

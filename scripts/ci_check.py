@@ -29,6 +29,8 @@ CEILINGS = {
     "matek_h743": (50.0, 50.0),
     "matek_h743_test": (50.0, 50.0),
     "afroflight32": (75.0, 90.0),
+    # nexus_xr: flash below 70 %, well short of the settings sector at 75 %.
+    "nexus_xr": (50.0, 70.0),
 }
 
 # Largest stack frame, bytes, for a function in our own code. The smallest

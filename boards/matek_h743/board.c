@@ -97,6 +97,10 @@ void board_led_toggle(void) {
 
 /* SBUS: see board_sbus_uart_init() in board.h. */
 
+/* The UART CRSF uses, if any (board_crsf_uart_init()). USART6 is SBUS's
+   or CRSF's, never both in one boot. */
+static USART_TypeDef *crsfUart;
+
 static UART_HandleTypeDef sbusUart;
 static DMA_HandleTypeDef sbusUartDma;
 
@@ -175,7 +179,7 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
         return;
     }
 
-    if (huart->Instance != USART6) {
+    if (huart->Instance != USART6 || crsfUart == USART6) {
         return;
     }
 
@@ -224,8 +228,14 @@ void DMA1_Stream0_IRQHandler(void) {
     HAL_DMA_IRQHandler(&sbusUartDma);
 }
 
+static void crsf_uart_irq(USART_TypeDef *uart);
+
 void USART6_IRQHandler(void) {
-    HAL_UART_IRQHandler(&sbusUart);
+    if (crsfUart == USART6) {
+        crsf_uart_irq(USART6);
+    } else {
+        HAL_UART_IRQHandler(&sbusUart);
+    }
 }
 
 void board_sbus_uart_init(void) {
@@ -703,11 +713,12 @@ static uint16_t battery_adc_read_channel(uint32_t channel) {
     return raw;
 }
 
-uint16_t board_battery_adc_read_vbat_raw(void) {
-    return battery_adc_read_channel(ADC_CHANNEL_10); /* PC0 */
+uint16_t board_battery_adc_read_voltage_raw(uint8_t index) {
+    (void)index; /* one voltage input: VBAT, PC0 */
+    return battery_adc_read_channel(ADC_CHANNEL_10);
 }
 
-uint16_t board_battery_adc_read_curr_raw(void) {
+uint16_t board_battery_adc_read_current_raw(void) {
     return battery_adc_read_channel(ADC_CHANNEL_11); /* PC1 */
 }
 
@@ -785,6 +796,162 @@ bool board_cpu_temp_read_c(float *out) {
     float const span = (float)(TEMPSENSOR_CAL2_TEMP - TEMPSENSOR_CAL1_TEMP);
     *out = ((float)raw - cal1) * span / (cal2 - cal1) + (float)TEMPSENSOR_CAL1_TEMP;
     return true;
+}
+
+/* CRSF: see board_crsf_uart_init() in board.h.
+
+   420000 baud is 42 bytes a millisecond; the RX task runs at least every
+   10 ms (rx.c), so 420 bytes at most between reads. */
+#define CRSF_UART_RING_SIZE 1024
+
+static volatile uint8_t crsfRxBuf[CRSF_UART_RING_SIZE];
+static volatile uint16_t crsfRxHead;
+static volatile uint16_t crsfRxTail;
+static TaskHandle_t crsfRxTask;
+
+typedef struct {
+    USART_TypeDef *uart;
+    GPIO_TypeDef *rxPort;
+    uint16_t rxPin;
+    uint8_t alternate;
+    IRQn_Type irq;
+} CrsfPortPins;
+
+/* Port letter (A=0) to UART and RX pin; see board.h. */
+static bool crsf_port_pins(uint8_t portIndex, CrsfPortPins *out) {
+    switch (portIndex) {
+        case 0: /* A */
+            *out = (CrsfPortPins){USART1, GPIOA, GPIO_PIN_10, GPIO_AF7_USART1, USART1_IRQn};
+            return true;
+        case 3: /* D */
+            *out = (CrsfPortPins){UART4, GPIOB, GPIO_PIN_8, GPIO_AF8_UART4, UART4_IRQn};
+            return true;
+        case 4: /* E */
+            *out = (CrsfPortPins){USART6, GPIOC, GPIO_PIN_7, GPIO_AF7_USART6, USART6_IRQn};
+            return true;
+        case 6: /* G */
+            *out = (CrsfPortPins){UART8, GPIOE, GPIO_PIN_0, GPIO_AF8_UART8, UART8_IRQn};
+            return true;
+        default:
+            return false;
+    }
+}
+
+static void crsf_uart_clock_enable(USART_TypeDef *uart) {
+    if (uart == USART1) {
+        __HAL_RCC_USART1_CLK_ENABLE();
+    } else if (uart == UART4) {
+        __HAL_RCC_UART4_CLK_ENABLE();
+    } else if (uart == USART6) {
+        __HAL_RCC_USART6_CLK_ENABLE();
+    } else {
+        __HAL_RCC_UART8_CLK_ENABLE();
+    }
+}
+
+/* HAL only for setup (baud rate from the real clock), then registers, as
+   the GPS: the receive and idle interrupts stay on. */
+bool board_crsf_uart_init(uint8_t portIndex) {
+    CrsfPortPins pins;
+    if (!crsf_port_pins(portIndex, &pins)) {
+        return false;
+    }
+
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    __HAL_RCC_GPIOE_CLK_ENABLE();
+    crsf_uart_clock_enable(pins.uart);
+
+    GPIO_InitTypeDef gpioInit = {0};
+    gpioInit.Pin = pins.rxPin;
+    gpioInit.Mode = GPIO_MODE_AF_PP;
+    gpioInit.Pull = GPIO_PULLUP; /* idles high; a missing receiver reads as idle */
+    gpioInit.Speed = GPIO_SPEED_FREQ_LOW;
+    gpioInit.Alternate = pins.alternate;
+    HAL_GPIO_Init(pins.rxPort, &gpioInit);
+
+    /* Set first: HAL_UART_Init() calls HAL_UART_MspInit(), which must
+       leave USART6 alone when CRSF has it (no SBUS DMA). */
+    crsfUart = pins.uart;
+
+    /* Static: keeps this function's frame small. Set up once per boot. */
+    static UART_HandleTypeDef handle;
+    handle = (UART_HandleTypeDef){0};
+    handle.Instance = pins.uart;
+    handle.Init.BaudRate = 420000;
+    handle.Init.WordLength = UART_WORDLENGTH_8B;
+    handle.Init.StopBits = UART_STOPBITS_1;
+    handle.Init.Parity = UART_PARITY_NONE;
+    handle.Init.Mode = UART_MODE_RX;
+    handle.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+    handle.Init.OverSampling = UART_OVERSAMPLING_16;
+    handle.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
+    handle.Init.ClockPrescaler = UART_PRESCALER_DIV1;
+    if (HAL_UART_Init(&handle) != HAL_OK) {
+        Error_Handler();
+    }
+
+    LL_USART_EnableIT_RXNE_RXFNE(pins.uart);
+    LL_USART_EnableIT_IDLE(pins.uart);
+    HAL_NVIC_SetPriority(pins.irq, 5, 0);
+    HAL_NVIC_EnableIRQ(pins.irq);
+    return true;
+}
+
+void board_crsf_uart_set_rx_task(TaskHandle_t task) {
+    crsfRxTask = task;
+}
+
+bool board_crsf_uart_available(void) {
+    return crsfRxHead != crsfRxTail;
+}
+
+uint8_t board_crsf_uart_read_byte(void) {
+    uint8_t const b = crsfRxBuf[crsfRxTail];
+    crsfRxTail = (uint16_t)((crsfRxTail + 1U) % CRSF_UART_RING_SIZE);
+    return b;
+}
+
+/* Bytes into the ring (a full ring drops the new byte; crsf.c's CRC then
+   drops the frame). An idle line ends a burst: wake the RX task. An
+   overrun is cleared, or its flag would keep this interrupt firing. */
+static void crsf_uart_irq(USART_TypeDef *uart) {
+    uint32_t const isr = uart->ISR;
+    if ((isr & USART_ISR_RXNE_RXFNE) != 0U) {
+        uint8_t const b = (uint8_t)uart->RDR;
+        uint16_t const nextHead = (uint16_t)((crsfRxHead + 1U) % CRSF_UART_RING_SIZE);
+        if (nextHead != crsfRxTail) {
+            crsfRxBuf[crsfRxHead] = b;
+            crsfRxHead = nextHead;
+        }
+    }
+    if ((isr & USART_ISR_ORE) != 0U) {
+        uart->ICR = USART_ICR_ORECF;
+    }
+    if ((isr & (USART_ISR_FE | USART_ISR_NE)) != 0U) {
+        uart->ICR = USART_ICR_FECF | USART_ICR_NECF;
+    }
+    if ((isr & USART_ISR_IDLE) != 0U) {
+        uart->ICR = USART_ICR_IDLECF;
+        if (crsfRxTask != NULL) {
+            BaseType_t higherPriorityTaskWoken = pdFALSE;
+            vTaskNotifyGiveFromISR(crsfRxTask, &higherPriorityTaskWoken);
+            portYIELD_FROM_ISR(higherPriorityTaskWoken);
+        }
+    }
+}
+
+void USART1_IRQHandler(void) {
+    crsf_uart_irq(USART1);
+}
+
+void UART4_IRQHandler(void) {
+    crsf_uart_irq(UART4);
+}
+
+void UART8_IRQHandler(void) {
+    crsf_uart_irq(UART8);
 }
 
 /* GPS: see board_gps_uart_init() in board.h. One ring buffer for both

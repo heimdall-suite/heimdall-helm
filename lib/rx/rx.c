@@ -28,8 +28,8 @@
 
 /* RX runs when the active driver has a frame (#78), or after this long
    without one, so signal loss is still detected -- well inside sbus.c's
-   42ms limit. Drivers without a wake (CRSF until #9, boards without an
-   SBUS UART) run on the timeout alone. */
+   42ms limit (crsf.c's is 100ms). Drivers without a wake (a board without
+   that protocol's UART) run on the timeout alone. */
 #define RX_WAKE_TIMEOUT_MS 10
 
 static const rx_driver_t *active_driver;
