@@ -68,22 +68,34 @@ Pins come from Rotorflight's RDMS-NEXUS_XR.config (the reference design)
 and INAV's NEXUSX target; `boards/nexus_xr/board.h` lists them and where
 the two disagree (UART4/UART6 TX and RX swapped, IMU CW180 vs CW0). The HSE
 crystal is in neither: `board.c` measures it against HSI at boot and only
-uses it if it is 8 MHz (`diag clock`). Not yet run on the board.
+uses it if it is 8 MHz (`diag clock`).
 
-Bring-up order, each step checked before the next:
+The case has no arrow: **forward is the servo-header end**, USB-C at the
+back. On USB alone the MCU, the IMU and the ELRS receiver all run; the
+servo `+` pins carry only the ESC/BEC voltage. The case's buttons are
+"FC BOOT" (STM32 DFU) and "RX BOOT" (the receiver's ESP32 bootloader, not
+bind).
 
-1. Save the stock setup: Rotorflight's `diff all`, dump and version; the
-   ELRS receiver's version and binding phrase.
-2. FC button held while plugging in: DFU (0483:df11)? Find out what the RX
-   button does.
-3. Flash Helm (`pio run -e nexus_xr -t upload`). LED PC10 blinks; the USB
-   CLI answers.
-4. `diag clock`: `source=HSE`, `hse_khz` near 8000.
-5. `dfu` from the CLI comes back as 0483:df11.
-6. `diag rx` with the radio on: channels move, the link line fills in;
-   radio off gives FAILSAFE.
-7. `diag imu`: OK; tilt the nose down and up to check the axes (#75).
-8. A servo on S1: the pulse follows its channel.
+Bring-up, 2026-12-03, USB only:
+
+1. Stock setup saved (Rotorflight 4.5.0 / RF 2.2: `version`, `diff all`,
+   `dump`); the receiver came unbound. The live dump agrees with the pin
+   map here.
+2. FC BOOT button -> DFU: not tried yet. Rotorflight's own `dfu` worked.
+3. Flashed over DFU; the USB CLI answers; the LED blinks.
+4. `diag clock`: `hse_khz` 7961-7992, `source=HSE`, 216 MHz.
+5. Helm's `dfu` comes back as 0483:df11.
+6. `diag rx`, bound to a GX15: sticks over the full range, link stats
+   (LQ 100), radio off gives FAILSAFE (#9).
+7. `diag imu`: CW180 is right (nose up +49°, nose down −44°, right side
+   down roll +49°).
+8. S1, S2, S3 and TAIL put out their own pulse widths at 50 Hz (logic
+   analyser, via failsafe values). Pulses and period read 0.25 % short;
+   whether that's the analyser or the board isn't known. ESC and a real
+   servo (needs a battery) not tried yet.
+
+The first settings save reset the board through the watchdog; fixed in
+#128 (single flash bank, see #97).
 
 ## Port inventory
 
