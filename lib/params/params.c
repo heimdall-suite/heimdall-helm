@@ -77,7 +77,8 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_ENUM("mag.source", HELM_MAG_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
 
     /* Receiver and telemetry ports (#55) default to where they're wired, so a
-       fresh board claims the right ports. Nothing reads these yet (#103). */
+       fresh board claims the right ports. CRSF reads input.port and
+       input.source (#9); SBUS and telemetry don't yet (#103). */
     P_PORT("input.port", HELM_INPUT_DEFAULT_PORT, PARAM_FLAG_REBOOT),
     P_ENUM("input.protocol", HELM_RX_DEFAULT_PROTOCOL_CRSF ? 1U : 0U, CHOICES_INPUT_PROTOCOL, PARAM_FLAG_REBOOT), /* successor of input_mode (#55) */
     P_ENUM("input.source", HELM_INPUT_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),

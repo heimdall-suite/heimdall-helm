@@ -42,6 +42,23 @@ static void diag_pipeline(void) {
     shell_print(line);
 }
 
+/* `rx`, second line: CRSF's link statistics, once a receiver has sent
+   any (#9); nothing on a board without CRSF. RSSI per antenna in dBm, LQ
+   (% of packets heard), SNR in dB, then the telemetry link back to the
+   radio. */
+__attribute__((noinline)) static void diag_rx_link(void) {
+    RxLinkStats s;
+    if (!rx_crsf_link_stats(&s)) {
+        return;
+    }
+    char line[112];
+    snprintf(line, sizeof(line),
+             "rx: link rssi=%d/%d lq=%u snr=%d ant=%u mode=%u pwr=%u down_rssi=%d down_lq=%u down_snr=%d\r\n",
+             s.uplink_rssi1_dbm, s.uplink_rssi2_dbm, s.uplink_lq, s.uplink_snr_db, s.active_antenna, s.rf_mode,
+             s.uplink_tx_power, s.downlink_rssi_dbm, s.downlink_lq, s.downlink_snr_db);
+    shell_print(line);
+}
+
 /* `rx`: the receiver frame, with frame age and lost-frame count. A small
    age with FAILSAFE means the receiver sends its failsafe bit (e.g.
    transmitter off); a growing age means no frames at all. */
@@ -58,6 +75,7 @@ static void diag_rx(void) {
     }
     snprintf(line + n, sizeof(line) - n, "]\r\n");
     shell_print(line);
+    diag_rx_link();
 }
 
 /* `mapping`: Pitch mode and target as mapping read them (#34). */

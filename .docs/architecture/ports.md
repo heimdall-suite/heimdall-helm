@@ -1,7 +1,7 @@
 # Ports, sources, and protocols
 
-Status: in use for GPS (#56). The receiver and telemetry settings exist
-but nothing reads them yet (#103); the magnetometer has no driver (#57). See
+Status: in use for GPS (#56), the magnetometer (#57) and CRSF input (#9).
+SBUS and telemetry don't read their settings yet (#103). See
 [#52](https://github.com/heimdall-suite/heimdall-helm/issues/52)/[#53](https://github.com/heimdall-suite/heimdall-helm/issues/53)/[#54](https://github.com/heimdall-suite/heimdall-helm/issues/54)/[#55](https://github.com/heimdall-suite/heimdall-helm/issues/55)/[#56](https://github.com/heimdall-suite/heimdall-helm/issues/56)/[#57](https://github.com/heimdall-suite/heimdall-helm/issues/57)
 for the landing sequence. This page replaces the `HELM_HAS_GPS`-style
 board-feature flag that [sensors.md](sensors.md) used to describe as

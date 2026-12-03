@@ -39,9 +39,9 @@ typedef enum {
        .docs/architecture/ports.md). .protocol means whatever the reader
        decides; this store doesn't check it.
 
-       gps is read by gps.c (#56). input and telemetry have defaults matching
-       each board's wiring, but nothing reads them yet (#103): rx.c and sport.c
-       use board.h's ports. mag is read by mag.c (#57). */
+       gps is read by gps.c (#56), mag by mag.c (#57). input.port and
+       input.source by crsf.c (#9); SBUS and telemetry still use board.h's
+       ports (#103). */
     PARAM_GPS_PORT,
     PARAM_GPS_PROTOCOL,
     PARAM_GPS_SOURCE,
