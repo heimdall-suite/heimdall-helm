@@ -118,6 +118,8 @@ Open either in any serial terminal once connected.
 | `diag temp` | Every temperature the board reads, in °C: `cpu` (the H743's own calibrated sensor, `HELM_HAS_CPU_TEMP`), `imu` and `baro` (each chip's own). `-` where a board has no such sensor or it has FAILED. All are chip temperatures: warmer than the board and much warmer than the air. On the matek_h743 bench, indoors, around 40/37/38 °C |
 | `diag baro` | Only on boards with `HELM_HAS_BARO` set (`matek_h743`, `afroflight32`) — dumps the baro sample queue's status + pressure/temperature, real chip reads as of #23 |
 | `diag gps` | Only on boards with `HELM_HAS_GPS_UART_TRANSPORT` set (`matek_h743`) — bytes received vs. valid (checksum-passing) NMEA sentences, the UTC date and time once RMC is valid, then each sentence ID (talker and type, e.g. `GNGGA`, `GPGSV`) with its count and average rate (GGA's rate is the module's update rate; GP/GL/GA/GB are GPS/GLONASS/Galileo/BeiDou), and the module's last `TXT` texts (make and firmware at power-on; u-blox's `txbuf alloc` means its output overflows the baud rate), for telling "module not talking" apart from "talking but no fix" on a bench with no sky view. `dropped` counts bytes lost to a full receive ring and should stay 0. The fix itself shows up in `diag telemetry`'s `gps_*` fields (`FAILED` until there is one) |
+| `diag i2c` | Only on boards with `HELM_HAS_EXT_I2C` set (`matek_h743`) — every 7-bit address that answers on `mag.port`'s I2C bus (port H by default), with its register 0x00, which is many chips' ID. For identifying a module before a driver claims it: the Holybro M9N's compass shows as `i2c ext: 0x0E answers, reg 0x00 = 0x10`, an IST8310 (#57). Takes turns on the bus with the mag task, so it's safe while the compass runs |
+| `diag mag` | Only on boards with `HELM_HAS_EXT_I2C` set (`matek_h743`) — the compass field in µT, in the chip's own axes, and its total; then `bound` (`mag.source` is direct, on a port and chip this board runs), the chip's address, `reads_ok` (about 50 a second), `misses`, and `found` (1 normally, more after a module was unplugged and found again). The total should be the Earth's field, about 50 µT here, but reads higher until the compass is calibrated: magnets and steel near it add to every axis (#57) |
 | `param list` / `param show <name>` / `param set <name> <value>` | Only on boards with `HELM_FEATURE_PARAMS_PERSIST` set (`matek_h743`, `afroflight32` — see `lib/params/`, issue #32) — generic get/set/enumerate over the persisted-param store. `test_counter` (throwaway proof, issue #32), `input_mode` (real: `lib/rx/rx.c`'s runtime SBUS/CRSF pick, `0`/`1`, issue #10), and `servo_rate` (real: `lib/servo/servo.c`'s PWM frame rate, `0`=50Hz/`1`=250Hz/`3`=333Hz (`2` deliberately unassigned), issue #31 — one setting for every output slot, since period is a per-timer property shared across every channel on it; put servos with different rate ceilings on different timer groups if they need to run at different rates) all take effect on next boot only, not live. `input_mode`/`servo_rate` are read once at their module's own container-start; the 32 `out<N>.min`/`.center`/`.max`/`.reversed` params ([![done #39](https://img.shields.io/badge/done-%2339-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/39), `N` = `output.c`'s own `slotConfigs[]` index, not the physical silkscreen label) are the exception: `output.c` reloads them from the param store every 20ms tick, so a `param set` here takes effect immediately, no reboot needed. They're validated before anything is written (#65, `param_set_output()`): `min`/`center`/`max` must be 500–2500 µs (the AGFRC B24CLM's electrical range; standard Futaba fits inside, Futaba SR/UR modes are unsupported) and keep `min ≤ center ≤ max` for that slot, and `reversed` must be 0/1 — otherwise the CLI prints `REJECTED -- <reason>` and nothing changes. Moving a whole range past its old values takes the right order (e.g. raise `max` before `center`). These limits protect the electronics only; set each slot's own `min`/`max` to the linkage's real mechanical travel. They only affect **function-fed** slots (e.g. Pitch): a passthrough slot ignores `min`/`center`/`max`/`reversed` entirely, and its endpoints/reverse belong in the transmitter (see [receiver-to-servo.md](architecture/receiver-to-servo.md)). `servo_rate` above 50 Hz is for digital servos only — analog servos (e.g. older Futaba) can overheat or misbehave at 250/333 Hz, and the rate is shared by every slot on a timer. On `matek_h743`, the same 32 params can also be set live over S.Port by a radio's Lua script ([![pending verify #42](https://img.shields.io/badge/pending_verify-%2342-yellow)](https://github.com/heimdall-suite/heimdall-helm/issues/42) `sportTelemetryPush()`) — `param set` remains the confirmed fallback if that doesn't land in time. Routing is params too since #72: `out<N>.src` (`0`=off, `1`-`16`=CH1-CH16, `32`=Pitch) and `pitch.mode.ch`/`pitch.target.ch` (`0`=none, `1`-`16`), all reboot-only. Failsafe per output since #66, live: `out<N>.fs` (`0`=hold (default), `1`=no pulses, `2`=value) and `out<N>.fs_value` (µs). A throttle must be `2`, at its idle position. Adding a param keeps saved settings (the flash record stores its own count, #72); remaining consumers (PID gains) build on this same interface |
 
 ## Machine interface (`cfg`)
@@ -141,7 +143,7 @@ bumping `proto`.
 
 ```json
 {"t":"info","proto":1,"board":"matek_h743","fw":"3a61cd7","reset":"software","servos":8,"uart":"abcdefg","i2c":"hi",
- "slots":[{"i":0,"label":"S3","src":"ch1"},{"i":1,"label":"S4","src":"pitch"}, ...]}
+ "slots":[{"i":0,"label":"S3","src":"ch1"},{"i":1,"label":"S4","src":"pitch"}, ...],"stream":["rc","out","telem"]}
 ```
 
 | Field | Meaning |
@@ -151,6 +153,7 @@ bumping `proto`.
 | `servos` | `HELM_SERVO_COUNT`. Only `out0`..`out<servos-1>` exist physically; the param table always has 8 |
 | `uart` / `i2c` | Port letters this board has for each transport (valid `.port` values) |
 | `slots` | Per output slot: silkscreen `label` and `src` — `chN` (1-based passthrough channel) or a function name (`pitch`). Trim/reverse only affect function-fed slots |
+| `stream` | Groups `cfg stream` can send (#71, below). Missing on older firmware: no live values there |
 
 **`cfg params`** → one `param` line per param, then `{"t":"end","n":47}`:
 
@@ -177,6 +180,72 @@ bumping `proto`.
 ```
 
 Anything else → `{"t":"error","status":"not_found","code":"unknown_command"}`.
+
+### Live values
+
+Added by [#71](https://github.com/heimdall-suite/heimdall-helm/issues/71)
+for the configurator's live views (receiver channels, output pulses,
+telemetry). Lines go out from the CLI task between commands
+(`lib/cli/cfg_live.c`), so a reply never has a stream line inside it, but
+stream lines can come between a command and its reply: **match a reply
+by its `t`, and route `rc`/`out`/`telem` lines elsewhere**.
+
+**`cfg mode`** → `{"t":"mode","status":"ok"}`. Turns the shell's echo off
+until the session lapses (below). Send it first.
+
+**`cfg fields`** → one `field` line per live value, in display order, then
+`{"t":"end","n":15}` (matek_h743):
+
+```json
+{"t":"field","name":"batt.v","group":"battery","unit":"V","dp":2}
+{"t":"field","name":"gps.date","group":"gps","kind":"date"}
+{"t":"field","name":"pitch.mode","group":"pitch","kind":"enum","choices":[[0,"OFF"],[1,"LIMIT"],[2,"ACTIVE"]]}
+```
+
+| Field | Meaning |
+|---|---|
+| `name` | Key in a `telem` line, and the client's translation key. Only what this board has: matek_h743 lists battery, GPS, baro, temperatures; afroflight32 baro and temperatures |
+| `group` | Which card the client shows it on |
+| `kind` | Absent for a plain number. `enum` (has `choices`, like `cfg params`), `date` (`yymmdd`), `time` (`hhmmss`, UTC) |
+| `unit` | Absent when there is none: `V`, `A`, `deg`, `m`, `m/s`, `Pa`, `degC`, `s` |
+| `dp` | Decimals the value is sent with; absent for 0 |
+
+The list is `kFields` in `lib/cli/cfg_live.c`: a new value is one row
+there, and the configurator shows it without a release of its own.
+
+**`cfg stream <group>[,<group>...] <hz>`** sets those groups to `hz`
+(clamped to 1..25; `0` stops them; groups not named keep their rate).
+**`cfg stream off`** stops all. → the rates now running:
+
+```json
+{"t":"stream","status":"ok","rates":{"rc":20,"out":20,"telem":2}}
+{"t":"stream","status":"rejected","code":"unknown_group","group":"link"}
+{"t":"stream","status":"rejected","code":"format"}
+```
+
+Then, at those rates:
+
+```json
+{"t":"rc","ch":[992,992,172,1811,992,992,992,992,1811,992,992,1240,992,992,992,992],"fs":0,"lost":3,"age":4}
+{"t":"out","us":[1500,1652,1500,1500,1500,1500,1500,1500]}
+{"t":"telem","batt.v":12.61,"batt.a":1.4,"gps.lat":null,"gps.sats":4,"temp.baro":null,"pitch.mode":1,"sys.up":312}
+```
+
+| Line | Fields |
+|---|---|
+| `rc` | `ch`: 16 raw channels (172/992/1811 = -100/0/+100 %, `RX_CHANNEL_RAW_*`). `fs`: 1 in failsafe. `lost`: frames lost since boot. `age`: ms since the last frame. Like `diag rx`, `fs` with a low `age` is the receiver's own failsafe; a growing `age` is no frames at all |
+| `out` | The pulse each output gets, in µs, as the servo stage wrote it (`diag pipeline`); `0` = no pulses. `servos` entries |
+| `telem` | Every `cfg fields` name. `null` when there is no value (failed sensor, no GPS fix) — never a made-up 0 |
+
+**`cfg ping`** → `{"t":"pong"}`.
+
+**The session lapses 2 s after the last `cfg` command** (any of them,
+`ping` included): every rate drops to 0 and the echo comes back. So a
+closed tab or a pulled cable can't leave the board streaming. A client
+pings about once a second while it streams.
+
+Bandwidth: afroflight32's CLI is a 115200 baud UART (~11 KB/s). rc and out
+at 20 Hz plus telem at 5 Hz is under half of that.
 
 ### Status and codes
 
@@ -205,6 +274,7 @@ localizes the code. The human `param set` prints the same result as text.
 | `unknown_param` | 8 | not_found | — |
 | `flash_write` | 9 | failed | — |
 | `unknown_command` | — | not_found | — (`cfg` only, not a param result) |
+| `unknown_group` | — | rejected | `group` (`cfg stream` only) |
 
 `#` is the `ParamResult` enum value (`lib/params/params.h`), append-only
 like `ParamId`. Binary transports (S.Port/CRSF param CRUD, future) send

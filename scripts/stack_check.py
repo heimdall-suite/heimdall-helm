@@ -38,7 +38,7 @@ INDIRECT = {
     "rx_start": ["sbus_*", "crsf_*", "board_sbus_uart_set_rx_task"],
     "rx_task": ["sbus_*", "crsf_*", "board_sbus_uart_set_rx_task"],
     "rx_poll": ["sbus_*", "crsf_*"],
-    "shell_task": ["cmd_*", "diag_dispatch", "print_help", "usb_cdc_*"],
+    "shell_task": ["cmd_*", "diag_dispatch", "print_help", "usb_cdc_*", "stream_poll"],  # poll hook: `cfg stream` (#71)
     "shell_print": ["usb_cdc_*"],
     "gps_setup": ["shell_print"],  # `gps setup` prints through the CLI
     "_printf_common": ["__ssputs_r"],
