@@ -73,6 +73,17 @@ void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName) {
     }
 }
 
+/* FreeRTOS hook: nothing is ready to run. Sleep until the next interrupt
+   (the 1 ms tick at the latest) instead of spinning at full clock: the
+   cores run their peripherals and wake on any interrupt, so timing only
+   changes by the few cycles a wake takes. Less heat, mostly. The barrier
+   first lets outstanding memory writes finish, as ARM recommends before
+   WFI. */
+void vApplicationIdleHook(void) {
+    __DSB();
+    __WFI();
+}
+
 /* Feeds HAL's millisecond tick (HAL_Delay() during board_init()) and,
    once the scheduler runs, FreeRTOS's. */
 void SysTick_Handler(void) {
