@@ -33,6 +33,8 @@ TESTS = {
     "test_cfg_stream": {"sources": ["lib/cli/cfg_stream.c"], "include": ["lib/cli"]},
     "test_crsf": {"sources": ["lib/rx/shared/rx_timeout.c", *_WITH_PARAMS],
                   "include": ["lib/rx", *_RTOS_HEADERS]},
+    "test_crsf_telemetry": {"sources": ["lib/telemetry/crsf_telemetry.c", "tests/stubs/fake_rtos.c"],
+                            "include": ["lib/telemetry", "lib/rx", *_RTOS_HEADERS]},
 }
 
 

@@ -49,6 +49,16 @@ uint8_t board_crsf_uart_read_byte(void) {
     return rxq[rxTail++];
 }
 
+/* What rx_crsf_send_frame() hands the board. */
+static uint8_t txq[256];
+static unsigned txLen;
+
+bool board_crsf_uart_write(uint8_t const *data, uint8_t len) {
+    memcpy(&txq[txLen], data, len);
+    txLen += len;
+    return true;
+}
+
 static void put(uint8_t const *bytes, unsigned n) {
     memcpy(&rxq[rxHead], bytes, n);
     rxHead += n;
@@ -263,6 +273,32 @@ static void test_binding(void) {
     check("back to source direct", param_set_u32(PARAM_INPUT_SOURCE, PARAM_PORT_SOURCE_DIRECT));
 }
 
+/* Telemetry out (#19): the frame is what build() makes, independently of
+   crsf.c's own framing; nothing goes out unbound or too long. */
+static void test_send_frame(void) {
+    static char const text[] = "LIMIT 7.0";
+    uint8_t want[64];
+    unsigned const wantLen = build(want, 0xC8, 0x21, (uint8_t const *)text, sizeof(text));
+
+    start();
+    txLen = 0;
+    check("bound: sent", rx_crsf_send_frame(0x21, (uint8_t const *)text, sizeof(text)));
+    check("bytes: sync, length, type, text and zero, CRC",
+          txLen == wantLen && memcmp(txq, want, wantLen) == 0);
+
+    uint8_t big[61] = {0};
+    txLen = 0;
+    check("61-byte payload: refused", !rx_crsf_send_frame(0x21, big, sizeof(big)) && txLen == 0);
+    check("60-byte payload: sent", rx_crsf_send_frame(0x21, big, 60) && txLen == 64);
+
+    check("set input.port G", param_set_u32(PARAM_INPUT_PORT, 6));
+    start();
+    txLen = 0;
+    check("unbound: refused, nothing sent", !rx_crsf_send_frame(0x21, (uint8_t const *)text, sizeof(text)) &&
+                                               txLen == 0);
+    check("back to port A", param_set_u32(PARAM_INPUT_PORT, 0));
+}
+
 static void test_timeout(void) {
     start();
     send_rc(kCenter);
@@ -294,6 +330,7 @@ int main(void) {
     test_link_stats();
     test_timeout();
     test_binding();
+    test_send_frame();
     printf("%s\n", failures ? "FAILED" : "passed");
     return failures ? 1 : 0;
 }

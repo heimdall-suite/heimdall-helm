@@ -23,6 +23,7 @@
    adapters that put it on a wire (S.Port #18, CRSF #19). */
 #define HELM_FEATURE_TELEMETRY 1
 #define HELM_FEATURE_TELEMETRY_SPORT 1
+#define HELM_FEATURE_TELEMETRY_CRSF 1 /* wanted; needs HELM_HAS_CRSF_TX */
 #define HELM_FEATURE_PARAMS_PERSIST 1
 
 /* `dfu` jumps into the chip's USB DFU ROM bootloader
@@ -62,6 +63,9 @@
    Supported, not yet tested with a receiver. input.protocol picks SBUS or
    CRSF per boot. */
 #define HELM_HAS_CRSF_UART 1
+/* No board_crsf_uart_write() yet: CRSF telemetry (#19) is nexus_xr only so
+   far. */
+#define HELM_HAS_CRSF_TX 0
 
 /* S.Port on UART7/PE8 (#18). Gates lib/telemetry/sport.c. Separate from
    HELM_FEATURE_TELEMETRY_SPORT: "has the transport" vs "wants it". */

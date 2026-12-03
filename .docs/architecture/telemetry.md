@@ -11,8 +11,17 @@ bench-verification for the 2026-09-24 race
 `afroflight32` has the table/gather task (it compiles unconditionally)
 but no S.Port UART transport yet
 ([#30](https://github.com/heimdall-suite/heimdall-helm/issues/30)), so
-nothing puts it on a wire there. CRSF is entirely unbuilt, on any board
-([#9](https://github.com/heimdall-suite/heimdall-helm/issues/9)/[#19](https://github.com/heimdall-suite/heimdall-helm/issues/19)).
+nothing puts it on a wire there.
+
+CRSF telemetry ([#19](https://github.com/heimdall-suite/heimdall-helm/issues/19))
+runs on `nexus_xr`, two-wire to its built-in receiver (UART5 TX PC12,
+`HELM_HAS_CRSF_TX`). So far it sends one frame: pitch mode and target as
+text in the flight mode frame (0x21), five times a second, which EdgeTX
+shows as the sensor **FM** (`OFF 50%`, `LIMIT 7.0`) without Lua.
+Bench-verified with a GX15, 2026-12-03. Set the radio's ExpressLRS
+**Telem Ratio** to 1:8: at "Std" (500 Hz) FM updated only every 1-2 s.
+`matek_h743` has no CRSF TX yet.
+
 See [README.md](README.md) for how this page fits with the rest of the
 architecture docs.
 
