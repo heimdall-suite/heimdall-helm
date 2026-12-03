@@ -163,8 +163,9 @@ bool board_ext_i2c_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t
    boost mode off. The voltage reading matched a 9.85 V battery
    (battery.c); the current hasn't been checked against a known load. */
 void board_battery_adc_init(void);
-uint16_t board_battery_adc_read_vbat_raw(void);
-uint16_t board_battery_adc_read_curr_raw(void);
+/* index: battery.c's voltage input, 0 (VBAT) only here. */
+uint16_t board_battery_adc_read_voltage_raw(uint8_t index);
+uint16_t board_battery_adc_read_current_raw(void);
 
 /* The H743's own temperature sensor (ADC3), deg C, from the two factory
    calibration points. The die, so warmer than the board. Sets ADC3 up on

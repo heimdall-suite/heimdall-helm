@@ -17,4 +17,10 @@ void crsf_telemetry_start(void);
    the length without it. */
 size_t crsf_telemetry_mode_text(float mode, float target, char *out, size_t size);
 
+/* CRSF battery frame payload (0x08): voltage and current in tenths,
+   big-endian, then capacity used (3 bytes) and remaining percent, both 0:
+   Helm doesn't count either. Negative values send 0. */
+#define CRSF_BATTERY_PAYLOAD_LEN 8U
+void crsf_telemetry_battery_payload(float volts, float amps, unsigned char out[CRSF_BATTERY_PAYLOAD_LEN]);
+
 #endif /* HELM_CRSF_TELEMETRY_H */

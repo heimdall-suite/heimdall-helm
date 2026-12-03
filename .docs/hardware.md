@@ -93,6 +93,11 @@ Bring-up, 2026-12-03, USB only:
    analyser, via failsafe values). Pulses and period read 0.25 % short;
    whether that's the analyser or the board isn't known. ESC and a real
    servo (needs a battery) not tried yet.
+9. `diag battery` with a receiver pack on the servo rail: BEC 6.65 V
+   against 6.6 V measured, BUS 5.08 V, EXT-V 0.04 V with nothing on it.
+   Ratios from Rotorflight's dump (`board_features.h`). `battery.input`
+   picks which one telemetry sends as the battery (CRSF: RxBt); BEC by
+   default. EXT-V not yet tried with a voltage on it.
 
 The first settings save reset the board through the watchdog; fixed in
 #128 (single flash bank, see #97).

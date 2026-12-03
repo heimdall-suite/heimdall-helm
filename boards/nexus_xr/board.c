@@ -311,6 +311,72 @@ void UART5_IRQHandler(void) {
     }
 }
 
+/* ---- Voltages on ADC1 ---- */
+
+static ADC_HandleTypeDef batteryAdc;
+static bool batteryAdcReady;
+
+/* In battery.input's order (board_features.h): BEC PC1, EXT-V PC0, BUS
+   PC2. ADC123_IN11, IN10, IN12. */
+static uint32_t const kBatteryChannels[HELM_BATTERY_VOLTAGE_COUNT] = {ADC_CHANNEL_11, ADC_CHANNEL_10,
+                                                                      ADC_CHANNEL_12};
+
+void board_battery_adc_init(void) {
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    __HAL_RCC_ADC1_CLK_ENABLE();
+
+    GPIO_InitTypeDef gpioInit = {0};
+    gpioInit.Pin = GPIO_PIN_0 | GPIO_PIN_1 | GPIO_PIN_2;
+    gpioInit.Mode = GPIO_MODE_ANALOG;
+    gpioInit.Pull = GPIO_NOPULL;
+    HAL_GPIO_Init(GPIOC, &gpioInit);
+
+    batteryAdc.Instance = ADC1;
+    /* APB2 54 MHz / 4 = 13.5 MHz; the F7's ADC takes up to 36 MHz. */
+    batteryAdc.Init.ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV4;
+    batteryAdc.Init.Resolution = ADC_RESOLUTION_12B; /* battery.c assumes 12-bit */
+    batteryAdc.Init.ScanConvMode = DISABLE;
+    batteryAdc.Init.ContinuousConvMode = DISABLE;
+    batteryAdc.Init.DiscontinuousConvMode = DISABLE;
+    batteryAdc.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
+    batteryAdc.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+    batteryAdc.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+    batteryAdc.Init.NbrOfConversion = 1;
+    batteryAdc.Init.DMAContinuousRequests = DISABLE;
+    batteryAdc.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+    batteryAdcReady = HAL_ADC_Init(&batteryAdc) == HAL_OK;
+}
+
+/* Blocking, polled. 480 cycles at 13.5 MHz (36 us) lets the divider's
+   high impedance charge the sampling capacitor. As on matek_h743, the
+   first conversion after a channel switch is thrown away. 0 if the ADC
+   didn't start or a conversion doesn't finish within 2 ms. */
+static uint16_t battery_adc_read_channel(uint32_t channel) {
+    ADC_ChannelConfTypeDef chanConfig = {0};
+    chanConfig.Channel = channel;
+    chanConfig.Rank = 1;
+    chanConfig.SamplingTime = ADC_SAMPLETIME_480CYCLES;
+    if (!batteryAdcReady || HAL_ADC_ConfigChannel(&batteryAdc, &chanConfig) != HAL_OK) {
+        return 0;
+    }
+
+    uint16_t raw = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        HAL_ADC_Start(&batteryAdc);
+        if (HAL_ADC_PollForConversion(&batteryAdc, 2) != HAL_OK) {
+            HAL_ADC_Stop(&batteryAdc);
+            return 0;
+        }
+        raw = (uint16_t)HAL_ADC_GetValue(&batteryAdc);
+        HAL_ADC_Stop(&batteryAdc);
+    }
+    return raw;
+}
+
+uint16_t board_battery_adc_read_voltage_raw(uint8_t index) {
+    return index < HELM_BATTERY_VOLTAGE_COUNT ? battery_adc_read_channel(kBatteryChannels[index]) : 0U;
+}
+
 /* ---- IMU on SPI1 ---- */
 
 static SPI_HandleTypeDef imuSpi;

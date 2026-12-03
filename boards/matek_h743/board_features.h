@@ -14,6 +14,16 @@
 #define HELM_HAS_MAG 0   /* none onboard; an external one is mag.* on port H (#57) */
 #define HELM_HAS_BLACKBOX_STORAGE 0 /* no logging storage driver yet (#44) */
 #define HELM_HAS_BATTERY_SENSE 1 /* power board, ADC1: PC0 voltage, PC1 current (#24) */
+/* Scales from aoa-boat-controller: voltage 21.0, checked against a 9.85 V
+   battery (11.0, used by other Matek H743 variants, read about half);
+   current 66.7 A per volt, from Matek's manual, not checked against a
+   known load. */
+#define HELM_BATTERY_VOLTAGE_COUNT 1
+#define HELM_BATTERY_VOLTAGE_NAMES {"VBAT"}
+#define HELM_BATTERY_VOLTAGE_SCALES {21.0f}
+#define HELM_BATTERY_INPUT_CHOICES "0=VBAT"
+#define HELM_BATTERY_HAS_CURRENT 1
+#define HELM_BATTERY_CURRENT_SCALE 66.7f
 #define HELM_HAS_CPU_TEMP 1 /* the H743's own sensor, ADC3, factory-calibrated */
 #define HELM_HAS_HSE_MEASUREMENT 0 /* 8 MHz crystal, as ArduPilot and Betaflight */
 
