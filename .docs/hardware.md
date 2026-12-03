@@ -82,7 +82,7 @@ Bring-up, 2026-12-03, USB only:
    `dump`); the receiver came unbound. The live dump agrees with the pin
    map here.
 2. FC BOOT button -> DFU: not tried yet. Rotorflight's own `dfu` worked.
-3. Flashed over DFU; the USB CLI answers. LED blink not checked.
+3. Flashed over DFU; the USB CLI answers; the LED blinks.
 4. `diag clock`: `hse_khz` 7961-7992, `source=HSE`, 216 MHz.
 5. Helm's `dfu` comes back as 0483:df11.
 6. `diag rx`, bound to a GX15: sticks over the full range, link stats
