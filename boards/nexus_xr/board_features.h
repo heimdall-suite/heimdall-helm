@@ -1,50 +1,62 @@
 #ifndef HELM_BOARD_FEATURES_H
 #define HELM_BOARD_FEATURES_H
 
-/* nexus_xr (RadioMaster Nexus XR, STM32F722): everything 0 until the board
-   is on the bench and each fact is confirmed. board.c #errors until then.
-   The facts noted below come from the docs (.docs/hardware.md), not from
-   the board. */
-#define HELM_HAS_IMU 0
-#define HELM_HAS_BARO 0
+/* nexus_xr (RadioMaster Nexus-XR, STM32F722RET6). Pins come from
+   Rotorflight's RDMS-NEXUS_XR.config and INAV's NEXUSX target (board.h).
+   Nothing is confirmed on the board yet. */
+
+/* HELM_HAS_*: what is physically on the board. */
+#define HELM_HAS_IMU 1 /* ICM42688P, SPI1 */
+/* Rows: the board's forward, right and down (arrow forward), in chip
+   axes (#75). Rotorflight's CW180 (chip x and y backwards from the board,
+   chip z up); INAV says CW0. Unconfirmed: check with a tilt. */
+#define HELM_IMU_CHIP_TO_BOARD {{-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}}
+#define HELM_HAS_BARO 0 /* SPL06-001 on I2C3: no driver yet */
 #define HELM_HAS_MAG 0
-#define HELM_HAS_BLACKBOX_STORAGE 0
-#define HELM_HAS_BATTERY_SENSE 0
+#define HELM_HAS_BLACKBOX_STORAGE 0 /* W25N02K on SPI2: no driver yet */
+#define HELM_HAS_BATTERY_SENSE 0    /* ADC PC0/PC1/PC2: not wired up yet */
 #define HELM_HAS_CPU_TEMP 0
+#define HELM_HAS_HSE_MEASUREMENT 1 /* board_hse_measured_khz(), `diag clock` */
 
+/* HELM_FEATURE_*: what Helm runs on it. */
 #define HELM_FEATURE_BLACKBOX 0
-#define HELM_FEATURE_TELEMETRY 0
+#define HELM_FEATURE_TELEMETRY 1
 #define HELM_FEATURE_TELEMETRY_SPORT 0
-#define HELM_FEATURE_PARAMS_PERSIST 0
+#define HELM_FEATURE_PARAMS_PERSIST 1 /* lib/params/stm32f7.c, sector 7 */
 
-#define HELM_HAS_ROM_BOOTLOADER_JUMP 0
-#define HELM_FEATURE_CLI 0
-#define HELM_HAS_DEBUG_LED 0
-#define HELM_HAS_IWDG 0
+#define HELM_HAS_ROM_BOOTLOADER_JUMP 1 /* `dfu`; the FC button is the fallback */
+#define HELM_FEATURE_CLI 1             /* USB CDC */
+#define HELM_HAS_DEBUG_LED 1           /* LED 1, PC10 */
+#define HELM_HAS_IWDG 1
 
 /* The onboard ExpressLRS receiver speaks CRSF. Exactly one must be 1. */
 #define HELM_RX_DEFAULT_PROTOCOL_SBUS 0
 #define HELM_RX_DEFAULT_PROTOCOL_CRSF 1
 
-/* Ports (#53), per the docs. Ports C and D share pins between transports,
-   and D can also be a servo output; only one use at a time (#52, #54). */
-#define HELM_HAS_PORT_A_UART 0 /* UART4 */
-#define HELM_HAS_PORT_B_UART 0 /* UART6 */
-#define HELM_HAS_PORT_C_UART 0 /* UART3, or I2C2 below */
-#define HELM_HAS_PORT_C_I2C 0  /* I2C2 */
-#define HELM_HAS_PORT_D_UART 0 /* UART1, AUX/SBUS header, or I2C1, or a servo output */
-#define HELM_HAS_PORT_D_I2C 0  /* I2C1 */
-#define HELM_HAS_PORT_E_UART 0 /* UART5: the onboard receiver, not a connector (`source = onboard`) */
+/* Ports (#53). UART4 and UART6 have TX and RX the other way round in
+   Rotorflight's config than in INAV's; nothing uses them yet. C and D
+   share pins between transports, and D can also be a servo output. */
+#define HELM_HAS_PORT_A_UART 1 /* UART4, PA0/PA1 */
+#define HELM_HAS_PORT_B_UART 1 /* UART6, PC6/PC7 */
+#define HELM_HAS_PORT_C_UART 1 /* UART3, PB10/PB11, or I2C2 below */
+#define HELM_HAS_PORT_C_I2C 1  /* I2C2 */
+#define HELM_HAS_PORT_D_UART 1 /* UART1, PB6/PB7, case "AUX"/"SBUS", or I2C1 */
+#define HELM_HAS_PORT_D_I2C 1  /* I2C1 */
+#define HELM_HAS_PORT_E_UART 1 /* UART5: the onboard receiver, not a connector */
+/* UART2 RX PA3, case "TLM". Rotorflight leaves TX (PA2) unassigned, so
+   receive only. */
+#define HELM_HAS_PORT_F_UART 1
 
 #define HELM_HAS_SBUS_UART 0
-/* The onboard ELRS receiver, on UART5: board_crsf_uart_*() comes with
-   bring-up (#9). */
-#define HELM_HAS_CRSF_UART 0
+/* The onboard ELRS receiver, on port E (UART5 RX PD2), powered via PC8. */
+#define HELM_HAS_CRSF_UART 1
 #define HELM_HAS_SPORT_UART 0
 #define HELM_HAS_GPS_UART_TRANSPORT 0
 #define HELM_HAS_EXT_I2C 0
-#define HELM_SERVO_COUNT 0
-#define HELM_OUTPUT_NAMES {""}
+
+/* S1-S3, TAIL, ESC: case labels (INAV's target). Pins: board_servo.h. */
+#define HELM_SERVO_COUNT 5
+#define HELM_OUTPUT_NAMES {"S1", "S2", "S3", "TAIL", "ESC"}
 
 /* Default ports (#54-#56), so a fresh board claims what is wired. Values
    are params.h's port index (A=0) and PARAM_PORT_SOURCE_*. */
@@ -52,7 +64,7 @@
 #define HELM_GPS_DEFAULT_SOURCE PARAM_PORT_SOURCE_NONE
 #define HELM_MAG_DEFAULT_PORT PARAM_PORT_UNSET
 #define HELM_MAG_DEFAULT_SOURCE PARAM_PORT_SOURCE_NONE
-#define HELM_INPUT_DEFAULT_PORT PARAM_PORT_UNSET /* the onboard ELRS receiver, UART5 */
+#define HELM_INPUT_DEFAULT_PORT 4U /* E, UART5: the onboard ELRS receiver */
 #define HELM_INPUT_DEFAULT_SOURCE PARAM_PORT_SOURCE_ONBOARD
 #define HELM_TELEMETRY_DEFAULT_PORT PARAM_PORT_UNSET
 #define HELM_TELEMETRY_DEFAULT_SOURCE PARAM_PORT_SOURCE_NONE
@@ -62,8 +74,8 @@
 #define HELM_FEATURE_TEST_FUNCTION 0
 #endif
 
-/* Size of the supervisor's module table (#80): not ported yet. Too small stops the
-   board at boot (supervisor_register()). */
+/* Size of the supervisor's module table (#80). Too small stops the board
+   at boot (supervisor_register()). */
 #define HELM_SUPERVISOR_MAX_MODULES 12
 
 #endif /* HELM_BOARD_FEATURES_H */

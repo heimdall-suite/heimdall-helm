@@ -10,8 +10,8 @@ adds Claude-Code-specific notes on top.
 
 PlatformIO, `framework = stm32cube` (raw HAL/LL, no Arduino) + FreeRTOS.
 `matek_h743` (bench board) and `afroflight32` (Naze32) build and run;
-`nexus_xr` intentionally `#error`s until the board is on the bench
-(`boards/nexus_xr/board.h`). `matek_h743` flashes over USB DFU;
+`nexus_xr` builds from its reference-design pin map but hasn't run on
+the board yet (`boards/nexus_xr/board.h`). `matek_h743` flashes over USB DFU;
 `afroflight32` over its serial ROM bootloader, since its "USB" port is a
 USB-serial converter on a UART. Both CLIs have `dfu`, which jumps into
 the ROM bootloader, so BOOT0 isn't needed (`.docs/cli.md`).
@@ -31,9 +31,9 @@ Not built yet: the control law itself (Pitch passes its target through,
 #50) and attitude estimation (#49). Confirm architecture direction with
 the user before building those out.
 
-Build: `pio run -e <matek_h743|afroflight32|nexus_xr>` (from repo root;
-`nexus_xr` fails intentionally). `python scripts/ci_check.py` runs what CI
-runs: all three builds plus size and stack limits (`.docs/ci.md`).
+Build: `pio run -e <matek_h743|afroflight32|nexus_xr>` (from repo root).
+`python scripts/ci_check.py` runs what CI runs: the builds plus size and
+stack limits (`.docs/ci.md`).
 Tests on the PC: `python scripts/run_tests.py` (gcc; `tests/`, #107).
 
 ## Layout

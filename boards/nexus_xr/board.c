@@ -1,10 +1,418 @@
 #include "board.h"
+#include "board_features.h"
+#include "stm32f7xx_hal.h"
+#include "stm32f7xx_ll_usart.h"
+#include <stdbool.h>
+#include <stddef.h>
 
-#error \
-    "nexus_xr board.c is a placeholder: the HSE crystal is unconfirmed and " \
-    "nothing is bench-checked (see board.h: pins from Rotorflight's " \
-    "RDMS-NEXUS_XR.config). Fill it in against the real board, then " \
-    "delete this #error."
+/* In src/main.c. */
+extern void Error_Handler(void);
+
+/* nexus_xr: see board.h for where each pin comes from. Nothing in this
+   file has run on the board yet. */
+
+/* ---- Clock ---- */
+
+/* The crystal's frequency is in neither Rotorflight's nor INAV's config
+   (both fall back to 8 MHz). So it is measured before use: TIM11's input
+   can be remapped to HSE_RTC (HSE / RTCPRE), and TIM11 counts on the
+   internal 16 MHz HSI meanwhile (HSI is within 1 %). Only an 8 MHz
+   crystal is used; anything else, or none, leaves the board on HSI.
+
+   Either way the PLL makes the same clocks: 216 MHz core, 54 MHz on both
+   APB buses (timers 108 MHz), 48 MHz for USB. HSI is less precise: USB
+   may be unreliable on it, UARTs are fine. */
+#define HSE_EXPECTED_KHZ 8000U
+#define HSE_TOLERANCE_KHZ 160U /* 2 %: HSI's own error, with margin */
+#define HSE_RTC_DIVIDER 8U     /* RTCPRE: 8 MHz -> 1 MHz on TIM11 */
+#define HSE_CAPTURES 16U       /* each spans 8 HSE_RTC periods (IC prescaler) */
+
+static uint32_t hseMeasuredKhz;
+static bool clockOnHse;
+
+static bool wait_flag(volatile uint32_t const *reg, uint32_t mask) {
+    for (uint32_t n = 0; n < 200000U; n++) {
+        if ((*reg & mask) != 0U) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* HSE frequency in kHz, or 0 if it doesn't start. Runs on reset clocks:
+   HSI 16 MHz, no APB dividers, so TIM11 counts at 16 MHz. */
+static uint32_t measure_hse_khz(void) {
+    RCC->CR |= RCC_CR_HSEON;
+    if (!wait_flag(&RCC->CR, RCC_CR_HSERDY)) {
+        RCC->CR &= ~RCC_CR_HSEON;
+        return 0;
+    }
+    MODIFY_REG(RCC->CFGR, RCC_CFGR_RTCPRE, HSE_RTC_DIVIDER << RCC_CFGR_RTCPRE_Pos);
+
+    __HAL_RCC_TIM11_CLK_ENABLE();
+    TIM11->CR1 = 0;
+    TIM11->PSC = 0;
+    TIM11->ARR = 0xFFFFU;
+    TIM11->OR = TIM_TIM11_HSE;
+    /* CC1 input on TI1, capture every 8th edge. */
+    TIM11->CCMR1 = TIM_CCMR1_CC1S_0 | TIM_CCMR1_IC1PSC_0 | TIM_CCMR1_IC1PSC_1;
+    TIM11->CCER = TIM_CCER_CC1E;
+    TIM11->EGR = TIM_EGR_UG;
+    TIM11->CR1 = TIM_CR1_CEN;
+
+    uint32_t sum = 0;
+    bool ok = wait_flag(&TIM11->SR, TIM_SR_CC1IF);
+    uint16_t last = (uint16_t)TIM11->CCR1; /* reading clears CC1IF */
+    for (uint32_t i = 0; ok && i < HSE_CAPTURES; i++) {
+        ok = wait_flag(&TIM11->SR, TIM_SR_CC1IF);
+        uint16_t const now = (uint16_t)TIM11->CCR1;
+        sum += (uint16_t)(now - last);
+        last = now;
+    }
+
+    TIM11->CR1 = 0;
+    TIM11->OR = TIM_TIM11_GPIO;
+    __HAL_RCC_TIM11_CLK_DISABLE();
+    if (!ok || sum == 0U) {
+        RCC->CR &= ~RCC_CR_HSEON;
+        return 0;
+    }
+    /* Each capture: 8 HSE_RTC periods = 8 * HSE_RTC_DIVIDER HSE cycles. */
+    uint64_t const hseCycles = (uint64_t)HSE_CAPTURES * 8U * HSE_RTC_DIVIDER;
+    return (uint32_t)((hseCycles * 16000U) / sum);
+}
+
+__attribute__((noinline)) static void system_clock_config(void) {
+    hseMeasuredKhz = measure_hse_khz();
+    clockOnHse = hseMeasuredKhz + HSE_TOLERANCE_KHZ >= HSE_EXPECTED_KHZ &&
+                 hseMeasuredKhz <= HSE_EXPECTED_KHZ + HSE_TOLERANCE_KHZ;
+    if (!clockOnHse) {
+        RCC->CR &= ~RCC_CR_HSEON;
+    }
+
+    __HAL_RCC_PWR_CLK_ENABLE();
+    __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
+
+    /* PLL input 1 MHz from either source; x432 = 432 MHz VCO, /2 = 216 MHz
+       core, /9 = 48 MHz USB. */
+    RCC_OscInitTypeDef oscInit = {0};
+    if (clockOnHse) {
+        oscInit.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+        oscInit.HSEState = RCC_HSE_ON;
+        oscInit.PLL.PLLSource = RCC_PLLSOURCE_HSE;
+        oscInit.PLL.PLLM = HSE_EXPECTED_KHZ / 1000U;
+    } else {
+        oscInit.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+        oscInit.HSIState = RCC_HSI_ON;
+        oscInit.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+        oscInit.PLL.PLLSource = RCC_PLLSOURCE_HSI;
+        oscInit.PLL.PLLM = 16;
+    }
+    oscInit.PLL.PLLState = RCC_PLL_ON;
+    oscInit.PLL.PLLN = 432;
+    oscInit.PLL.PLLP = RCC_PLLP_DIV2;
+    oscInit.PLL.PLLQ = 9;
+    if (HAL_RCC_OscConfig(&oscInit) != HAL_OK) {
+        Error_Handler();
+    }
+
+    /* 216 MHz needs the regulator's over-drive mode. */
+    if (HAL_PWREx_EnableOverDrive() != HAL_OK) {
+        Error_Handler();
+    }
+
+    RCC_ClkInitTypeDef clkInit = {0};
+    clkInit.ClockType = RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
+    clkInit.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
+    clkInit.AHBCLKDivider = RCC_SYSCLK_DIV1;
+    /* Both /4: 54 MHz, so every timer runs at 108 MHz and the servo code's
+       one timer clock holds (board_servo.h). */
+    clkInit.APB1CLKDivider = RCC_HCLK_DIV4;
+    clkInit.APB2CLKDivider = RCC_HCLK_DIV4;
+    if (HAL_RCC_ClockConfig(&clkInit, FLASH_LATENCY_7) != HAL_OK) {
+        Error_Handler();
+    }
+
+    /* USB's 48 MHz from PLLQ, not the PLLSAI. */
+    RCC_PeriphCLKInitTypeDef periphInit = {0};
+    periphInit.PeriphClockSelection = RCC_PERIPHCLK_CLK48;
+    periphInit.Clk48ClockSelection = RCC_CLK48SOURCE_PLL;
+    if (HAL_RCCEx_PeriphCLKConfig(&periphInit) != HAL_OK) {
+        Error_Handler();
+    }
+
+    /* Flash prefetch and the ART accelerator; the instruction cache. The
+       data cache stays off: settings are read straight from flash after a
+       write (lib/params/stm32f7.c). */
+    __HAL_FLASH_ART_ENABLE();
+    __HAL_FLASH_PREFETCH_BUFFER_ENABLE();
+    SCB_EnableICache();
+}
+
+uint32_t board_hse_measured_khz(void) {
+    return hseMeasuredKhz;
+}
+
+bool board_clock_on_hse(void) {
+    return clockOnHse;
+}
+
+/* ---- LED ---- */
+
+/* LED 1 on PC10. Whether it's lit high or low isn't known yet; it blinks
+   either way. */
+static void led_init(void) {
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+
+    GPIO_InitTypeDef gpioInit = {0};
+    gpioInit.Pin = GPIO_PIN_10;
+    gpioInit.Mode = GPIO_MODE_OUTPUT_PP;
+    gpioInit.Pull = GPIO_NOPULL;
+    gpioInit.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOC, &gpioInit);
+}
+
+void board_led_toggle(void) {
+    HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_10);
+}
+
+/* ---- Receiver power ---- */
+
+/* PC8 is Rotorflight's PINIO 1 with pinio_config 129: an output, inverted.
+   With its switch off, the normal state, an inverted PINIO drives the pin
+   high, and the receiver works then; so high = receiver on. */
+static void receiver_power_on(void) {
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    HAL_GPIO_WritePin(GPIOC, GPIO_PIN_8, GPIO_PIN_SET);
+
+    GPIO_InitTypeDef gpioInit = {0};
+    gpioInit.Pin = GPIO_PIN_8;
+    gpioInit.Mode = GPIO_MODE_OUTPUT_PP;
+    gpioInit.Pull = GPIO_NOPULL;
+    gpioInit.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOC, &gpioInit);
+}
+
+/* ---- CRSF on UART5 ---- */
+
+/* 420000 baud is 42 bytes a millisecond; the RX task reads at least every
+   10 ms (rx.c). */
+#define CRSF_UART_RING_SIZE 1024U
+#define CRSF_PORT_INDEX 4U /* E: the onboard receiver (board_features.h) */
+
+static volatile uint8_t crsfRxBuf[CRSF_UART_RING_SIZE];
+static volatile uint16_t crsfRxHead;
+static volatile uint16_t crsfRxTail;
+static TaskHandle_t crsfRxTask;
+
+bool board_crsf_uart_init(uint8_t portIndex) {
+    if (portIndex != CRSF_PORT_INDEX) {
+        return false;
+    }
+
+    __HAL_RCC_GPIOD_CLK_ENABLE();
+    __HAL_RCC_UART5_CLK_ENABLE();
+
+    /* RX PD2, AF8. TX (PC12) stays free for CRSF telemetry (#19). */
+    GPIO_InitTypeDef gpioInit = {0};
+    gpioInit.Pin = GPIO_PIN_2;
+    gpioInit.Mode = GPIO_MODE_AF_PP;
+    gpioInit.Pull = GPIO_PULLUP;
+    gpioInit.Speed = GPIO_SPEED_FREQ_LOW;
+    gpioInit.Alternate = GPIO_AF8_UART5;
+    HAL_GPIO_Init(GPIOD, &gpioInit);
+
+    /* Static: keeps this function's frame small. Set up once per boot. */
+    static UART_HandleTypeDef handle;
+    handle = (UART_HandleTypeDef){0};
+    handle.Instance = UART5;
+    handle.Init.BaudRate = 420000;
+    handle.Init.WordLength = UART_WORDLENGTH_8B;
+    handle.Init.StopBits = UART_STOPBITS_1;
+    handle.Init.Parity = UART_PARITY_NONE;
+    handle.Init.Mode = UART_MODE_RX;
+    handle.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+    handle.Init.OverSampling = UART_OVERSAMPLING_16;
+    handle.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
+    if (HAL_UART_Init(&handle) != HAL_OK) {
+        Error_Handler();
+    }
+
+    LL_USART_EnableIT_RXNE(UART5);
+    LL_USART_EnableIT_IDLE(UART5);
+    HAL_NVIC_SetPriority(UART5_IRQn, 5, 0);
+    HAL_NVIC_EnableIRQ(UART5_IRQn);
+    return true;
+}
+
+void board_crsf_uart_set_rx_task(TaskHandle_t task) {
+    crsfRxTask = task;
+}
+
+bool board_crsf_uart_available(void) {
+    return crsfRxHead != crsfRxTail;
+}
+
+uint8_t board_crsf_uart_read_byte(void) {
+    uint8_t const b = crsfRxBuf[crsfRxTail];
+    crsfRxTail = (uint16_t)((crsfRxTail + 1U) % CRSF_UART_RING_SIZE);
+    return b;
+}
+
+/* As matek_h743's: bytes into the ring, error flags cleared so the
+   interrupt can't keep firing, and a wake when the line goes idle. */
+void UART5_IRQHandler(void) {
+    uint32_t const isr = UART5->ISR;
+    if ((isr & USART_ISR_RXNE) != 0U) {
+        uint8_t const b = (uint8_t)UART5->RDR;
+        uint16_t const nextHead = (uint16_t)((crsfRxHead + 1U) % CRSF_UART_RING_SIZE);
+        if (nextHead != crsfRxTail) {
+            crsfRxBuf[crsfRxHead] = b;
+            crsfRxHead = nextHead;
+        }
+    }
+    if ((isr & USART_ISR_ORE) != 0U) {
+        UART5->ICR = USART_ICR_ORECF;
+    }
+    if ((isr & (USART_ISR_FE | USART_ISR_NE)) != 0U) {
+        UART5->ICR = USART_ICR_FECF | USART_ICR_NCF;
+    }
+    if ((isr & USART_ISR_IDLE) != 0U) {
+        UART5->ICR = USART_ICR_IDLECF;
+        if (crsfRxTask != NULL) {
+            BaseType_t higherPriorityTaskWoken = pdFALSE;
+            vTaskNotifyGiveFromISR(crsfRxTask, &higherPriorityTaskWoken);
+            portYIELD_FROM_ISR(higherPriorityTaskWoken);
+        }
+    }
+}
+
+/* ---- IMU on SPI1 ---- */
+
+static SPI_HandleTypeDef imuSpi;
+
+static void imu_spi_cs_low(void) {
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_RESET);
+}
+
+static void imu_spi_cs_high(void) {
+    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_SET);
+}
+
+void board_imu_spi_init(void) {
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_SPI1_CLK_ENABLE();
+
+    /* SCK PA5, MISO PA6, MOSI PA7: AF5. */
+    GPIO_InitTypeDef gpioInit = {0};
+    gpioInit.Pin = GPIO_PIN_5 | GPIO_PIN_6 | GPIO_PIN_7;
+    gpioInit.Mode = GPIO_MODE_AF_PP;
+    gpioInit.Pull = GPIO_NOPULL;
+    gpioInit.Speed = GPIO_SPEED_FREQ_HIGH;
+    gpioInit.Alternate = GPIO_AF5_SPI1;
+    HAL_GPIO_Init(GPIOA, &gpioInit);
+
+    /* Chip select PA4 as a GPIO, idle high. */
+    imu_spi_cs_high();
+    gpioInit.Pin = GPIO_PIN_4;
+    gpioInit.Mode = GPIO_MODE_OUTPUT_PP;
+    gpioInit.Alternate = 0;
+    HAL_GPIO_Init(GPIOA, &gpioInit);
+
+    /* APB2 54 MHz / 64 = 844 kHz: slow on purpose for a first try, as
+       matek_h743 started. The ICM42688P takes up to 24 MHz. */
+    imuSpi.Instance = SPI1;
+    imuSpi.Init.Mode = SPI_MODE_MASTER;
+    imuSpi.Init.Direction = SPI_DIRECTION_2LINES;
+    imuSpi.Init.DataSize = SPI_DATASIZE_8BIT;
+    imuSpi.Init.CLKPolarity = SPI_POLARITY_LOW; /* mode 0 */
+    imuSpi.Init.CLKPhase = SPI_PHASE_1EDGE;
+    imuSpi.Init.NSS = SPI_NSS_SOFT;
+    imuSpi.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_64;
+    imuSpi.Init.FirstBit = SPI_FIRSTBIT_MSB;
+    imuSpi.Init.TIMode = SPI_TIMODE_DISABLE;
+    imuSpi.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
+    imuSpi.Init.NSSPMode = SPI_NSS_PULSE_DISABLE;
+    if (HAL_SPI_Init(&imuSpi) != HAL_OK) {
+        Error_Handler();
+    }
+}
+
+#define IMU_SPI_TIMEOUT_MS 2U
+
+bool board_imu_spi_write_reg(uint8_t reg, uint8_t value) {
+    uint8_t const txBuf[2] = {(uint8_t)(reg & 0x7FU), value}; /* MSB clear = write */
+
+    imu_spi_cs_low();
+    bool const ok = HAL_SPI_Transmit(&imuSpi, (uint8_t *)txBuf, sizeof(txBuf), IMU_SPI_TIMEOUT_MS) == HAL_OK;
+    imu_spi_cs_high();
+    return ok;
+}
+
+bool board_imu_spi_read_regs(uint8_t startReg, uint8_t *buf, uint8_t len) {
+    uint8_t const addr = (uint8_t)(startReg | 0x80U); /* MSB set = read */
+
+    imu_spi_cs_low();
+    bool const ok = HAL_SPI_Transmit(&imuSpi, (uint8_t *)&addr, 1, IMU_SPI_TIMEOUT_MS) == HAL_OK &&
+                    HAL_SPI_Receive(&imuSpi, buf, len, IMU_SPI_TIMEOUT_MS) == HAL_OK;
+    imu_spi_cs_high();
+    return ok;
+}
+
+/* ---- Watchdog ---- */
+
+/* IWDG on LSI (32 kHz nominal) / 32 = 1 ms per count; reload 249 gives
+   about 250 ms, as on matek_h743. */
+static IWDG_HandleTypeDef iwdg;
+
+void board_iwdg_init(void) {
+    iwdg.Instance = IWDG;
+    iwdg.Init.Prescaler = IWDG_PRESCALER_32;
+    iwdg.Init.Reload = 249;
+    iwdg.Init.Window = IWDG_WINDOW_DISABLE;
+    if (HAL_IWDG_Init(&iwdg) != HAL_OK) {
+        Error_Handler();
+    }
+}
+
+void board_iwdg_refresh(void) {
+    HAL_IWDG_Refresh(&iwdg);
+}
+
+/* ---- Reset cause (#101) ---- */
+
+static uint32_t resetFlags;
+
+static void capture_reset_flags(void) {
+    resetFlags = RCC->CSR;
+    RCC->CSR |= RCC_CSR_RMVF;
+}
+
+uint32_t board_reset_flags(void) {
+    return resetFlags;
+}
+
+const char *board_reset_cause(void) {
+    static const struct {
+        uint32_t flag;
+        const char *name;
+    } kCauses[] = {
+        {RCC_CSR_IWDGRSTF, "watchdog"}, {RCC_CSR_WWDGRSTF, "window watchdog"},
+        {RCC_CSR_LPWRRSTF, "low power"}, {RCC_CSR_SFTRSTF, "software"},
+        {RCC_CSR_PORRSTF, "power-on"},   {RCC_CSR_BORRSTF, "brownout"},
+        {RCC_CSR_PINRSTF, "reset pin"},
+    };
+    for (size_t i = 0; i < sizeof(kCauses) / sizeof(kCauses[0]); i++) {
+        if ((resetFlags & kCauses[i].flag) != 0U) {
+            return kCauses[i].name;
+        }
+    }
+    return "unknown";
+}
 
 void board_init(void) {
+    capture_reset_flags();
+    system_clock_config();
+    led_init();
+    receiver_power_on();
 }

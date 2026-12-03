@@ -118,8 +118,8 @@ their prescaler/reload numbers (different nominal LSI frequency per
 chip family) despite sharing the same register shape. Both
 bench-verified via the CLI's `diag wedge` (`lib/diag/diag.c`): starving
 the supervisor and confirming the board actually resets. ![not ported](https://img.shields.io/badge/not_ported-lightgrey)
-on `nexus_xr` (STM32F7, still blocked on its hardware `#error`) —
-`HELM_HAS_IWDG` is 0 there.
+on `nexus_xr` (STM32F7): `HELM_HAS_IWDG` is 1 there, not yet tried on
+the board.
 
 ## Case study: Input (RX), dual-protocol selection
 

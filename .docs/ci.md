@@ -13,8 +13,8 @@ path:
   PlatformIO is installed, and Linux adds the address and
   undefined-behavior sanitizers. A failing test fails `build`, so blocks
   the merge.
-- **Build:** `matek_h743`, `matek_h743_test` and `afroflight32`. Not
-  `nexus_xr`, which fails on purpose.
+- **Build:** `matek_h743`, `matek_h743_test`, `afroflight32` and
+  `nexus_xr`.
 - **RAM and flash:** a ceiling per board. The change against the base is in
   the run's summary.
 - **Stack frames:** a limit per function in our own code (not ST's HAL).

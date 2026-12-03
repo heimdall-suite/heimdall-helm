@@ -18,8 +18,11 @@
 #include "imu.h"
 #include "baro.h"
 #include "gps.h"
-#if HELM_HAS_CPU_TEMP
+#if HELM_HAS_CPU_TEMP || HELM_HAS_HSE_MEASUREMENT
 #include "board.h"
+#endif
+#if HELM_HAS_HSE_MEASUREMENT
+#include "board_hal.h" /* SystemCoreClock */
 #endif
 #if HELM_HAS_EXT_I2C
 #include <math.h>
@@ -371,6 +374,20 @@ static void temp_part(char *line, size_t size, char const *name, bool ok, float 
     snprintf(line + n, size - n, " %s=%s", name, num);
 }
 
+#if HELM_HAS_HSE_MEASUREMENT
+/* `clock`: the crystal as measured at boot against the internal
+   oscillator, and whether the board runs on it. On a board whose crystal
+   isn't confirmed (nexus_xr), the first thing to check. */
+static void diag_clock(void) {
+    char line[96];
+    uint32_t const khz = board_hse_measured_khz();
+    snprintf(line, sizeof(line), "clock: hse_khz=%lu source=%s core_hz=%lu\r\n", (unsigned long)khz,
+             board_clock_on_hse() ? "HSE" : (khz == 0U ? "HSI (no crystal answer)" : "HSI (crystal not 8 MHz)"),
+             (unsigned long)SystemCoreClock);
+    shell_print(line);
+}
+#endif
+
 static void diag_temp(void) {
     char line[96] = "temp_degc:";
     float value = 0.0f;
@@ -489,6 +506,10 @@ void diag_dispatch(const char *args) {
         diag_telemetry();
     } else if (strcmp(args, "temp") == 0) {
         diag_temp();
+#if HELM_HAS_HSE_MEASUREMENT
+    } else if (strcmp(args, "clock") == 0) {
+        diag_clock();
+#endif
 #if HELM_HAS_SPORT_UART
     } else if (strcmp(args, "sport") == 0) {
         diag_sport();
@@ -513,6 +534,9 @@ void diag_dispatch(const char *args) {
 #endif
     } else {
         shell_print("usage: diag <subcommand> -- available: pipeline, rx, mapping, control, frame, wedge, telemetry, temp"
+#if HELM_HAS_HSE_MEASUREMENT
+                    ", clock"
+#endif
 #if HELM_HAS_SPORT_UART
                     ", sport"
 #endif
