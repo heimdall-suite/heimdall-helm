@@ -713,11 +713,12 @@ static uint16_t battery_adc_read_channel(uint32_t channel) {
     return raw;
 }
 
-uint16_t board_battery_adc_read_vbat_raw(void) {
-    return battery_adc_read_channel(ADC_CHANNEL_10); /* PC0 */
+uint16_t board_battery_adc_read_voltage_raw(uint8_t index) {
+    (void)index; /* one voltage input: VBAT, PC0 */
+    return battery_adc_read_channel(ADC_CHANNEL_10);
 }
 
-uint16_t board_battery_adc_read_curr_raw(void) {
+uint16_t board_battery_adc_read_current_raw(void) {
     return battery_adc_read_channel(ADC_CHANNEL_11); /* PC1 */
 }
 

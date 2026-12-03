@@ -47,6 +47,12 @@ void board_crsf_uart_set_rx_task(TaskHandle_t task);
    out, about 24 us each. False if board_crsf_uart_init() didn't bind. */
 bool board_crsf_uart_write(uint8_t const *data, uint8_t len);
 
+/* Voltages on ADC1 (battery.c): index 0 BEC (PC1, the servo rail),
+   1 EXT-V (PC0), 2 BUS (PC2), as board_features.h names them. Raw 12-bit
+   counts; battery.c scales them. No current sensor. */
+void board_battery_adc_init(void);
+uint16_t board_battery_adc_read_voltage_raw(uint8_t index);
+
 /* ICM42688P on SPI1: SCK PA5, MISO PA6, MOSI PA7, CS PA4 (both sources
    agree). Only bytes on the bus; icm42688p.c owns the registers. */
 void board_imu_spi_init(void);

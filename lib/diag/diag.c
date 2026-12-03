@@ -18,6 +18,9 @@
 #include "imu.h"
 #include "baro.h"
 #include "gps.h"
+#if HELM_HAS_BATTERY_SENSE
+#include "battery.h"
+#endif
 #if HELM_HAS_CPU_TEMP || HELM_HAS_HSE_MEASUREMENT
 #include "board.h"
 #endif
@@ -434,6 +437,37 @@ static void diag_baro(void) {
 }
 #endif
 
+#if HELM_HAS_BATTERY_SENSE
+/* `battery`: every voltage input by the board's own names, which one
+   battery.input sends as the battery, and the current where there is a
+   sensor. Static buffers: CLI task only, kept out of diag_dispatch's
+   frame. */
+__attribute__((noinline)) static void diag_battery(void) {
+    BatterySample s;
+    battery_get_latest(&s);
+
+    static char line[128];
+    static char num[16];
+    snprintf(line, sizeof(line), "battery: status=%-6s", sensor_status_name(s.status));
+    for (uint8_t i = 0; i < s.voltage_count; i++) {
+        format_fixed(num, sizeof(num), s.voltages_v[i], false);
+        size_t const n = strlen(line);
+        snprintf(line + n, sizeof(line) - n, " %s=%sV", battery_voltage_name(i), num);
+    }
+    format_fixed(num, sizeof(num), s.voltage_v, false);
+    size_t n = strlen(line);
+    snprintf(line + n, sizeof(line) - n, " battery=%sV", num);
+    if (s.has_current) {
+        format_fixed(num, sizeof(num), s.current_a, false);
+        n = strlen(line);
+        snprintf(line + n, sizeof(line) - n, " current=%sA", num);
+    }
+    n = strlen(line);
+    snprintf(line + n, sizeof(line) - n, "\r\n");
+    shell_print(line);
+}
+#endif
+
 #if HELM_HAS_EXT_I2C
 /* `i2c`: which 7-bit addresses answer on mag.port's I2C bus
    (matek_h743: port H), each with its register 0x00, many chips' ID
@@ -526,6 +560,10 @@ void diag_dispatch(const char *args) {
     } else if (strcmp(args, "gps") == 0) {
         diag_gps();
 #endif
+#if HELM_HAS_BATTERY_SENSE
+    } else if (strcmp(args, "battery") == 0) {
+        diag_battery();
+#endif
 #if HELM_HAS_EXT_I2C
     } else if (strcmp(args, "i2c") == 0) {
         diag_i2c();
@@ -545,6 +583,9 @@ void diag_dispatch(const char *args) {
 #endif
 #if HELM_HAS_BARO
                     ", baro"
+#endif
+#if HELM_HAS_BATTERY_SENSE
+                    ", battery"
 #endif
 #if HELM_HAS_GPS_UART_TRANSPORT
                     ", gps"

@@ -16,7 +16,17 @@
 #define HELM_HAS_BARO 0 /* SPL06-001 on I2C3: no driver yet */
 #define HELM_HAS_MAG 0
 #define HELM_HAS_BLACKBOX_STORAGE 0 /* W25N02K on SPI2: no driver yet */
-#define HELM_HAS_BATTERY_SENSE 0    /* ADC PC0/PC1/PC2: not wired up yet */
+#define HELM_HAS_BATTERY_SENSE 1 /* ADC1 PC1, PC0, PC2: voltages only */
+/* Voltage inputs, in the order battery.input counts them, with the
+   divider ratio (volts in per volt at the pin). Ratios are Rotorflight's
+   scale / divider for this board (its dump: vbec 1216/196, vbat 2532/102,
+   vbus 850/274). BEC: the servo rail's + (a receiver pack or the ESC's
+   BEC). EXT-V: the side connector, 3.6-70 V. BUS: the board's own 5 V. */
+#define HELM_BATTERY_VOLTAGE_COUNT 3
+#define HELM_BATTERY_VOLTAGE_NAMES {"BEC", "EXT-V", "BUS"}
+#define HELM_BATTERY_VOLTAGE_SCALES {6.2041f, 24.8235f, 3.1022f}
+#define HELM_BATTERY_INPUT_CHOICES "0=BEC,1=EXT-V,2=BUS"
+#define HELM_BATTERY_HAS_CURRENT 0
 #define HELM_HAS_CPU_TEMP 0
 #define HELM_HAS_HSE_MEASUREMENT 1 /* board_hse_measured_khz(), `diag clock` */
 

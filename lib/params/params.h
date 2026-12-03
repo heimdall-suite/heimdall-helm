@@ -85,6 +85,10 @@ typedef enum {
     PARAM_IMU_LEVEL_ROLL,
     PARAM_IMU_CALIBRATED,
 
+    /* Which of the board's voltage inputs is "the battery" in telemetry:
+       an index into HELM_BATTERY_VOLTAGE_NAMES (board_features.h). Live. */
+    PARAM_BATTERY_INPUT,
+
     PARAM_COUNT,
 } ParamId;
 
