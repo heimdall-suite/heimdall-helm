@@ -43,6 +43,9 @@
 #define HELM_HAS_PORT_D_UART 1 /* UART1, PB6/PB7, case "AUX"/"SBUS", or I2C1 */
 #define HELM_HAS_PORT_D_I2C 1  /* I2C1 */
 #define HELM_HAS_PORT_E_UART 1 /* UART5: the onboard receiver, not a connector */
+/* UART2 RX PA3, case "TLM". Rotorflight leaves TX (PA2) unassigned, so
+   receive only. */
+#define HELM_HAS_PORT_F_UART 1
 
 #define HELM_HAS_SBUS_UART 0
 /* The onboard ELRS receiver, on port E (UART5 RX PD2), powered via PC8. */
