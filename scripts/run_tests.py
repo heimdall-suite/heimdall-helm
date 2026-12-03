@@ -29,6 +29,7 @@ TESTS = {
     "test_sport": {"sources": _WITH_PARAMS, "include": ["lib/telemetry", *_RTOS_HEADERS]},
     "test_gps": {"sources": [*_WITH_PARAMS, "lib/sensors/ubx.c"], "include": ["lib/sensors", *_RTOS_HEADERS]},
     "test_ubx": {"sources": ["lib/sensors/ubx.c"], "include": ["lib/sensors"]},
+    "test_cfg_stream": {"sources": ["lib/cli/cfg_stream.c"], "include": ["lib/cli"]},
 }
 
 

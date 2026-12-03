@@ -31,6 +31,16 @@ bool shell_register(const char *name, const char *help, ShellCommandHandler hand
 /* Writes a NUL-terminated string to the console. */
 void shell_print(const char *str);
 
+/* Echo of typed input, on by default. `cfg mode` turns it off while a
+   client is connected (#71), so its replies come back clean. */
+void shell_set_echo(bool on);
+
+/* Called on every pass of shell_task's loop (at least every 10 ms), from
+   the shell's own task, so what it prints never lands inside a command's
+   output. `cfg stream` sends from here (#71). NULL for none. */
+typedef void (*ShellPollFn)(void);
+void shell_set_poll(ShellPollFn fn);
+
 /* FreeRTOS task entry point -- polls the transport, echoes input, and
    dispatches complete lines. Create with xTaskCreate() after shell_init()
    and every shell_register() call. Never returns. */
