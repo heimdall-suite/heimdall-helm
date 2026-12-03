@@ -52,9 +52,9 @@
 #define HELM_HAS_PORT_A_UART 1 /* USART2, PA2/PA3, silk `3`/`4` */
 #define HELM_HAS_PORT_B_I2C 1  /* I2C2, PB10/PB11, silk `SDA`/`SCL`; carries the IMU and baro */
 
-/* No receiver input yet (#29): rx reports FAILSAFE. */
+/* No receiver input yet, SBUS or CRSF (#29): rx reports FAILSAFE. */
 #define HELM_HAS_SBUS_UART 0
-#define HELM_HAS_CRSF_UART 0 /* board_crsf_uart_*(): none yet (#9); nexus_xr's comes with its bring-up */
+#define HELM_HAS_CRSF_UART 0
 
 /* No S.Port transport (#30). */
 #define HELM_HAS_SPORT_UART 0

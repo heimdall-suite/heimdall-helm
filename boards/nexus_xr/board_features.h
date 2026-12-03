@@ -37,7 +37,9 @@
 #define HELM_HAS_PORT_E_UART 0 /* UART5: the onboard receiver, not a connector (`source = onboard`) */
 
 #define HELM_HAS_SBUS_UART 0
-#define HELM_HAS_CRSF_UART 0 /* board_crsf_uart_*(): none yet (#9); nexus_xr's comes with its bring-up */
+/* The onboard ELRS receiver, on UART5: board_crsf_uart_*() comes with
+   bring-up (#9). */
+#define HELM_HAS_CRSF_UART 0
 #define HELM_HAS_SPORT_UART 0
 #define HELM_HAS_GPS_UART_TRANSPORT 0
 #define HELM_HAS_EXT_I2C 0

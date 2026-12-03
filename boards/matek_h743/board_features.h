@@ -57,7 +57,7 @@
 
 /* SBUS on USART6/PC7 (#8). Without it lib/rx/sbus.c reports FAILSAFE. */
 #define HELM_HAS_SBUS_UART 1
-#define HELM_HAS_CRSF_UART 0 /* board_crsf_uart_*(): none yet (#9); nexus_xr's comes with its bring-up */
+#define HELM_HAS_CRSF_UART 0 /* no CRSF receiver wired; USART6 is SBUS's */
 
 /* S.Port on UART7/PE8 (#18). Gates lib/telemetry/sport.c. Separate from
    HELM_FEATURE_TELEMETRY_SPORT: "has the transport" vs "wants it". */
