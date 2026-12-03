@@ -3,7 +3,7 @@
 
 /* nexus_xr (RadioMaster Nexus-XR, STM32F722RET6). Pins come from
    Rotorflight's RDMS-NEXUS_XR.config and INAV's NEXUSX target (board.h).
-   Nothing is confirmed on the board yet. */
+   What the bring-up confirmed on the board: .docs/hardware.md. */
 
 /* HELM_HAS_*: what is physically on the board. */
 #define HELM_HAS_IMU 1 /* ICM42688P, SPI1 */

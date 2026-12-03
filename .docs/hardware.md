@@ -97,6 +97,23 @@ Bring-up, 2026-12-03, USB only:
 The first settings save reset the board through the watchdog; fixed in
 #128 (single flash bank, see #97).
 
+### Radio settings for the built-in ELRS receiver
+
+Set on the radio, in the ExpressLRS Lua (bench, GX15, 2026-12-03). The
+receiver follows the radio; nothing to set on the board.
+
+| Setting | Value | Why |
+|---|---|---|
+| Packet Rate | **333Hz Full** (or 100Hz Full) | The switch modes below appear only at the "Full" rates. |
+| Switch Mode | **16ch Rate/2** | All 16 channels at full resolution, about 166 Hz each. With "Wide" or "Hybrid" only CH1-4 are; CH5-12 arrive as 191..1792 in coarse steps, so a slider on CH12 (pitch target) topped out at 1792, 14.8° instead of 15°. Helm takes 172..1811 as full travel on every channel. |
+| Telem Ratio | **1:8** | At "Std" the FM sensor (#19) updated only every 1-2 s. Rotorflight uses 1:8 on this board too. |
+
+Binding: the receiver comes unbound. Power-cycle the board three times
+(USB in for about a second, out; leave it in the third time) until the RX
+LED double-blinks, then press Bind in the ExpressLRS Lua. A solid RX LED
+means bound. Unbound, it starts its WiFi ("ExpressLRS RX") after about
+60 s and then doesn't listen for the radio until power-cycled.
+
 ## Port inventory
 
 Per-board UART/I2C peripheral inventory backing the peripheral-routing
