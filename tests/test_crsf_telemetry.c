@@ -64,6 +64,20 @@ int main(void) {
         failures += ok3 ? 0 : 1;
     }
 
+    {
+        /* 10 deg = 0.17453 rad -> 1745 = 0x06D1; -5 deg -> -873 = 0xFC97. */
+        unsigned char p[CRSF_ATTITUDE_PAYLOAD_LEN];
+        crsf_telemetry_attitude_payload(10.0f, -5.0f, p);
+        bool const ok = p[0] == 0x06 && p[1] == 0xD1 && p[2] == 0xFC && p[3] == 0x97 && p[4] == 0 && p[5] == 0;
+        printf("%s attitude 10 / -5 deg: 1745, -873 in rad x 10000, yaw 0\n", ok ? "  ok  " : " FAIL ");
+        failures += ok ? 0 : 1;
+
+        crsf_telemetry_attitude_payload(180.0f, -180.0f, p);
+        bool const ok2 = p[0] == 0x7A && p[1] == 0xB8 && p[2] == 0x85 && p[3] == 0x48; /* +-31416 */
+        printf("%s attitude +-180 deg: +-31416\n", ok2 ? "  ok  " : " FAIL ");
+        failures += ok2 ? 0 : 1;
+    }
+
     char small[6];
     size_t const len = crsf_telemetry_mode_text(1.0f, 7.0f, small, sizeof(small));
     bool const ok = len == 5 && strcmp(small, "LIMIT") == 0;

@@ -25,6 +25,8 @@
 #define HELM_FEATURE_TELEMETRY 1
 #define HELM_FEATURE_TELEMETRY_SPORT 1 /* wanted on every board */
 #define HELM_FEATURE_TELEMETRY_CRSF 1  /* wanted on every board */
+/* Not yet: RAM, and the IMU axes here are a guess until #85. */
+#define HELM_FEATURE_ATTITUDE 0
 #define HELM_FEATURE_PARAMS_PERSIST 1  /* lib/params/stm32f1.c, a 1 KB flash page (#32) */
 
 /* CLI over USART1, which the board's onboard USB-serial converter is

@@ -124,4 +124,6 @@ Toolchain, multi-target structure and the module architecture are done —
 don't re-litigate them, and don't add a board without following the
 `boards/<target>/` pattern: board facts live there, never as
 `#if defined(STM32...)` in shared code (#105). Still open, and to confirm with the user before building:
-the control law (#50), attitude estimation (#49) and logging (#43).
+the control law (#50), true pitch while accelerating (#126) and logging
+(#43). Attitude estimation (#49) exists: `lib/control/attitude.c` and
+`attitude_task.c`.

@@ -146,6 +146,14 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_INT("imu.level.roll", 0, -3000, 3000, PARAM_UNIT_CDEG, PARAM_FLAG_REBOOT),
     P_BOOL("imu.calibrated", 0U, PARAM_FLAG_REBOOT),
     P_ENUM("battery.input", 0U, CHOICES_BATTERY_INPUT, 0U),
+    /* Defaults from tests/test_attitude.c and aoa-boat-controller's gates
+       (0.1/0.3 g, 5/30 deg/s). Starting points, not tuned on water. */
+    P_NUM("att.tau", 5000U, 100U, 60000U, PARAM_UNIT_MS, 0U),
+    P_NUM("att.lowpass", 40U, 1U, 500U, PARAM_UNIT_HZ, 0U),
+    P_NUM("att.accel.full", 100U, 0U, 2000U, PARAM_UNIT_MG, 0U),
+    P_NUM("att.accel.zero", 300U, 0U, 2000U, PARAM_UNIT_MG, 0U),
+    P_NUM("att.turn.full", 5U, 0U, 1000U, PARAM_UNIT_DPS, 0U),
+    P_NUM("att.turn.zero", 30U, 0U, 1000U, PARAM_UNIT_DPS, 0U),
 };
 
 /* Stored record, with magic, version and CRC as aoa-boat-controller's

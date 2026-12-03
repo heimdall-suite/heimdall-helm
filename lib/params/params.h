@@ -89,6 +89,19 @@ typedef enum {
        an index into HELM_BATTERY_VOLTAGE_NAMES (board_features.h). Live. */
     PARAM_BATTERY_INPUT,
 
+    /* Attitude estimator (#49), applied live. att.tau: how slowly the
+       accelerometer corrects the gyro. att.lowpass: on the accelerometer
+       and the yaw rate the turn gate reads. The gates: the accelerometer
+       counts fully while |accel| is within att.accel.full of 1 g and the
+       yaw rate below att.turn.full, not at all from att.accel.zero and
+       att.turn.zero, linearly between; the two are multiplied. */
+    PARAM_ATT_TAU,
+    PARAM_ATT_LOWPASS,
+    PARAM_ATT_ACCEL_FULL,
+    PARAM_ATT_ACCEL_ZERO,
+    PARAM_ATT_TURN_FULL,
+    PARAM_ATT_TURN_ZERO,
+
     PARAM_COUNT,
 } ParamId;
 
@@ -172,6 +185,10 @@ typedef enum {
     PARAM_UNIT_US,
     PARAM_UNIT_MDPS, /* m deg/s */
     PARAM_UNIT_CDEG, /* 1/100 deg */
+    PARAM_UNIT_MS,
+    PARAM_UNIT_HZ,
+    PARAM_UNIT_MG,  /* 1/1000 g */
+    PARAM_UNIT_DPS, /* deg/s */
 } ParamUnit;
 
 /* Read once at start, so a change needs a reboot. Clear: applied live. */

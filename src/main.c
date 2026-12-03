@@ -31,6 +31,9 @@
 #if HELM_HAS_IMU
 #include "imu.h"
 #endif
+#if HELM_FEATURE_ATTITUDE
+#include "attitude_task.h"
+#endif
 #if HELM_HAS_BARO
 #include "baro.h"
 #endif
@@ -111,6 +114,11 @@ int main(void) {
 
 #if HELM_HAS_IMU
     imu_start();
+#endif
+
+#if HELM_HAS_IMU && HELM_FEATURE_ATTITUDE
+    // Pitch and roll from every IMU sample (#49).
+    attitude_start();
 #endif
 
 #if HELM_HAS_BARO

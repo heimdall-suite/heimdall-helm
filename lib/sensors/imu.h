@@ -3,6 +3,9 @@
 
 #include <stdbool.h>
 
+#include "FreeRTOS.h"
+#include "task.h"
+
 #include "sensors.h"
 
 /* IMU module. Built when the board has one (HELM_HAS_IMU). The chip driver
@@ -44,5 +47,9 @@ void imu_get_bias(float bias_dps[3]);
 
 void imu_start(void);
 void imu_get_latest(ImuSample *out);
+
+/* One task to wake (a task notification) after every new sample, FAILED
+   ones included, so it can follow each sample instead of polling. */
+void imu_set_listener(TaskHandle_t task);
 
 #endif /* HELM_IMU_H */

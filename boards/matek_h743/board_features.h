@@ -34,6 +34,7 @@
 #define HELM_FEATURE_TELEMETRY 1
 #define HELM_FEATURE_TELEMETRY_SPORT 1
 #define HELM_FEATURE_TELEMETRY_CRSF 1 /* wanted; needs HELM_HAS_CRSF_TX */
+#define HELM_FEATURE_ATTITUDE 1 /* the estimator (#49), lib/control/attitude_task.c */
 #define HELM_FEATURE_PARAMS_PERSIST 1
 
 /* `dfu` jumps into the chip's USB DFU ROM bootloader
