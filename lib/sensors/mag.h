@@ -17,7 +17,7 @@
 
 typedef struct {
     /* Microtesla, in the chip's axes (ist8310.h); only meaningful when
-       status is OK or STALE. */
+       status is OK or STALE; 0 while FAILED. */
     float field_ut[3];
     /* OK: a fresh measurement. STALE: the last one, after a missed read.
        FAILED: no chip, or it stopped answering. */

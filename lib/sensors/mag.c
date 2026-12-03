@@ -130,6 +130,7 @@ static void mag_task(void *arg) {
                 if (misses >= MAG_LOST_MISSES) {
                     /* Unplugged or stuck: never keep the last value as if
                        it were current. Look for it again from scratch. */
+                    memset(&sample, 0, sizeof(sample));
                     sample.status = SENSOR_STATUS_FAILED;
                     addr = 0;
                     lastSearch = xTaskGetTickCount();
