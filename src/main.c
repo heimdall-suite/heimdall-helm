@@ -37,6 +37,9 @@
 #if HELM_HAS_GPS_UART_TRANSPORT
 #include "gps.h"
 #endif
+#if HELM_HAS_EXT_I2C
+#include "mag.h"
+#endif
 
 extern void xPortSysTickHandler(void);
 
@@ -118,6 +121,11 @@ int main(void) {
 #if HELM_HAS_GPS_UART_TRANSPORT
     // Which port, if any, is gps.port/gps.source's runtime pick.
     gps_start();
+#endif
+
+#if HELM_HAS_EXT_I2C
+    // An external compass (#57): mag.port/mag.source pick it at run time.
+    mag_start();
 #endif
 
 #if HELM_FEATURE_CLI

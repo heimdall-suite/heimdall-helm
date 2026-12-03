@@ -68,15 +68,13 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_ENUM("servo_rate", 0U, "0=50 Hz,1=250 Hz,3=333 Hz", PARAM_FLAG_REBOOT),
 
     /* .port/.protocol/.source per subsystem (#54; params.h explains). The
-       defaults are the board's (board_features.h). mag.* stays unclaimed
-       until it has a driver (#57). */
+       defaults are the board's (board_features.h). */
     P_PORT("gps.port", HELM_GPS_DEFAULT_PORT, PARAM_FLAG_REBOOT),
     P_ENUM("gps.protocol", 0U, "0=NMEA", PARAM_FLAG_REBOOT), /* GPS_PROTOCOL_NMEA (gps.h) */
     P_ENUM("gps.source", HELM_GPS_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
-    /* mag.*: hidden until #57 gives it a driver that reads them */
-    P_PORT("mag.port", PARAM_PORT_UNSET, PARAM_FLAG_REBOOT | PARAM_FLAG_HIDDEN),
-    P_NUM("mag.protocol", 0U, 0U, UINT32_MAX, PARAM_UNIT_NONE, PARAM_FLAG_REBOOT | PARAM_FLAG_HIDDEN),
-    P_ENUM("mag.source", PARAM_PORT_SOURCE_NONE, CHOICES_SOURCE, PARAM_FLAG_REBOOT | PARAM_FLAG_HIDDEN),
+    P_PORT("mag.port", HELM_MAG_DEFAULT_PORT, PARAM_FLAG_REBOOT),
+    P_ENUM("mag.protocol", 0U, "0=IST8310", PARAM_FLAG_REBOOT), /* MAG_PROTOCOL_IST8310 (mag.h) */
+    P_ENUM("mag.source", HELM_MAG_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
 
     /* Receiver and telemetry ports (#55) default to where they're wired, so a
        fresh board claims the right ports. Nothing reads these yet (#103). */

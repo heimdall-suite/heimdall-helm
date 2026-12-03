@@ -41,7 +41,7 @@ typedef enum {
 
        gps is read by gps.c (#56). input and telemetry have defaults matching
        each board's wiring, but nothing reads them yet (#103): rx.c and sport.c
-       use board.h's ports. mag has no driver (#57) and defaults to no port. */
+       use board.h's ports. mag is read by mag.c (#57). */
     PARAM_GPS_PORT,
     PARAM_GPS_PROTOCOL,
     PARAM_GPS_SOURCE,

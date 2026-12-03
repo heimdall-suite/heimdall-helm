@@ -1,4 +1,5 @@
 #include "board.h"
+#include "board_features.h"
 #include "stm32h7xx_hal.h"
 #include "stm32h7xx_ll_usart.h"
 #include <stdbool.h>
@@ -562,6 +563,65 @@ bool board_i2c2_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t le
         return false;
     }
     return HAL_I2C_Master_Receive(&baroI2c, (uint16_t)(devAddr << 1), buf, len, HAL_MAX_DELAY) == HAL_OK;
+}
+
+/* I2C1, AF4, port H: see board.h. Same kernel clock as I2C2, but
+   100 kHz: external modules hang on a cable with weak pull-ups, and a
+   compass needs only a few bytes per sample. */
+#define I2C1_TIMING_100MHZ_100KHZ 0x10C0ECFFU
+#define I2C1_TIMEOUT_MS 5U
+
+static I2C_HandleTypeDef extI2c;
+static bool extI2cInitialized = false;
+
+bool board_ext_i2c_init(uint8_t portIndex) {
+    if (portIndex != HELM_EXT_I2C_PORT) {
+        return false;
+    }
+    if (extI2cInitialized) {
+        return true;
+    }
+
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_I2C1_CLK_ENABLE();
+
+    GPIO_InitTypeDef gpioInit = {0};
+    gpioInit.Pin = GPIO_PIN_6 | GPIO_PIN_7;
+    gpioInit.Mode = GPIO_MODE_AF_OD;
+    gpioInit.Pull = GPIO_NOPULL; /* the module has its own pull-ups */
+    gpioInit.Speed = GPIO_SPEED_FREQ_LOW;
+    gpioInit.Alternate = GPIO_AF4_I2C1;
+    HAL_GPIO_Init(GPIOB, &gpioInit);
+
+    extI2c.Instance = I2C1;
+    extI2c.Init.Timing = I2C1_TIMING_100MHZ_100KHZ;
+    extI2c.Init.OwnAddress1 = 0;
+    extI2c.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+    extI2c.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+    extI2c.Init.OwnAddress2 = 0;
+    extI2c.Init.OwnAddress2Masks = I2C_OA2_NOMASK;
+    extI2c.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+    extI2c.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+    if (HAL_I2C_Init(&extI2c) != HAL_OK) {
+        Error_Handler();
+    }
+
+    extI2cInitialized = true;
+    return true;
+}
+
+bool board_ext_i2c_probe(uint8_t devAddr) {
+    return HAL_I2C_IsDeviceReady(&extI2c, (uint16_t)(devAddr << 1), 1, I2C1_TIMEOUT_MS) == HAL_OK;
+}
+
+bool board_ext_i2c_write_reg(uint8_t devAddr, uint8_t reg, uint8_t value) {
+    return HAL_I2C_Mem_Write(&extI2c, (uint16_t)(devAddr << 1), reg, I2C_MEMADD_SIZE_8BIT, &value, 1,
+                             I2C1_TIMEOUT_MS) == HAL_OK;
+}
+
+bool board_ext_i2c_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t len) {
+    return HAL_I2C_Mem_Read(&extI2c, (uint16_t)(devAddr << 1), reg, I2C_MEMADD_SIZE_8BIT, buf, len,
+                            I2C1_TIMEOUT_MS) == HAL_OK;
 }
 
 /* Battery: see board.h. PC0 is ADC123_INP10, PC1 ADC123_INP11. */
