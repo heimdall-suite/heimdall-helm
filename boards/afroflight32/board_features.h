@@ -54,6 +54,7 @@
 
 /* No receiver input yet (#29): rx reports FAILSAFE. */
 #define HELM_HAS_SBUS_UART 0
+#define HELM_HAS_CRSF_UART 0 /* board_crsf_uart_*(): none yet (#9); nexus_xr's comes with its bring-up */
 
 /* No S.Port transport (#30). */
 #define HELM_HAS_SPORT_UART 0

@@ -1,6 +1,7 @@
 #ifndef HELM_RX_H
 #define HELM_RX_H
 
+#include <stdbool.h>
 #include <stdint.h>
 #include "FreeRTOS.h"
 #include "task.h"
@@ -51,6 +52,27 @@ typedef struct {
 
 const rx_driver_t *rx_sbus_driver(void);
 const rx_driver_t *rx_crsf_driver(void);
+
+/* CRSF's link statistics (frame 0x14), as the receiver last sent them.
+   Diagnostic only, like RxFrame's age and loss count. "Uplink" is radio
+   to receiver, "downlink" the telemetry back. */
+typedef struct {
+    bool valid;               /* at least one has arrived since start */
+    int16_t uplink_rssi1_dbm; /* antenna 1 */
+    int16_t uplink_rssi2_dbm; /* antenna 2 */
+    uint8_t uplink_lq;        /* link quality, % of packets received */
+    int8_t uplink_snr_db;
+    uint8_t active_antenna;
+    uint8_t rf_mode;          /* ELRS: packet rate index */
+    uint8_t uplink_tx_power;  /* the radio's power setting, an index */
+    int16_t downlink_rssi_dbm;
+    uint8_t downlink_lq;
+    int8_t downlink_snr_db;
+} RxLinkStats;
+
+/* False (and zeros) until the CRSF driver has received one, or on a board
+   without CRSF. */
+bool rx_crsf_link_stats(RxLinkStats *out);
 
 /* Values of `input.protocol` (#55). Plain numbers because settings are
    stored as u32; params.c writes them as literals (it can't include this
