@@ -31,7 +31,7 @@ TESTS = {
     "test_ubx": {"sources": ["lib/sensors/ubx.c"], "include": ["lib/sensors"]},
     "test_ist8310": {"sources": [], "include": ["lib/sensors"]},
     "test_cfg_stream": {"sources": ["lib/cli/cfg_stream.c"], "include": ["lib/cli"]},
-    "test_crsf": {"sources": ["lib/rx/shared/rx_timeout.c", "tests/stubs/fake_rtos.c"],
+    "test_crsf": {"sources": ["lib/rx/shared/rx_timeout.c", *_WITH_PARAMS],
                   "include": ["lib/rx", *_RTOS_HEADERS]},
 }
 

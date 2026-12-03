@@ -20,8 +20,8 @@ The Receiver -> Mapping -> Control -> Output -> Servo chain is real on
 both boards: each stage a FreeRTOS task with a supervised latest-value
 queue, clocked by the servo frame (#78), with per-output failsafe (#66).
 SBUS decode on matek_h743 (afroflight32 has no receiver input yet, #29);
-CRSF decodes (#9: channels, link statistics) but no board wires a
-CRSF UART yet; nexus_xr's comes with its bring-up. Routing is per-vehicle configuration since #72:
+CRSF decodes (#9: channels, link statistics); on matek_h743 it runs on
+the port `input.port` names (A, D, E or G), not yet tested with a receiver. Routing is per-vehicle configuration since #72:
 `out<N>.src` (off / CH1-16 / function) and `<function>.<input>.ch`,
 reboot-only -- don't add compile-time channel or slot tables. Output trim
 is settable live (#39). S.Port's DIY IDs mirror aoa-boat-controller's

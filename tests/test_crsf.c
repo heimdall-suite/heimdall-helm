@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "fake_rtos.h"
+#include "params.h"
 
 static int failures;
 
@@ -28,7 +29,12 @@ static void check(char const *what, bool ok) {
 static uint8_t rxq[1024];
 static unsigned rxHead, rxTail;
 
-void board_crsf_uart_init(void) {
+/* The ports the fake board can do CRSF on: A and E. */
+static int initPort = -1;
+
+bool board_crsf_uart_init(uint8_t portIndex) {
+    initPort = portIndex;
+    return portIndex == 0 || portIndex == 4;
 }
 
 void board_crsf_uart_set_rx_task(TaskHandle_t task) {
@@ -226,6 +232,37 @@ static void test_link_stats(void) {
     check("channels again: OK", r.status == RX_STATUS_OK);
 }
 
+static void test_binding(void) {
+    uint8_t f[64];
+    unsigned const n = build_rc(f, kCenter);
+
+    initPort = -1;
+    start();
+    check_eq("input.port's default is bound", initPort, 0);
+
+    check("set input.port E", param_set_u32(PARAM_INPUT_PORT, 4));
+    initPort = -1;
+    start();
+    put(f, n);
+    check("port E: bound, frames decode", initPort == 4 && poll_once().status == RX_STATUS_OK);
+
+    check("set input.port G", param_set_u32(PARAM_INPUT_PORT, 6));
+    start();
+    put(f, n);
+    RxFrame r = poll_once();
+    check("a port the board can't do: FAILSAFE, bytes not read", r.status == RX_STATUS_FAILSAFE && rxTail == 0);
+
+    check("set input.port A, source none", param_set_u32(PARAM_INPUT_PORT, 0) &&
+                                               param_set_u32(PARAM_INPUT_SOURCE, PARAM_PORT_SOURCE_NONE));
+    initPort = -1;
+    start();
+    put(f, n);
+    r = poll_once();
+    check("source none: no UART set up, FAILSAFE", initPort == -1 && r.status == RX_STATUS_FAILSAFE);
+
+    check("back to source direct", param_set_u32(PARAM_INPUT_SOURCE, PARAM_PORT_SOURCE_DIRECT));
+}
+
 static void test_timeout(void) {
     start();
     send_rc(kCenter);
@@ -250,11 +287,13 @@ static void test_timeout(void) {
 }
 
 int main(void) {
+    params_init();
     test_crc();
     test_decode();
     test_stream();
     test_link_stats();
     test_timeout();
+    test_binding();
     printf("%s\n", failures ? "FAILED" : "passed");
     return failures ? 1 : 0;
 }

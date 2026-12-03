@@ -35,9 +35,11 @@ MIN_LEFT = 16
 
 # Function pointers: caller -> what it can call. Patterns are allowed.
 INDIRECT = {
-    "rx_start": ["sbus_*", "crsf_*", "board_sbus_uart_set_rx_task"],
-    "rx_task": ["sbus_*", "crsf_*", "board_sbus_uart_set_rx_task"],
-    "rx_poll": ["sbus_*", "crsf_*"],
+    # rx.c's driver vtable: rx_start() calls init and poll, rx_task() the
+    # wake hook, rx_poll() poll.
+    "rx_start": ["sbus_init", "sbus_poll", "crsf_init", "crsf_poll"],
+    "rx_task": ["board_sbus_uart_set_rx_task", "board_crsf_uart_set_rx_task"],
+    "rx_poll": ["sbus_poll", "crsf_poll"],
     "shell_task": ["cmd_*", "diag_dispatch", "print_help", "usb_cdc_*", "stream_poll"],  # poll hook: `cfg stream` (#71)
     "shell_print": ["usb_cdc_*"],
     "gps_setup": ["shell_print"],  # `gps setup` prints through the CLI

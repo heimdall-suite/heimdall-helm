@@ -11,12 +11,15 @@
 
 #if HELM_HAS_CRSF_UART
 #include "board.h"
+#if HELM_FEATURE_PARAMS_PERSIST
+#include "params.h"
+#endif
 #endif
 
 /* CRSF driver (#9): the protocol an ExpressLRS or Crossfire receiver
    speaks to the flight controller, 420000 baud 8N1, not inverted.
-   board.c owns the UART and hands over bytes (board_crsf_uart_*()); this
-   file finds the frames in them, checks each one's CRC, and decodes RC
+   board.c owns the UART and hands over bytes (board_crsf_uart_*()) from
+   the port `input.port` names; this file finds the frames in them, checks each one's CRC, and decodes RC
    channels and link statistics.
 
    Frame: sync/address, length (type + payload + CRC), type, payload,
@@ -57,6 +60,9 @@ static RxLinkStats linkStats;
 /* Bytes not yet consumed. buf[0] is always the candidate start of a frame. */
 static uint8_t buf[CRSF_FRAME_MAX];
 static uint8_t bufLen;
+
+/* Whether a UART was set up this boot; input.port needs a reboot. */
+static bool uartBound;
 
 static uint8_t crsf_crc8(uint8_t const *data, uint8_t len) {
     uint8_t crc = 0;
@@ -160,12 +166,25 @@ static void crsf_init(void) {
     linkStats = (RxLinkStats){0};
     bufLen = 0;
 
-    board_crsf_uart_init();
+    /* Bind input.port unless input.source is none. Direct and onboard
+       both name the UART in input.port (nexus_xr's onboard receiver is
+       wired to one); the board says whether it can do CRSF there. An
+       unbound driver reads nothing and stays FAILSAFE. */
+    uartBound = false;
+#if HELM_FEATURE_PARAMS_PERSIST
+    uint32_t source = PARAM_PORT_SOURCE_NONE;
+    uint32_t port = PARAM_PORT_UNSET;
+    param_get_u32(PARAM_INPUT_SOURCE, &source);
+    param_get_u32(PARAM_INPUT_PORT, &port);
+    if (source != PARAM_PORT_SOURCE_NONE && port != PARAM_PORT_UNSET) {
+        uartBound = board_crsf_uart_init((uint8_t)port);
+    }
+#endif
     rx_timeout_init(&timeout_watchdog, CRSF_TIMEOUT_MS);
 }
 
 static void crsf_poll(RxFrame *out) {
-    while (board_crsf_uart_available()) {
+    while (uartBound && board_crsf_uart_available()) {
         crsf_feed(board_crsf_uart_read_byte());
     }
 
