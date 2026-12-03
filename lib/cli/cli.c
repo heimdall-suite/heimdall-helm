@@ -20,6 +20,7 @@
 #include "bootloader.h"
 #endif
 #if HELM_FEATURE_PARAMS_PERSIST
+#include "cfg_live.h"
 #include "output.h"
 #include "params.h"
 #if HELM_HAS_IMU
@@ -340,7 +341,9 @@ static void cfg_info(void) {
         }
         shell_print(item);
     }
-    shell_print("]}\r\n");
+    shell_print("]");
+    cfg_live_print_info(); /* #71 */
+    shell_print("}\r\n");
 }
 
 /* status, plus code when not ok (#69). No English: the client
@@ -362,6 +365,10 @@ static void cfg_unknown_command(void) {
 }
 
 static void cmd_cfg(const char *args) {
+    cfg_live_touch(); /* any cfg command keeps a client's stream alive (#71) */
+    if (cfg_live_command(args)) {
+        return;
+    }
     if (strcmp(args, "info") == 0) {
         cfg_info();
         return;
@@ -461,6 +468,9 @@ static void cli_task(void *arg) {
     usb_cdc_init();
 
     shell_init(usb_cdc_read, usb_cdc_write);
+#if HELM_FEATURE_PARAMS_PERSIST
+    cfg_live_init();
+#endif
 
     /* Check every registration: a full table once dropped commands
        silently in aoa-boat-controller. */

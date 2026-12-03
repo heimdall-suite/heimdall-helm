@@ -19,6 +19,9 @@ static ShellWriteFn writeFn = NULL;
 static char lineBuf[SHELL_MAX_LINE_LEN];
 static uint32_t lineLen = 0;
 
+static bool echo = true;
+static ShellPollFn pollFn = NULL;
+
 static void print_help(const char *args);
 
 /* Parses one complete input line into a command name and its argument
@@ -74,6 +77,8 @@ void shell_init(ShellReadFn newReadFn, ShellWriteFn newWriteFn) {
     writeFn = newWriteFn;
     commandCount = 0;
     lineLen = 0;
+    echo = true;
+    pollFn = NULL;
     shell_register("help", "list available commands", print_help);
 }
 
@@ -88,6 +93,14 @@ bool shell_register(const char *name, const char *help, ShellCommandHandler hand
     return true;
 }
 
+void shell_set_echo(bool on) {
+    echo = on;
+}
+
+void shell_set_poll(ShellPollFn fn) {
+    pollFn = fn;
+}
+
 void shell_print(const char *str) {
     if (writeFn != NULL) {
         writeFn((const uint8_t *)str, (uint32_t)strlen(str));
@@ -98,6 +111,10 @@ void shell_task(void *arg) {
     (void)arg;
 
     for (;;) {
+        if (pollFn != NULL) {
+            pollFn();
+        }
+
         uint8_t byte;
         if (readFn == NULL || readFn(&byte, 1) == 0) {
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -105,18 +122,24 @@ void shell_task(void *arg) {
         }
 
         if (byte == '\r' || byte == '\n') {
-            shell_print("\r\n");
+            if (echo) {
+                shell_print("\r\n");
+            }
             lineBuf[lineLen] = '\0';
             dispatch_line(lineBuf);
             lineLen = 0;
         } else if (byte == 0x7F || byte == 0x08) { /* backspace/DEL */
             if (lineLen > 0) {
                 lineLen--;
-                shell_print("\b \b");
+                if (echo) {
+                    shell_print("\b \b");
+                }
             }
         } else if (byte >= 0x20 && byte < 0x7F && lineLen < SHELL_MAX_LINE_LEN - 1) {
             lineBuf[lineLen++] = (char)byte;
-            writeFn(&byte, 1);
+            if (echo) {
+                writeFn(&byte, 1);
+            }
         }
     }
 }
