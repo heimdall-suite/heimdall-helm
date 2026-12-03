@@ -102,6 +102,15 @@ Bring-up, 2026-12-03, USB only:
 The first settings save reset the board through the watchdog; fixed in
 #128 (single flash bank, see #97).
 
+Heat: the case gets warm on the bench. The STM32 at 216 MHz, the
+receiver's ESP32 and the 3.3 V regulator all heat it. Letting the CPU
+sleep while idle (WFI in the FreeRTOS idle hook) took about 4 °C off,
+measured at the IMU inside the case: on USB, still on the table, 15
+minutes each, it settled at about 40.5 °C without sleep and 36.4 °C with
+it (2026-12-04). Switching back to no sleep climbed straight back, so the
+difference is the sleep, not the receiver or the room. The IMU's bias
+drifts with temperature, which matters for #49.
+
 ### Radio settings for the built-in ELRS receiver
 
 Set on the radio, in the ExpressLRS Lua (bench, GX15, 2026-12-03). The
