@@ -24,6 +24,7 @@
    S.Port adapter below (#18). */
 #define HELM_FEATURE_TELEMETRY 1
 #define HELM_FEATURE_TELEMETRY_SPORT 1 /* wanted on every board */
+#define HELM_FEATURE_TELEMETRY_CRSF 1  /* wanted on every board */
 #define HELM_FEATURE_PARAMS_PERSIST 1  /* lib/params/stm32f1.c, a 1 KB flash page (#32) */
 
 /* CLI over USART1, which the board's onboard USB-serial converter is
@@ -56,6 +57,7 @@
 /* No receiver input yet, SBUS or CRSF (#29): rx reports FAILSAFE. */
 #define HELM_HAS_SBUS_UART 0
 #define HELM_HAS_CRSF_UART 0
+#define HELM_HAS_CRSF_TX 0
 
 /* No S.Port transport (#30). */
 #define HELM_HAS_SPORT_UART 0

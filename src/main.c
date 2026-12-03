@@ -25,6 +25,9 @@
 #if HELM_FEATURE_TELEMETRY_SPORT && HELM_HAS_SPORT_UART
 #include "sport.h"
 #endif
+#if HELM_FEATURE_TELEMETRY_CRSF && HELM_HAS_CRSF_TX
+#include "crsf_telemetry.h"
+#endif
 #if HELM_HAS_IMU
 #include "imu.h"
 #endif
@@ -138,6 +141,11 @@ int main(void) {
 
 #if HELM_FEATURE_TELEMETRY_SPORT && HELM_HAS_SPORT_UART
     sport_start();
+#endif
+
+#if HELM_FEATURE_TELEMETRY && HELM_FEATURE_TELEMETRY_CRSF && HELM_HAS_CRSF_TX
+    // To the receiver CRSF binds, if any (#19); reads the telemetry table.
+    crsf_telemetry_start();
 #endif
 
     debug_heartbeat_start();

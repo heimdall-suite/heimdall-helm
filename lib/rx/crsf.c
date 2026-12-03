@@ -203,7 +203,39 @@ bool rx_crsf_link_stats(RxLinkStats *out) {
     return linkStats.valid;
 }
 
+#if HELM_HAS_CRSF_TX
+/* Telemetry to the receiver (#19): sync byte 0xC8, as Betaflight sends
+   it, then length, type, payload and the same CRC as incoming frames.
+   Only one task may call this. */
+bool rx_crsf_send_frame(uint8_t type, uint8_t const *payload, uint8_t payloadLen) {
+    if (!uartBound || payloadLen > CRSF_LEN_MAX - 2U) {
+        return false;
+    }
+    static uint8_t frame[CRSF_FRAME_MAX];
+    frame[0] = CRSF_ADDR_FLIGHT_CONTROLLER;
+    frame[1] = (uint8_t)(payloadLen + 2U);
+    frame[2] = type;
+    memcpy(&frame[3], payload, payloadLen);
+    frame[3U + payloadLen] = crsf_crc8(&frame[2], (uint8_t)(payloadLen + 1U));
+    return board_crsf_uart_write(frame, (uint8_t)(payloadLen + 4U));
+}
+#else
+bool rx_crsf_send_frame(uint8_t type, uint8_t const *payload, uint8_t payloadLen) {
+    (void)type;
+    (void)payload;
+    (void)payloadLen;
+    return false;
+}
+#endif /* HELM_HAS_CRSF_TX */
+
 #else /* !HELM_HAS_CRSF_UART */
+
+bool rx_crsf_send_frame(uint8_t type, uint8_t const *payload, uint8_t payloadLen) {
+    (void)type;
+    (void)payload;
+    (void)payloadLen;
+    return false;
+}
 
 /* No CRSF wiring on this board: FAILSAFE, never OK, or the servos would
    get made-up values. */

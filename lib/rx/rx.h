@@ -74,6 +74,12 @@ typedef struct {
    without CRSF. */
 bool rx_crsf_link_stats(RxLinkStats *out);
 
+/* Sends one CRSF frame to the receiver, for telemetry (#19). False when
+   the board has no CRSF TX line (HELM_HAS_CRSF_TX), when CRSF isn't the
+   receiver this boot, or when the payload is too long (60 bytes at most).
+   One caller only. */
+bool rx_crsf_send_frame(uint8_t type, uint8_t const *payload, uint8_t payloadLen);
+
 /* Values of `input.protocol` (#55). Plain numbers because settings are
    stored as u32; params.c writes them as literals (it can't include this
    file). */

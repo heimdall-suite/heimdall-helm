@@ -204,16 +204,18 @@ static volatile uint8_t crsfRxBuf[CRSF_UART_RING_SIZE];
 static volatile uint16_t crsfRxHead;
 static volatile uint16_t crsfRxTail;
 static TaskHandle_t crsfRxTask;
+static bool crsfBound;
 
 bool board_crsf_uart_init(uint8_t portIndex) {
     if (portIndex != CRSF_PORT_INDEX) {
         return false;
     }
 
+    __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_GPIOD_CLK_ENABLE();
     __HAL_RCC_UART5_CLK_ENABLE();
 
-    /* RX PD2, AF8. TX (PC12) stays free for CRSF telemetry (#19). */
+    /* RX PD2 and TX PC12 (telemetry, #19), both AF8. */
     GPIO_InitTypeDef gpioInit = {0};
     gpioInit.Pin = GPIO_PIN_2;
     gpioInit.Mode = GPIO_MODE_AF_PP;
@@ -221,6 +223,8 @@ bool board_crsf_uart_init(uint8_t portIndex) {
     gpioInit.Speed = GPIO_SPEED_FREQ_LOW;
     gpioInit.Alternate = GPIO_AF8_UART5;
     HAL_GPIO_Init(GPIOD, &gpioInit);
+    gpioInit.Pin = GPIO_PIN_12;
+    HAL_GPIO_Init(GPIOC, &gpioInit);
 
     /* Static: keeps this function's frame small. Set up once per boot. */
     static UART_HandleTypeDef handle;
@@ -230,7 +234,7 @@ bool board_crsf_uart_init(uint8_t portIndex) {
     handle.Init.WordLength = UART_WORDLENGTH_8B;
     handle.Init.StopBits = UART_STOPBITS_1;
     handle.Init.Parity = UART_PARITY_NONE;
-    handle.Init.Mode = UART_MODE_RX;
+    handle.Init.Mode = UART_MODE_TX_RX;
     handle.Init.HwFlowCtl = UART_HWCONTROL_NONE;
     handle.Init.OverSampling = UART_OVERSAMPLING_16;
     handle.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
@@ -242,6 +246,26 @@ bool board_crsf_uart_init(uint8_t portIndex) {
     LL_USART_EnableIT_IDLE(UART5);
     HAL_NVIC_SetPriority(UART5_IRQn, 5, 0);
     HAL_NVIC_EnableIRQ(UART5_IRQn);
+    crsfBound = true;
+    return true;
+}
+
+/* Byte by byte into TDR: a telemetry frame is at most 64 bytes, about
+   1.5 ms. The interrupt only reads, so the two don't interfere. A byte
+   that doesn't go out within about 1 ms means the UART is stuck. */
+bool board_crsf_uart_write(uint8_t const *data, uint8_t len) {
+    if (!crsfBound) {
+        return false;
+    }
+    for (uint8_t i = 0; i < len; i++) {
+        uint32_t spins = 0;
+        while ((UART5->ISR & USART_ISR_TXE) == 0U) {
+            if (++spins > 100000U) {
+                return false;
+            }
+        }
+        UART5->TDR = data[i];
+    }
     return true;
 }
 

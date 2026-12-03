@@ -3,7 +3,7 @@
 
 /* nexus_xr (RadioMaster Nexus-XR, STM32F722RET6). Pins come from
    Rotorflight's RDMS-NEXUS_XR.config and INAV's NEXUSX target (board.h).
-   Nothing is confirmed on the board yet. */
+   What the bring-up confirmed on the board: .docs/hardware.md. */
 
 /* HELM_HAS_*: what is physically on the board. */
 #define HELM_HAS_IMU 1 /* ICM42688P, SPI1 */
@@ -24,6 +24,7 @@
 #define HELM_FEATURE_BLACKBOX 0
 #define HELM_FEATURE_TELEMETRY 1
 #define HELM_FEATURE_TELEMETRY_SPORT 0
+#define HELM_FEATURE_TELEMETRY_CRSF 1 /* to the built-in receiver, #19 */
 #define HELM_FEATURE_PARAMS_PERSIST 1 /* lib/params/stm32f7.c, sector 7 */
 
 #define HELM_HAS_ROM_BOOTLOADER_JUMP 1 /* `dfu`; the FC button is the fallback */
@@ -52,6 +53,9 @@
 #define HELM_HAS_SBUS_UART 0
 /* The onboard ELRS receiver, on port E (UART5 RX PD2), powered via PC8. */
 #define HELM_HAS_CRSF_UART 1
+/* board_crsf_uart_write(): UART5 TX PC12 to the receiver, for CRSF
+   telemetry (#19). Two wires, so sending never waits for the receiver. */
+#define HELM_HAS_CRSF_TX 1
 #define HELM_HAS_SPORT_UART 0
 #define HELM_HAS_GPS_UART_TRANSPORT 0
 #define HELM_HAS_EXT_I2C 0

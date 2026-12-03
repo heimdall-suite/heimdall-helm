@@ -18,6 +18,7 @@ bool board_crsf_uart_init(uint8_t portIndex);
 bool board_crsf_uart_available(void);
 uint8_t board_crsf_uart_read_byte(void);
 void board_crsf_uart_set_rx_task(TaskHandle_t task);
+bool board_crsf_uart_write(uint8_t const *data, uint8_t len);
 
 void board_sport_uart_set_rx_task(TaskHandle_t task);
 void board_sport_uart_init(void);

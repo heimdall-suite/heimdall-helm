@@ -43,6 +43,10 @@ bool board_crsf_uart_available(void);
 uint8_t board_crsf_uart_read_byte(void);
 void board_crsf_uart_set_rx_task(TaskHandle_t task);
 
+/* Telemetry to the receiver on TX PC12 (#19). Waits while the bytes go
+   out, about 24 us each. False if board_crsf_uart_init() didn't bind. */
+bool board_crsf_uart_write(uint8_t const *data, uint8_t len);
+
 /* ICM42688P on SPI1: SCK PA5, MISO PA6, MOSI PA7, CS PA4 (both sources
    agree). Only bytes on the bus; icm42688p.c owns the registers. */
 void board_imu_spi_init(void);
