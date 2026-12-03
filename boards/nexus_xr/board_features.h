@@ -7,9 +7,11 @@
 
 /* HELM_HAS_*: what is physically on the board. */
 #define HELM_HAS_IMU 1 /* ICM42688P, SPI1 */
-/* Rows: the board's forward, right and down (arrow forward), in chip
-   axes (#75). Rotorflight's CW180 (chip x and y backwards from the board,
-   chip z up); INAV says CW0. Unconfirmed: check with a tilt. */
+/* Rows: the board's forward, right and down, in chip axes (#75). The case
+   has no arrow: forward is the servo-header end, USB-C at the back.
+   Rotorflight's CW180 (chip x and y backwards from the board, chip z up),
+   not INAV's CW0. Tilt test 2026-12-03: nose up +49, nose down -44, right
+   side down roll +49. */
 #define HELM_IMU_CHIP_TO_BOARD {{-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}}
 #define HELM_HAS_BARO 0 /* SPL06-001 on I2C3: no driver yet */
 #define HELM_HAS_MAG 0
