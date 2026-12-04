@@ -1,5 +1,7 @@
 #include "telemetry.h"
 
+#include <stdbool.h>
+
 #include "board_features.h"
 #include "FreeRTOS.h"
 #include "queue.h"
@@ -18,6 +20,10 @@
 #include "mapping.h"
 #if HELM_FEATURE_ATTITUDE
 #include "attitude_task.h"
+#endif
+#if configGENERATE_RUN_TIME_STATS
+#include "board_hal.h" /* SystemCoreClock */
+#include "runtime_stats.h"
 #endif
 
 /* Gather period. The values behind it change at 1-10 Hz. */
@@ -74,6 +80,39 @@ static void gather_attitude(void) {
                                                                                          : TELEM_STATUS_FAILED;
     telemetry_set(TELEM_FIELD_ATTITUDE_PITCH, est.pitch_deg, status);
     telemetry_set(TELEM_FIELD_ATTITUDE_ROLL, est.roll_deg, status);
+}
+#endif
+
+#if configGENERATE_RUN_TIME_STATS
+/* How much of the last second the CPU was awake. The cycle counter only
+   counts while the core runs, and stops while the idle hook sleeps (WFI),
+   so its advance against the clock's cycles in that time is the share
+   awake (`diag tasks`). Once a second: the counter is 32 bits and wraps
+   after 10-20 s of time awake. */
+#define SYS_AWAKE_PERIOD_MS 1000U
+
+static void gather_sys_awake(void) {
+    static TickType_t lastTick;
+    static uint32_t lastCycles;
+    static bool primed;
+
+    TickType_t const tick = xTaskGetTickCount();
+    uint32_t const ms = (uint32_t)((tick - lastTick) * portTICK_PERIOD_MS);
+    if (primed && ms < SYS_AWAKE_PERIOD_MS) {
+        return;
+    }
+    uint32_t const cycles = runtime_stats_counter();
+    if (primed) {
+        float const wall = (float)ms * (float)(SystemCoreClock / 1000U);
+        float pct = (float)(cycles - lastCycles) * 100.0f / wall;
+        if (pct > 100.0f) {
+            pct = 100.0f;
+        }
+        telemetry_set(TELEM_FIELD_SYS_AWAKE, pct, TELEM_STATUS_OK);
+    }
+    lastTick = tick;
+    lastCycles = cycles;
+    primed = true;
 }
 #endif
 
@@ -137,6 +176,10 @@ static void telemetry_gather_task(void *arg) {
 
 #if HELM_FEATURE_ATTITUDE
         gather_attitude();
+#endif
+
+#if configGENERATE_RUN_TIME_STATS
+        gather_sys_awake();
 #endif
     }
 }

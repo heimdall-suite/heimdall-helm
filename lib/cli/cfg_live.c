@@ -84,6 +84,10 @@ static LiveField const kFields[] = {
     /* PitchMode (mapping.h): what the firmware decided, failsafe included. */
     {"pitch.mode", "pitch", "enum", NULL, 0, SRC_PITCH_MODE, 0, "0=OFF,1=LIMIT,2=ACTIVE"},
     {"sys.up", "sys", NULL, "s", 0, SRC_UPTIME, 0, NULL},
+#if HELM_FEATURE_TELEMETRY && configGENERATE_RUN_TIME_STATS
+    /* The rest of the time the CPU sleeps (`diag tasks`). */
+    {"sys.awake", "sys", NULL, "%", 1, SRC_TELEMETRY, TELEM_FIELD_SYS_AWAKE, NULL},
+#endif
 };
 
 #define FIELD_COUNT (sizeof(kFields) / sizeof(kFields[0]))

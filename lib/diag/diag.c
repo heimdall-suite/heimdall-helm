@@ -207,6 +207,8 @@ static const char *telemetry_field_name(TelemetryField field) {
             return "att_pitch";
         case TELEM_FIELD_ATTITUDE_ROLL:
             return "att_roll";
+        case TELEM_FIELD_SYS_AWAKE:
+            return "sys_awake_pct";
         case TELEM_FIELD_COUNT:
             break;
     }

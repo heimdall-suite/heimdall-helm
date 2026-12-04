@@ -50,6 +50,10 @@ typedef enum {
     TELEM_FIELD_ATTITUDE_PITCH, /* bow up positive */
     TELEM_FIELD_ATTITUDE_ROLL,  /* right side down positive */
 
+    /* Percent of the time the CPU was awake, not asleep in the idle hook,
+       over the last second. FAILED on boards without run-time stats. */
+    TELEM_FIELD_SYS_AWAKE,
+
     TELEM_FIELD_COUNT,
 } TelemetryField;
 
