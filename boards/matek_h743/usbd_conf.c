@@ -146,6 +146,10 @@ void HAL_PCD_MspInit(PCD_HandleTypeDef *hpcd) {
     HAL_GPIO_Init(GPIOA, &gpioInit);
 
     __HAL_RCC_USB2_OTG_FS_CLK_ENABLE();
+    // The idle hook sleeps (WFI). In sleep the RCC keeps clocking an
+    // external ULPI PHY unless told not to, and with none fitted the
+    // controller stops: USB dropped off the bus after the first WFI.
+    __HAL_RCC_USB2_OTG_FS_ULPI_CLK_SLEEP_DISABLE();
 
     HAL_NVIC_SetPriority(OTG_FS_IRQn, 5, 0);
     HAL_NVIC_EnableIRQ(OTG_FS_IRQn);
