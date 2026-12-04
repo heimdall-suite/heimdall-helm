@@ -343,6 +343,11 @@ static void cfg_info(void) {
     }
     shell_print("]");
     cfg_live_print_info(); /* #71 */
+#if HELM_HAS_IMU
+    /* What `cfg <target> <action>` this board can do: a client shows a
+       button only for these. */
+    shell_print(",\"actions\":[\"imu.calibrate\"]");
+#endif
     shell_print("}\r\n");
 }
 
@@ -364,11 +369,56 @@ static void cfg_unknown_command(void) {
     shell_print("}\r\n");
 }
 
+#if HELM_HAS_IMU
+/* `imu calibrate`'s result as a code (no English: the client translates). */
+static char const *imu_calibrate_code(ImuCalibrateResult result) {
+    switch (result) {
+    case IMU_CALIBRATE_OK:
+        return "ok";
+    case IMU_CALIBRATE_MOVING:
+        return "moving";
+    case IMU_CALIBRATE_TILTED:
+        return "tilted";
+    case IMU_CALIBRATE_NO_DATA:
+        return "no_data";
+    case IMU_CALIBRATE_BAD_READING:
+        return "bad_reading";
+    case IMU_CALIBRATE_NOT_SAVED:
+        return "not_saved";
+    }
+    return "no_data";
+}
+
+/* `cfg imu calibrate`: `imu calibrate` for a client. Blocks ~2 s like it,
+   so the stream pauses meanwhile; the keepalive restarts afterwards, or a
+   client's session would lapse during its own command. The new imu.*
+   values are in `cfg params`. */
+static void cfg_imu_calibrate(void) {
+    ImuCalibrateResult const result = imu_calibrate();
+    cfg_live_touch();
+    shell_print("{\"t\":\"calibrate\"");
+    json_kv_str("target", "imu");
+    /* Moving or tilted: the boat's fault, try again; the rest: the board's. */
+    bool const refused = result == IMU_CALIBRATE_MOVING || result == IMU_CALIBRATE_TILTED;
+    json_kv_str("status", result == IMU_CALIBRATE_OK ? "ok" : refused ? "rejected" : "failed");
+    if (result != IMU_CALIBRATE_OK) {
+        json_kv_str("code", imu_calibrate_code(result));
+    }
+    shell_print("}\r\n");
+}
+#endif
+
 static void cmd_cfg(const char *args) {
     cfg_live_touch(); /* any cfg command keeps a client's stream alive (#71) */
     if (cfg_live_command(args)) {
         return;
     }
+#if HELM_HAS_IMU
+    if (strcmp(args, "imu calibrate") == 0) {
+        cfg_imu_calibrate();
+        return;
+    }
+#endif
     if (strcmp(args, "info") == 0) {
         cfg_info();
         return;
