@@ -111,7 +111,7 @@ it (2026-12-04). Switching back to no sleep climbed straight back, so the
 difference is the sleep, not the receiver or the room. The IMU's bias
 drifts with temperature, which matters for #49.
 
-The same test on matek_h743 (480 MHz, no receiver on the board, 10
+The same test on matek_h743 (400 MHz, no receiver on the board, 10
 minutes each): CPU about 37.2 -> 31.1 °C, IMU 32.9 -> 29.3 °C, baro
 35.2 -> 31.0 °C. Servo frames stayed on time (`late=0`). On the H743,
 sleep first took USB off the bus: in sleep the RCC kept clocking the

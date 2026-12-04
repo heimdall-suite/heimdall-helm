@@ -23,6 +23,18 @@
 #define configUSE_MALLOC_FAILED_HOOK 1
 #define configQUEUE_REGISTRY_SIZE 8
 
+/* `diag tasks`: how much CPU each task takes, counted in CPU cycles
+   (lib/debug/runtime_stats.c). Costs a few bytes per task. */
+#define configUSE_TRACE_FACILITY 1
+#define configGENERATE_RUN_TIME_STATS 1
+#ifndef __ASSEMBLER__
+#include <stdint.h>
+void runtime_stats_counter_start(void);
+uint32_t runtime_stats_counter(void);
+#endif
+#define portCONFIGURE_TIMER_FOR_RUN_TIME_STATS() runtime_stats_counter_start()
+#define portGET_RUN_TIME_COUNTER_VALUE() runtime_stats_counter()
+
 #define configPRIO_BITS 4
 #define configLIBRARY_LOWEST_INTERRUPT_PRIORITY 0xf
 #define configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY 5

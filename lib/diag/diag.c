@@ -27,7 +27,7 @@
 #if HELM_HAS_CPU_TEMP || HELM_HAS_HSE_MEASUREMENT
 #include "board.h"
 #endif
-#if HELM_HAS_HSE_MEASUREMENT
+#if HELM_HAS_HSE_MEASUREMENT || configGENERATE_RUN_TIME_STATS
 #include "board_hal.h" /* SystemCoreClock */
 #endif
 #if HELM_HAS_EXT_I2C
@@ -547,6 +547,87 @@ __attribute__((noinline)) static void diag_mag(void) {
 }
 #endif
 
+#if configGENERATE_RUN_TIME_STATS
+#define DIAG_TASKS_MAX 24
+#define DIAG_TASKS_WINDOW_MS 1000
+
+/* `tasks`: how much of the CPU each task took over one second. Two
+   snapshots of FreeRTOS's per-task cycle counts, a second apart; each
+   task's difference against the cycles the clock had in that second.
+   Static: two snapshots of every task don't fit the CLI task's stack. */
+static TaskStatus_t diagTasksNow[DIAG_TASKS_MAX];
+static TaskStatus_t diagTasksSwap;
+static struct {
+    TaskHandle_t handle;
+    uint32_t cycles;
+} diagTasksBefore[DIAG_TASKS_MAX];
+
+__attribute__((noinline)) static void diag_tasks(void) {
+    UBaseType_t const nBefore = uxTaskGetSystemState(diagTasksNow, DIAG_TASKS_MAX, NULL);
+    if (nBefore == 0) {
+        shell_print("tasks: more tasks than DIAG_TASKS_MAX\r\n");
+        return;
+    }
+    for (UBaseType_t i = 0; i < nBefore; i++) {
+        diagTasksBefore[i].handle = diagTasksNow[i].xHandle;
+        diagTasksBefore[i].cycles = diagTasksNow[i].ulRunTimeCounter;
+    }
+    TickType_t const t0 = xTaskGetTickCount();
+    vTaskDelay(pdMS_TO_TICKS(DIAG_TASKS_WINDOW_MS));
+    UBaseType_t const n = uxTaskGetSystemState(diagTasksNow, DIAG_TASKS_MAX, NULL);
+    uint32_t const ms = (uint32_t)((xTaskGetTickCount() - t0) * portTICK_PERIOD_MS);
+    uint64_t const wall = (uint64_t)ms * (SystemCoreClock / 1000U);
+
+    /* Each task's cycles in the window, in diagTasksNow's counter field;
+       a task started inside the window counts from 0. */
+    uint64_t counted = 0;
+    for (UBaseType_t i = 0; i < n; i++) {
+        uint32_t before = 0;
+        for (UBaseType_t j = 0; j < nBefore; j++) {
+            if (diagTasksBefore[j].handle == diagTasksNow[i].xHandle) {
+                before = diagTasksBefore[j].cycles;
+                break;
+            }
+        }
+        diagTasksNow[i].ulRunTimeCounter -= before;
+        counted += diagTasksNow[i].ulRunTimeCounter;
+    }
+
+    /* Per mille, so it prints as a percentage with one decimal. The cycle
+       counter stops while the idle hook sleeps (WFI; seen on nexus_xr), so
+       the cycles counted are the time awake and the rest is asleep.
+       Interrupts count towards whichever task they interrupted, mostly
+       IDLE's. */
+    char line[72];
+    unsigned const awakePm = wall ? (unsigned)(counted * 1000U / wall) : 0U;
+    unsigned const asleepPm = awakePm < 1000U ? 1000U - awakePm : 0U;
+    snprintf(line, sizeof(line), "tasks: window_ms=%lu cpu_mhz=%lu awake=%u.%u%% asleep=%u.%u%%\r\n",
+             (unsigned long)ms, (unsigned long)(SystemCoreClock / 1000000U), awakePm / 10U, awakePm % 10U,
+             asleepPm / 10U, asleepPm % 10U);
+    shell_print(line);
+
+    /* Busiest first: pick the largest left each time (n is small). */
+    for (UBaseType_t k = 0; k < n; k++) {
+        UBaseType_t best = k;
+        for (UBaseType_t i = k + 1; i < n; i++) {
+            if (diagTasksNow[i].ulRunTimeCounter > diagTasksNow[best].ulRunTimeCounter) {
+                best = i;
+            }
+        }
+        diagTasksSwap = diagTasksNow[best];
+        diagTasksNow[best] = diagTasksNow[k];
+        diagTasksNow[k] = diagTasksSwap;
+        TaskStatus_t const *t = &diagTasksNow[k];
+
+        unsigned const pm = wall ? (unsigned)((uint64_t)t->ulRunTimeCounter * 1000U / wall) : 0U;
+        snprintf(line, sizeof(line), "  %-16s prio=%lu cpu=%3u.%u%% stack_free=%lu\r\n", t->pcTaskName,
+                 (unsigned long)t->uxCurrentPriority, pm / 10U, pm % 10U,
+                 (unsigned long)t->usStackHighWaterMark * sizeof(StackType_t));
+        shell_print(line);
+    }
+}
+#endif
+
 void diag_dispatch(const char *args) {
     if (strcmp(args, "pipeline") == 0) {
         diag_pipeline();
@@ -566,6 +647,10 @@ void diag_dispatch(const char *args) {
         diag_telemetry();
     } else if (strcmp(args, "temp") == 0) {
         diag_temp();
+#if configGENERATE_RUN_TIME_STATS
+    } else if (strcmp(args, "tasks") == 0) {
+        diag_tasks();
+#endif
 #if HELM_HAS_HSE_MEASUREMENT
     } else if (strcmp(args, "clock") == 0) {
         diag_clock();
@@ -602,6 +687,9 @@ void diag_dispatch(const char *args) {
 #endif
     } else {
         shell_print("usage: diag <subcommand> -- available: pipeline, rx, mapping, control, frame, wedge, telemetry, temp"
+#if configGENERATE_RUN_TIME_STATS
+                    ", tasks"
+#endif
 #if HELM_HAS_HSE_MEASUREMENT
                     ", clock"
 #endif

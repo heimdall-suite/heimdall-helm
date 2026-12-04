@@ -50,6 +50,9 @@ INDIRECT = {
     "prvProcessExpiredTimer": [],
     "prvReloadTimer": [],
     "USBD_RegisterClass": ["USBD_CDC_Get*"],
+    # uxTaskGetSystemState() (`diag tasks`) walks each task list with a
+    # writer callback.
+    "prvForEachTaskInList": ["prvTaskStatusArrayWriter"],
 }
 
 # Addresses that lie in the firmware, but that no task calls through:
