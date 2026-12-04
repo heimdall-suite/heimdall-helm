@@ -155,6 +155,7 @@ bumping `proto`.
 | `servos` | `HELM_SERVO_COUNT`. Only `out0`..`out<servos-1>` exist physically; the param table always has 8 |
 | `uart` / `i2c` | Port letters this board has for each transport (valid `.port` values) |
 | `slots` | Per output slot: silkscreen `label` and `src` — `chN` (1-based passthrough channel) or a function name (`pitch`). Trim/reverse only affect function-fed slots |
+| `actions` | `<target>.<action>` this board can run as `cfg <target> <action>` ([Actions](#actions), below): `imu.calibrate` on boards with an IMU. Missing when there are none, and on older firmware |
 | `stream` | Groups `cfg stream` can send (#71, below). Missing on older firmware: no live values there |
 
 **`cfg params`** → one `param` line per param, then `{"t":"end","n":47}`:
@@ -249,6 +250,27 @@ pings about once a second while it streams.
 Bandwidth: afroflight32's CLI is a 115200 baud UART (~11 KB/s). rc and out
 at 20 Hz plus telem at 5 Hz is under half of that.
 
+### Actions
+
+Things a client can ask the board to do, other than setting a param.
+`cfg info`'s `actions` lists the ones this board has.
+
+**`cfg imu calibrate`** → `{"t":"calibrate","target":"imu","status":"ok"}`.
+`imu calibrate` for a client: measures gyro bias and level and saves them
+(the six `imu.gyro.*`/`imu.level.*` params and `imu.calibrated`, which take
+effect at once; read them again with `cfg params`). The boat must be still
+and level. It blocks the CLI for about 2 s, so stream lines pause and
+other commands wait; the keepalive restarts when it answers. When it
+doesn't succeed, `code` says why:
+
+| `code` | `status` | Meaning |
+|---|---|---|
+| `moving` | rejected | The boat moved during the measurement: try again, still |
+| `tilted` | rejected | More than 30° from upright |
+| `no_data` | failed | No IMU samples (chip failed, or another calibration running) |
+| `bad_reading` | failed | A gyro bias or gravity no working chip has |
+| `not_saved` | failed | Measured, but not written to flash |
+
 ### Status and codes
 
 Every action reply has two levels, like an HTTP status plus a problem
@@ -277,6 +299,7 @@ localizes the code. The human `param set` prints the same result as text.
 | `flash_write` | 9 | failed | — |
 | `unknown_command` | — | not_found | — (`cfg` only, not a param result) |
 | `unknown_group` | — | rejected | `group` (`cfg stream` only) |
+| `moving` / `tilted` / `no_data` / `bad_reading` / `not_saved` | — | see [Actions](#actions) | — (`cfg imu calibrate` only) |
 
 `#` is the `ParamResult` enum value (`lib/params/params.h`), append-only
 like `ParamId`. Binary transports (S.Port/CRSF param CRUD, future) send
