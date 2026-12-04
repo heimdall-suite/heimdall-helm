@@ -103,6 +103,27 @@ void crsf_telemetry_battery_payload(float volts, float amps, unsigned char out[C
     out[7] = 0; /* remaining %: not known */
 }
 
+static void put_rad10000(float deg, unsigned char *out) {
+    float const r = deg * (0.017453293f * 10000.0f);
+    float const rounded = r + (r < 0.0f ? -0.5f : 0.5f);
+    int32_t v = (int32_t)rounded;
+    if (v > 32767) {
+        v = 32767;
+    } else if (v < -32768) {
+        v = -32768;
+    }
+    uint16_t const u = (uint16_t)(int16_t)v;
+    out[0] = (unsigned char)(u >> 8);
+    out[1] = (unsigned char)(u & 0xFFU);
+}
+
+void crsf_telemetry_attitude_payload(float pitch_deg, float roll_deg, unsigned char out[CRSF_ATTITUDE_PAYLOAD_LEN]) {
+    put_rad10000(pitch_deg, &out[0]);
+    put_rad10000(roll_deg, &out[2]);
+    out[4] = 0; /* yaw */
+    out[5] = 0;
+}
+
 #if HELM_FEATURE_TELEMETRY_CRSF && HELM_HAS_CRSF_TX
 
 #include "FreeRTOS.h"
@@ -112,12 +133,14 @@ void crsf_telemetry_battery_payload(float volts, float amps, unsigned char out[C
 #include "telemetry.h"
 
 #define CRSF_TYPE_BATTERY 0x08U
+#define CRSF_TYPE_ATTITUDE 0x1EU
 #define CRSF_TYPE_FLIGHT_MODE 0x21U
 
-/* One frame every 100 ms, taking turns, so each goes five times a second:
-   enough for values a person reads, and one at a time so the receiver's
-   buffer can't overflow. */
-#define CRSF_TELEMETRY_PERIOD_MS 100
+/* One frame every 50 ms, in the order attitude, flight mode, attitude,
+   battery: attitude ten times a second, the other two five. One at a time,
+   so the receiver's buffer can't overflow. ELRS sends on whatever the
+   radio's Telem Ratio lets through (1:8 recommended, .docs/hardware.md). */
+#define CRSF_TELEMETRY_PERIOD_MS 50
 
 /* "ACTIVE -100.0" is 13 characters; room to spare. */
 #define CRSF_MODE_TEXT_MAX 16U
@@ -151,17 +174,37 @@ static void send_battery(void) {
     (void)rx_crsf_send_frame(CRSF_TYPE_BATTERY, payload, (uint8_t)sizeof(payload));
 }
 
+/* Only while the estimator has settled values (#49). */
+static void send_attitude(void) {
+    TelemetryEntry pitch;
+    TelemetryEntry roll;
+    telemetry_get(TELEM_FIELD_ATTITUDE_PITCH, &pitch);
+    telemetry_get(TELEM_FIELD_ATTITUDE_ROLL, &roll);
+    if (pitch.status != TELEM_STATUS_OK || roll.status != TELEM_STATUS_OK) {
+        return;
+    }
+    unsigned char payload[CRSF_ATTITUDE_PAYLOAD_LEN];
+    crsf_telemetry_attitude_payload(pitch.value, roll.value, payload);
+    (void)rx_crsf_send_frame(CRSF_TYPE_ATTITUDE, payload, (uint8_t)sizeof(payload));
+}
+
 static void crsf_telemetry_task(void *arg) {
     (void)arg;
-    bool batteryTurn = false;
+    uint8_t slot = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(CRSF_TELEMETRY_PERIOD_MS));
-        if (batteryTurn) {
-            send_battery();
-        } else {
+        switch (slot) {
+        case 1:
             send_flight_mode();
+            break;
+        case 3:
+            send_battery();
+            break;
+        default:
+            send_attitude();
+            break;
         }
-        batteryTurn = !batteryTurn;
+        slot = (uint8_t)((slot + 1U) % 4U);
     }
 }
 

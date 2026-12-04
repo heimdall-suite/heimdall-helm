@@ -21,6 +21,9 @@
 #if HELM_HAS_BATTERY_SENSE
 #include "battery.h"
 #endif
+#if HELM_FEATURE_ATTITUDE
+#include "attitude_task.h"
+#endif
 #if HELM_HAS_CPU_TEMP || HELM_HAS_HSE_MEASUREMENT
 #include "board.h"
 #endif
@@ -200,6 +203,10 @@ static const char *telemetry_field_name(TelemetryField field) {
             return "pitch_mode";
         case TELEM_FIELD_PITCH_TARGET:
             return "pitch_target";
+        case TELEM_FIELD_ATTITUDE_PITCH:
+            return "att_pitch";
+        case TELEM_FIELD_ATTITUDE_ROLL:
+            return "att_roll";
         case TELEM_FIELD_COUNT:
             break;
     }
@@ -437,6 +444,25 @@ static void diag_baro(void) {
 }
 #endif
 
+#if HELM_FEATURE_ATTITUDE
+/* `attitude`: the estimator's pitch and roll (#49), their rates, and how
+   much the accelerometer counted in the last step (trust, 0..1). */
+__attribute__((noinline)) static void diag_attitude(void) {
+    AttitudeEstimate e;
+    attitude_get_latest(&e);
+    static char p[16], r[16], pr[16], rr[16], t[16];
+    format_fixed(p, sizeof(p), e.pitch_deg, false);
+    format_fixed(r, sizeof(r), e.roll_deg, false);
+    format_fixed(pr, sizeof(pr), e.pitch_rate_dps, false);
+    format_fixed(rr, sizeof(rr), e.roll_rate_dps, false);
+    format_fixed(t, sizeof(t), e.trust, false);
+    static char line[128];
+    snprintf(line, sizeof(line), "attitude: status=%-12s pitch=%s roll=%s pitch_dps=%s roll_dps=%s trust=%s\r\n",
+             attitude_status_name(e.status), p, r, pr, rr, t);
+    shell_print(line);
+}
+#endif
+
 #if HELM_HAS_BATTERY_SENSE
 /* `battery`: every voltage input by the board's own names, which one
    battery.input sends as the battery, and the current where there is a
@@ -560,6 +586,10 @@ void diag_dispatch(const char *args) {
     } else if (strcmp(args, "gps") == 0) {
         diag_gps();
 #endif
+#if HELM_FEATURE_ATTITUDE
+    } else if (strcmp(args, "attitude") == 0) {
+        diag_attitude();
+#endif
 #if HELM_HAS_BATTERY_SENSE
     } else if (strcmp(args, "battery") == 0) {
         diag_battery();
@@ -583,6 +613,9 @@ void diag_dispatch(const char *args) {
 #endif
 #if HELM_HAS_BARO
                     ", baro"
+#endif
+#if HELM_FEATURE_ATTITUDE
+                    ", attitude"
 #endif
 #if HELM_HAS_BATTERY_SENSE
                     ", battery"

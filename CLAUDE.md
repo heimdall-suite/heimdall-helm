@@ -27,9 +27,12 @@ reboot-only -- don't add compile-time channel or slot tables. Output trim
 is settable live (#39). S.Port's DIY IDs mirror aoa-boat-controller's
 map (#63): check that issue before picking a new S.Port data ID.
 
-Not built yet: the control law itself (Pitch passes its target through,
-#50) and attitude estimation (#49). Confirm architecture direction with
-the user before building those out.
+Attitude estimation (#49) runs on matek_h743 and nexus_xr: one 3D "up"
+vector (`lib/control/attitude.c`, PC-tested) fed every IMU sample by
+`attitude_task.c`, settings `att.*`, `diag attitude`, CRSF attitude
+telemetry. True pitch while accelerating is #126. Not built yet: the
+control law itself (Pitch passes its target through, #50). Confirm
+architecture direction with the user before building that out.
 
 Build: `pio run -e <matek_h743|afroflight32|nexus_xr>` (from repo root).
 `python scripts/ci_check.py` runs what CI runs: the builds plus size and

@@ -342,6 +342,9 @@ void imu_get_bias(float bias_dps[3]) {
     }
 }
 
+/* Notified after every sample (imu_set_listener()). */
+static TaskHandle_t volatile listener;
+
 static void imu_task(void *arg) {
     (void)arg;
 
@@ -392,8 +395,15 @@ static void imu_task(void *arg) {
         }
 
         xQueueOverwrite(imu_queue, &sample);
+        if (listener != NULL) {
+            xTaskNotifyGive(listener);
+        }
         supervisor_kick(handle);
     }
+}
+
+void imu_set_listener(TaskHandle_t task) {
+    listener = task;
 }
 
 void imu_start(void) {

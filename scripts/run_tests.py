@@ -21,6 +21,7 @@ _WITH_PARAMS = ["lib/params/params.c", "tests/stubs/fake_flash.c", "tests/stubs/
 _RTOS_HEADERS = ["lib/supervisor", "lib/pipeline", "lib/params"]
 
 TESTS = {
+    "test_attitude": {"sources": ["lib/control/attitude.c"], "include": ["lib/control"]},
     "test_params": {"sources": [], "include": ["lib/params"]},
     "test_output": {"sources": _WITH_PARAMS,
                     "include": ["lib/output", "lib/rx", "lib/mapping", "lib/control", *_RTOS_HEADERS]},

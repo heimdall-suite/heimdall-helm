@@ -45,6 +45,10 @@ typedef enum {
     TELEM_FIELD_PITCH_TARGET, /* degrees for LIMIT/ACTIVE, percent of slider travel
                                   for OFF -- display units only, see telemetry.c's
                                   TELEMETRY_AOA_TARGET_MAX_DEG */
+    /* The attitude estimator (#49), degrees. OK while it has settled values,
+       calibrated or not; FAILED otherwise, or without the estimator. */
+    TELEM_FIELD_ATTITUDE_PITCH, /* bow up positive */
+    TELEM_FIELD_ATTITUDE_ROLL,  /* right side down positive */
 
     TELEM_FIELD_COUNT,
 } TelemetryField;

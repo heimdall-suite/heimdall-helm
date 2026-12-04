@@ -16,6 +16,9 @@
 #include "gps.h"
 #endif
 #include "mapping.h"
+#if HELM_FEATURE_ATTITUDE
+#include "attitude_task.h"
+#endif
 
 /* Gather period. The values behind it change at 1-10 Hz. */
 #define TELEMETRY_GATHER_PERIOD_MS 100
@@ -57,6 +60,20 @@ static void gather_battery(void) {
     /* FAILED without a current sensor, so no adapter sends a made-up 0 A. */
     telemetry_set(TELEM_FIELD_BATTERY_CURRENT, batterySample.current_a,
                   batterySample.has_current ? batteryStatus : TELEM_STATUS_FAILED);
+}
+#endif
+
+#if HELM_FEATURE_ATTITUDE
+/* Uncalibrated counts as OK here: the radio shows it either way, and
+   control (#50) reads the estimator's own status, not this. */
+static void gather_attitude(void) {
+    static AttitudeEstimate est; /* off the stack, as gather_battery() */
+    attitude_get_latest(&est);
+    TelemetryStatus const status =
+        (est.status == ATTITUDE_STATUS_OK || est.status == ATTITUDE_STATUS_UNCALIBRATED) ? TELEM_STATUS_OK
+                                                                                         : TELEM_STATUS_FAILED;
+    telemetry_set(TELEM_FIELD_ATTITUDE_PITCH, est.pitch_deg, status);
+    telemetry_set(TELEM_FIELD_ATTITUDE_ROLL, est.roll_deg, status);
 }
 #endif
 
@@ -117,6 +134,10 @@ static void telemetry_gather_task(void *arg) {
             mapping.pitchMode == PITCH_MODE_OFF ? fraction * 100.0f : fraction * TELEMETRY_AOA_TARGET_MAX_DEG;
         telemetry_set(TELEM_FIELD_PITCH_MODE, (float)mapping.pitchMode, TELEM_STATUS_OK);
         telemetry_set(TELEM_FIELD_PITCH_TARGET, target, TELEM_STATUS_OK);
+
+#if HELM_FEATURE_ATTITUDE
+        gather_attitude();
+#endif
     }
 }
 

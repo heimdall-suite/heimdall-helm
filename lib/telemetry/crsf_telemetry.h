@@ -23,4 +23,10 @@ size_t crsf_telemetry_mode_text(float mode, float target, char *out, size_t size
 #define CRSF_BATTERY_PAYLOAD_LEN 8U
 void crsf_telemetry_battery_payload(float volts, float amps, unsigned char out[CRSF_BATTERY_PAYLOAD_LEN]);
 
+/* CRSF attitude frame payload (0x1E): pitch, roll and yaw as signed
+   radians x 10000, big-endian, as Betaflight sends them. Yaw is 0: no
+   heading yet (#48). EdgeTX shows Ptch and Roll. */
+#define CRSF_ATTITUDE_PAYLOAD_LEN 6U
+void crsf_telemetry_attitude_payload(float pitch_deg, float roll_deg, unsigned char out[CRSF_ATTITUDE_PAYLOAD_LEN]);
+
 #endif /* HELM_CRSF_TELEMETRY_H */

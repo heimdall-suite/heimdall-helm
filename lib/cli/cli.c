@@ -131,7 +131,7 @@ static ParamResult param_apply(ParamId id, char const *valueStr) {
     return param_set_checked(id, value);
 }
 
-static char const *const kUnitNames[] = {"", "us", "mdps", "cdeg"}; /* ParamUnit */
+static char const *const kUnitNames[] = {"", "us", "mdps", "cdeg", "ms", "Hz", "mg", "dps"}; /* ParamUnit */
 
 /* Why a value was rejected, from the setting's metadata. `cfg` sends
    the same as fields (min, max). */
