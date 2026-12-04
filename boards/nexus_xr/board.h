@@ -53,6 +53,12 @@ bool board_crsf_uart_write(uint8_t const *data, uint8_t len);
 void board_battery_adc_init(void);
 uint16_t board_battery_adc_read_voltage_raw(uint8_t index);
 
+/* The F722's own temperature sensor, also on ADC1, deg C, from the two
+   factory calibration points. The die, so warmer than the board. Takes
+   turns with the voltages; blocks about 0.1 ms. False if the ADC failed
+   or stayed busy. */
+bool board_cpu_temp_read_c(float *out);
+
 /* ICM42688P on SPI1: SCK PA5, MISO PA6, MOSI PA7, CS PA4 (both sources
    agree). Only bytes on the bus; icm42688p.c owns the registers. */
 void board_imu_spi_init(void);
