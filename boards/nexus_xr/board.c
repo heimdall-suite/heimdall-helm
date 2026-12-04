@@ -2,6 +2,9 @@
 #include "board_features.h"
 #include "stm32f7xx_hal.h"
 #include "stm32f7xx_ll_usart.h"
+#include "stm32f7xx_ll_adc.h" /* TEMPSENSOR_CAL* */
+#include "FreeRTOS.h"
+#include "semphr.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -311,17 +314,31 @@ void UART5_IRQHandler(void) {
     }
 }
 
-/* ---- Voltages on ADC1 ---- */
+/* ---- ADC1: voltages and the CPU's temperature ---- */
 
-static ADC_HandleTypeDef batteryAdc;
-static bool batteryAdcReady;
+/* The battery task reads the voltages and the CLI the temperature, both
+   on ADC1, so they take turns: the mutex is created in board_init(),
+   before any task runs, and whichever caller comes first sets the ADC
+   up. */
+static ADC_HandleTypeDef adc1;
+static bool adc1Ready;
+static bool adc1Tried;
+static SemaphoreHandle_t adc1Lock;
+
+#define ADC1_LOCK_WAIT_MS 10U
 
 /* In battery.input's order (board_features.h): BEC PC1, EXT-V PC0, BUS
    PC2. ADC123_IN11, IN10, IN12. */
 static uint32_t const kBatteryChannels[HELM_BATTERY_VOLTAGE_COUNT] = {ADC_CHANNEL_11, ADC_CHANNEL_10,
                                                                       ADC_CHANNEL_12};
 
-void board_battery_adc_init(void) {
+/* With the lock held. */
+static void adc1_init_once(void) {
+    if (adc1Tried) {
+        return;
+    }
+    adc1Tried = true;
+
     __HAL_RCC_GPIOC_CLK_ENABLE();
     __HAL_RCC_ADC1_CLK_ENABLE();
 
@@ -331,50 +348,84 @@ void board_battery_adc_init(void) {
     gpioInit.Pull = GPIO_NOPULL;
     HAL_GPIO_Init(GPIOC, &gpioInit);
 
-    batteryAdc.Instance = ADC1;
+    adc1.Instance = ADC1;
     /* APB2 54 MHz / 4 = 13.5 MHz; the F7's ADC takes up to 36 MHz. */
-    batteryAdc.Init.ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV4;
-    batteryAdc.Init.Resolution = ADC_RESOLUTION_12B; /* battery.c assumes 12-bit */
-    batteryAdc.Init.ScanConvMode = DISABLE;
-    batteryAdc.Init.ContinuousConvMode = DISABLE;
-    batteryAdc.Init.DiscontinuousConvMode = DISABLE;
-    batteryAdc.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
-    batteryAdc.Init.ExternalTrigConv = ADC_SOFTWARE_START;
-    batteryAdc.Init.DataAlign = ADC_DATAALIGN_RIGHT;
-    batteryAdc.Init.NbrOfConversion = 1;
-    batteryAdc.Init.DMAContinuousRequests = DISABLE;
-    batteryAdc.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
-    batteryAdcReady = HAL_ADC_Init(&batteryAdc) == HAL_OK;
+    adc1.Init.ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV4;
+    adc1.Init.Resolution = ADC_RESOLUTION_12B; /* battery.c assumes 12-bit, as do the calibration values */
+    adc1.Init.ScanConvMode = DISABLE;
+    adc1.Init.ContinuousConvMode = DISABLE;
+    adc1.Init.DiscontinuousConvMode = DISABLE;
+    adc1.Init.ExternalTrigConvEdge = ADC_EXTERNALTRIGCONVEDGE_NONE;
+    adc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+    adc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+    adc1.Init.NbrOfConversion = 1;
+    adc1.Init.DMAContinuousRequests = DISABLE;
+    adc1.Init.EOCSelection = ADC_EOC_SINGLE_CONV;
+    adc1Ready = HAL_ADC_Init(&adc1) == HAL_OK;
 }
 
-/* Blocking, polled. 480 cycles at 13.5 MHz (36 us) lets the divider's
-   high impedance charge the sampling capacitor. As on matek_h743, the
-   first conversion after a channel switch is thrown away. 0 if the ADC
+/* Blocking, polled, with the lock held. 480 cycles at 13.5 MHz (36 us)
+   lets the divider's high impedance charge the sampling capacitor, and is
+   more than the temperature sensor's 10 us. As on matek_h743, the first
+   conversion after a channel switch is thrown away; for the temperature
+   sensor that also covers its start-up the first time. False if the ADC
    didn't start or a conversion doesn't finish within 2 ms. */
-static uint16_t battery_adc_read_channel(uint32_t channel) {
+static bool adc1_read_locked(uint32_t channel, uint16_t *raw) {
     ADC_ChannelConfTypeDef chanConfig = {0};
     chanConfig.Channel = channel;
     chanConfig.Rank = 1;
     chanConfig.SamplingTime = ADC_SAMPLETIME_480CYCLES;
-    if (!batteryAdcReady || HAL_ADC_ConfigChannel(&batteryAdc, &chanConfig) != HAL_OK) {
-        return 0;
+    if (!adc1Ready || HAL_ADC_ConfigChannel(&adc1, &chanConfig) != HAL_OK) {
+        return false;
     }
-
-    uint16_t raw = 0;
     for (int pass = 0; pass < 2; pass++) {
-        HAL_ADC_Start(&batteryAdc);
-        if (HAL_ADC_PollForConversion(&batteryAdc, 2) != HAL_OK) {
-            HAL_ADC_Stop(&batteryAdc);
-            return 0;
+        HAL_ADC_Start(&adc1);
+        if (HAL_ADC_PollForConversion(&adc1, 2) != HAL_OK) {
+            HAL_ADC_Stop(&adc1);
+            return false;
         }
-        raw = (uint16_t)HAL_ADC_GetValue(&batteryAdc);
-        HAL_ADC_Stop(&batteryAdc);
+        *raw = (uint16_t)HAL_ADC_GetValue(&adc1);
+        HAL_ADC_Stop(&adc1);
+    }
+    return true;
+}
+
+static bool adc1_read(uint32_t channel, uint16_t *raw) {
+    if (adc1Lock == NULL || xSemaphoreTake(adc1Lock, pdMS_TO_TICKS(ADC1_LOCK_WAIT_MS)) != pdTRUE) {
+        return false;
+    }
+    adc1_init_once();
+    bool const ok = adc1_read_locked(channel, raw);
+    xSemaphoreGive(adc1Lock);
+    return ok;
+}
+
+void board_battery_adc_init(void) {
+    uint16_t unused;
+    (void)adc1_read(kBatteryChannels[0], &unused); /* sets the ADC up */
+}
+
+/* 0 if the read failed, as battery.c expects. */
+uint16_t board_battery_adc_read_voltage_raw(uint8_t index) {
+    uint16_t raw = 0;
+    if (index >= HELM_BATTERY_VOLTAGE_COUNT || !adc1_read(kBatteryChannels[index], &raw)) {
+        return 0;
     }
     return raw;
 }
 
-uint16_t board_battery_adc_read_voltage_raw(uint8_t index) {
-    return index < HELM_BATTERY_VOLTAGE_COUNT ? battery_adc_read_channel(kBatteryChannels[index]) : 0U;
+bool board_cpu_temp_read_c(float *out) {
+    uint16_t raw;
+    if (!adc1_read(ADC_CHANNEL_TEMPSENSOR, &raw)) {
+        return false;
+    }
+    /* Straight line through the two factory points, taken at 3.3 V (this
+       board's supply): 30 and 110 deg C, as on matek_h743. */
+    float const cal1 = (float)*TEMPSENSOR_CAL1_ADDR;
+    float const cal2 = (float)*TEMPSENSOR_CAL2_ADDR;
+    float const span = (float)(TEMPSENSOR_CAL2_TEMP - TEMPSENSOR_CAL1_TEMP);
+    *out = ((float)raw - cal1) * span / (cal2 - cal1) + (float)TEMPSENSOR_CAL1_TEMP;
+    return true;
 }
 
 /* ---- IMU on SPI1 ---- */
@@ -505,4 +556,5 @@ void board_init(void) {
     system_clock_config();
     led_init();
     receiver_power_on();
+    adc1Lock = xSemaphoreCreateMutex(); /* before any task can use ADC1 */
 }

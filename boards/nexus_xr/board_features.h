@@ -27,7 +27,7 @@
 #define HELM_BATTERY_VOLTAGE_SCALES {6.2041f, 24.8235f, 3.1022f}
 #define HELM_BATTERY_INPUT_CHOICES "0=BEC,1=EXT-V,2=BUS"
 #define HELM_BATTERY_HAS_CURRENT 0
-#define HELM_HAS_CPU_TEMP 0
+#define HELM_HAS_CPU_TEMP 1 /* the F722's own sensor, ADC1, factory-calibrated */
 #define HELM_HAS_HSE_MEASUREMENT 1 /* board_hse_measured_khz(), `diag clock` */
 
 /* HELM_FEATURE_*: what Helm runs on it. */
