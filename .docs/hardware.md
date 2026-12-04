@@ -102,6 +102,22 @@ Bring-up, 2026-12-03, USB only:
 The first settings save reset the board through the watchdog; fixed in
 #128 (single flash bank, see #97).
 
+Heat: the case gets warm on the bench. The STM32 at 216 MHz, the
+receiver's ESP32 and the 3.3 V regulator all heat it. Letting the CPU
+sleep while idle (WFI in the FreeRTOS idle hook) took about 4 °C off,
+measured at the IMU inside the case: on USB, still on the table, 15
+minutes each, it settled at about 40.5 °C without sleep and 36.4 °C with
+it (2026-12-04). Switching back to no sleep climbed straight back, so the
+difference is the sleep, not the receiver or the room. The IMU's bias
+drifts with temperature, which matters for #49.
+
+The same test on matek_h743 (400 MHz, no receiver on the board, 10
+minutes each): CPU about 37.2 -> 31.1 °C, IMU 32.9 -> 29.3 °C, baro
+35.2 -> 31.0 °C. Servo frames stayed on time (`late=0`). On the H743,
+sleep first took USB off the bus: in sleep the RCC kept clocking the
+OTG controller's ULPI PHY, which the board doesn't have. `usbd_conf.c`
+now disables that clock in sleep.
+
 ### Radio settings for the built-in ELRS receiver
 
 Set on the radio, in the ExpressLRS Lua (bench, GX15, 2026-12-03). The
