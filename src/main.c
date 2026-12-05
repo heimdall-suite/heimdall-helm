@@ -105,12 +105,22 @@ void SysTick_Handler(void) {
    board_features.h. Every module creates and seeds its queue in its
    _start(), before the scheduler runs, so the start order only matters
    for params_init(), whose values rx/output/servo read while starting. */
+/* The startup file's vector table, linked at the start of flash. */
+extern uint32_t const g_pfnVectors[];
+
 int main(void) {
 #if HELM_HAS_ROM_BOOTLOADER_JUMP
     // Must come before HAL_Init()/board_init() touch any clock or
     // peripheral: the ROM bootloader expects reset state.
     bootloader_jump_if_requested();
 #endif
+
+    // Our own vector table (#104). A ROM bootloader's "leave"/"Go" starts
+    // this firmware with a jump, not a reset, so VTOR still points at the
+    // ROM's table: on F7 that's 0x1FF00000 after DFU, which FreeRTOS's
+    // handler check caught in xPortStartScheduler.
+    SCB->VTOR = (uint32_t)g_pfnVectors;
+    __DSB();
 
     HAL_Init();
     board_init();

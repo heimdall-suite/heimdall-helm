@@ -63,13 +63,14 @@ Getting `afroflight32`'s CLI actually working on the bench needed two
 fixes beyond the transport/CLI wiring itself, both found during #13's
 bring-up and both still in place as permanent fixes, not workarounds:
 
-- `src/main.c` sets `SCB->VTOR = FLASH_BASE` for STM32F1 boards. This
-  board's bootloader entry (BOOT0 strapped high, then a software "Go"
-  jump, not a real reset) leaves interrupt vectoring pointed at the ROM
-  bootloader's own stale vector table -- code runs fine until the first
-  thing that depends on a real interrupt (SysTick, and therefore every
-  `HAL_Delay()`/task delay), which then hangs forever. Only a genuine
-  reset re-samples BOOT0 and fixes this on its own.
+- `src/main.c` points `SCB->VTOR` at the firmware's own vector table
+  (`g_pfnVectors`) on every board. A ROM bootloader's "Go" (F1 serial)
+  or "leave" (F7 USB DFU) starts the firmware with a jump, not a real
+  reset, so interrupt vectoring still points at the ROM's own table --
+  on F1 the first real interrupt (SysTick) then hung forever; on F7,
+  after a DFU flash, FreeRTOS's handler check (`configASSERT`, #104)
+  stopped in `xPortStartScheduler`, before the watchdog starts, so the
+  board stayed off USB until a power cycle. This was F1-only until #104.
 - `boards/afroflight32/FreeRTOSConfig.h`'s `configTOTAL_HEAP_SIZE` went
   from 6KB to 10KB -- 6KB was an unmeasured guess that turned out too
   small once `vTaskStartScheduler()`'s own IDLE/timer-service task
