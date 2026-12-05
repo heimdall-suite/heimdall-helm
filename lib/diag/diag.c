@@ -349,8 +349,8 @@ static void diag_gps(void) {
 #if HELM_HAS_IMU
 /* `imu`: the latest sample in boat axes, milli-g and milli-deg/s, and the
    calibration. Gated on HELM_HAS_IMU because the queue only exists after
-   imu_start(), and configASSERT is off, so peeking a NULL queue would
-   fault. */
+   imu_start(): peeking a NULL queue would fail configASSERT and reset
+   the board. */
 static void diag_imu(void) {
     ImuSample sample;
     imu_get_latest(&sample);

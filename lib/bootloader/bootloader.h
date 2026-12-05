@@ -9,8 +9,8 @@
 /* First thing in main(), before HAL_Init()/board_init() touch a clock. If
    bootloader_request_dfu() asked for it, jumps into the bootloader and
    never returns; otherwise returns. Must ignore stale state left after a
-   power cycle. On F1 it also points VTOR back at this firmware, which the
-   serial bootloader's "Go" leaves at its own table. */
+   power cycle. main() then points VTOR at this firmware's own table, which
+   a bootloader's "Go"/"leave" leaves at the ROM's (#104). */
 void bootloader_jump_if_requested(void);
 
 /* Persists a "boot into DFU" request, then resets. bootloader_jump_if_requested()
