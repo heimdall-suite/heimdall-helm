@@ -229,14 +229,14 @@ there, and the configurator shows it without a release of its own.
 Then, at those rates:
 
 ```json
-{"t":"rc","ch":[992,992,172,1811,992,992,992,992,1811,992,992,1240,992,992,992,992],"fs":0,"lost":3,"age":4}
+{"t":"rc","ch":[992,992,172,1811,992,992,992,992,1811,992,992,1240,992,992,992,992],"fs":0,"lost":3,"age":4,"frames":15210}
 {"t":"out","us":[1500,1652,1500,1500,1500,1500,1500,1500]}
 {"t":"telem","batt.v":12.61,"batt.a":1.4,"gps.lat":null,"gps.sats":4,"temp.baro":null,"pitch.mode":1,"sys.up":312}
 ```
 
 | Line | Fields |
 |---|---|
-| `rc` | `ch`: 16 raw channels (172/992/1811 = -100/0/+100 %, `RX_CHANNEL_RAW_*`). `fs`: 1 in failsafe. `lost`: frames lost since boot. `age`: ms since the last frame. Like `diag rx`, `fs` with a low `age` is the receiver's own failsafe; a growing `age` is no frames at all |
+| `rc` | `ch`: 16 raw channels (172/992/1811 = -100/0/+100 %, `RX_CHANNEL_RAW_*`). `fs`: 1 in failsafe. `lost`: frames lost since boot. `age`: ms since the last frame (from boot, before the first). `frames`: well-formed frames since boot; `0` = no receiver has sent anything yet, as opposed to one that went quiet. Like `diag rx`, `fs` with a low `age` is the receiver's own failsafe; a growing `age` is no frames at all |
 | `out` | The pulse each output gets, in µs, as the servo stage wrote it (`diag pipeline`); `0` = no pulses. `servos` entries |
 | `telem` | Every `cfg fields` name. `null` when there is no value (failed sensor, no GPS fix) — never a made-up 0 |
 

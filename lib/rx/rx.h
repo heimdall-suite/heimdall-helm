@@ -36,8 +36,12 @@ typedef struct {
     /* Diagnostic only -- for logging/telemetry (link-quality, frame-loss
        rate), not control-relevant. Nothing in the mapping stage or below
        should branch on these. */
-    uint32_t last_frame_age_ms;
+    uint32_t last_frame_age_ms; /* counts from boot until the first frame */
     uint32_t frame_loss_count;
+    /* Well-formed frames since boot (SBUS: any, failsafe bit or not; CRSF:
+       channel frames). 0 = no receiver has sent anything yet, as opposed
+       to one that went quiet (#136). */
+    uint32_t frame_count;
 } RxFrame;
 
 /* One instance per driver, so both can be built without clashing at link

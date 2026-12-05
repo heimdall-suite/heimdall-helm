@@ -76,9 +76,9 @@ static void diag_rx(void) {
     rx_get_latest(&frame);
 
     char line[192];
-    int n = snprintf(line, sizeof(line), "rx: status=%s last_frame_age_ms=%lu frame_loss_count=%lu ch=[",
-                     frame.status == RX_STATUS_OK ? "OK" : "FAILSAFE", (unsigned long)frame.last_frame_age_ms,
-                     (unsigned long)frame.frame_loss_count);
+    int n = snprintf(line, sizeof(line), "rx: status=%s frames=%lu last_frame_age_ms=%lu frame_loss_count=%lu ch=[",
+                     frame.status == RX_STATUS_OK ? "OK" : "FAILSAFE", (unsigned long)frame.frame_count,
+                     (unsigned long)frame.last_frame_age_ms, (unsigned long)frame.frame_loss_count);
     for (int i = 0; i < RX_MAX_CHANNELS && n < (int)sizeof(line); i++) {
         n += snprintf(line + n, sizeof(line) - n, "%s%u", i == 0 ? "" : " ", frame.channels[i]);
     }

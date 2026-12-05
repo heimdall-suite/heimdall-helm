@@ -101,6 +101,7 @@ static void handle_frame(uint8_t const *f) {
     if (type == CRSF_TYPE_RC_CHANNELS_PACKED && payloadLen == CRSF_RC_PAYLOAD_LEN) {
         unpack_channels(payload);
         rx_timeout_note_valid_frame(&timeout_watchdog);
+        latest.frame_count++;
         latest.status = RX_STATUS_OK;
     } else if (type == CRSF_TYPE_LINK_STATISTICS && payloadLen == CRSF_LINK_PAYLOAD_LEN) {
         linkStats.uplink_rssi1_dbm = (int16_t)-(int16_t)payload[0];
