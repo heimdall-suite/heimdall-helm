@@ -27,7 +27,12 @@ static void check(char const *what, bool ok) {
 static uint8_t pending[SBUS_UART_FRAME_LEN];
 static bool hasPending;
 
-void board_sbus_uart_init(void) {
+static int boundPort = -1;
+
+/* The test board does SBUS on port A only. */
+bool board_sbus_uart_init(uint8_t portIndex) {
+    boundPort = portIndex == 0U ? 0 : -1;
+    return boundPort == 0;
 }
 
 void board_sbus_uart_set_rx_task(TaskHandle_t task) {
@@ -168,7 +173,28 @@ static void test_timeout(void) {
     check_eq("across the tick wrap, 64 ms: FAILSAFE", poll_once().status, RX_STATUS_FAILSAFE);
 }
 
+/* #103: the driver binds input.port unless input.source is none. */
+static void test_binding(void) {
+    check("default: bound to input.port A", boundPort == 0);
+
+    check("input.source none", param_set_checked(PARAM_INPUT_SOURCE, PARAM_PORT_SOURCE_NONE) == PARAM_OK);
+    boundPort = 99;
+    rx_sbus_driver()->init();
+    check("source none: board not asked", boundPort == 99);
+    check_eq("... FAILSAFE", poll_once().status, RX_STATUS_FAILSAFE);
+
+    check("back to direct", param_set_checked(PARAM_INPUT_SOURCE, PARAM_PORT_SOURCE_DIRECT) == PARAM_OK);
+    check("input.port B", param_set_port(PARAM_INPUT_PORT, 1U, PARAM_PORT_TRANSPORT_UART) == PARAM_OK);
+    rx_sbus_driver()->init();
+    check("a port the board can't do: refused", boundPort == -1);
+
+    check("back to port A", param_set_port(PARAM_INPUT_PORT, 0U, PARAM_PORT_TRANSPORT_UART) == PARAM_OK);
+    rx_sbus_driver()->init();
+    check("port A again: bound", boundPort == 0);
+}
+
 int main(void) {
+    params_init();
     fake_tick = 0;
     rx_sbus_driver()->init();
     check_eq("before any frame: FAILSAFE", poll_once().status, RX_STATUS_FAILSAFE);
@@ -177,6 +203,7 @@ int main(void) {
     test_flags();
     test_framing();
     test_timeout();
+    test_binding();
     printf("%s\n", failures ? "FAILED" : "passed");
     return failures ? 1 : 0;
 }

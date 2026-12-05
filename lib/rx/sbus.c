@@ -10,6 +10,9 @@
 
 #if HELM_HAS_SBUS_UART
 #include "board.h"
+#if HELM_FEATURE_PARAMS_PERSIST
+#include "params.h"
+#endif
 #endif
 
 /* SBUS driver (#8). board.c owns the UART, pin and DMA and hands over
@@ -68,7 +71,20 @@ static void sbus_init(void) {
     latest = (RxFrame){0};
     latest.status = RX_STATUS_FAILSAFE;
 
-    board_sbus_uart_init();
+    /* Bind input.port unless input.source is none (#103), as CRSF does; the
+       board says whether it can do SBUS there. An unbound driver gets no
+       frames and stays FAILSAFE. */
+#if HELM_FEATURE_PARAMS_PERSIST
+    uint32_t source = PARAM_PORT_SOURCE_NONE;
+    uint32_t port = PARAM_PORT_UNSET;
+    param_get_u32(PARAM_INPUT_SOURCE, &source);
+    param_get_u32(PARAM_INPUT_PORT, &port);
+    if (source != PARAM_PORT_SOURCE_NONE && port != PARAM_PORT_UNSET) {
+        (void)board_sbus_uart_init((uint8_t)port);
+    }
+#else
+#error "sbus.c reads input.port and input.source from lib/params (#103)"
+#endif
     rx_timeout_init(&timeout_watchdog, SBUS_TIMEOUT_MS);
 }
 

@@ -1,7 +1,10 @@
 # Ports, sources, and protocols
 
-Status: in use for GPS (#56), the magnetometer (#57) and CRSF input (#9).
-SBUS and telemetry don't read their settings yet (#103). See
+Status: in use for GPS (#56), the magnetometer (#57), CRSF input (#9),
+and SBUS input and S.Port telemetry (#103). Each protocol binds its
+subsystem's `.port` unless `.source` is none, and the board says which
+ports it can use: on `matek_h743`, SBUS only on E and S.Port only on F,
+the ports they are wired to; any other port leaves them unbound. See
 [#52](https://github.com/heimdall-suite/heimdall-helm/issues/52)/[#53](https://github.com/heimdall-suite/heimdall-helm/issues/53)/[#54](https://github.com/heimdall-suite/heimdall-helm/issues/54)/[#55](https://github.com/heimdall-suite/heimdall-helm/issues/55)/[#56](https://github.com/heimdall-suite/heimdall-helm/issues/56)/[#57](https://github.com/heimdall-suite/heimdall-helm/issues/57)
 for the landing sequence. This page replaces the `HELM_HAS_GPS`-style
 board-feature flag that [sensors.md](sensors.md) used to describe as
