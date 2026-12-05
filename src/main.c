@@ -64,6 +64,13 @@ void vApplicationMallocFailedHook(void) {
     }
 }
 
+/* configASSERT failed (FreeRTOSConfig.h, #104): FreeRTOS was misused. */
+void vAssertCalled(void) {
+    __disable_irq();
+    for (;;) {
+    }
+}
+
 /* FreeRTOS hook: a task overflowed its stack (configCHECK_FOR_STACK_OVERFLOW). */
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName) {
     (void)xTask;
