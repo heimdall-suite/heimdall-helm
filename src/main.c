@@ -100,14 +100,14 @@ void SysTick_Handler(void) {
     }
 }
 
+/* The startup file's vector table, linked at the start of flash. */
+extern uint32_t const g_pfnVectors[];
+
 /* Composition root for every board. Board-specific init lives in
    boards/<target>/board.c; which modules start is decided by
    board_features.h. Every module creates and seeds its queue in its
    _start(), before the scheduler runs, so the start order only matters
    for params_init(), whose values rx/output/servo read while starting. */
-/* The startup file's vector table, linked at the start of flash. */
-extern uint32_t const g_pfnVectors[];
-
 int main(void) {
 #if HELM_HAS_ROM_BOOTLOADER_JUMP
     // Must come before HAL_Init()/board_init() touch any clock or
@@ -123,10 +123,21 @@ int main(void) {
     __DSB();
 
     HAL_Init();
+
+#if HELM_HAS_IWDG
+    // The watchdog from here on (#144), so a hang during start-up resets
+    // the board too: board_init(), a module's _start(), or the scheduler
+    // start itself. The supervisor task feeds it once running: on the
+    // bench the first feed came 10 ms after this, of a ~250 ms timeout.
+    // After the bootloader jump: a running IWDG would reset the ROM
+    // bootloader.
+    board_iwdg_init();
+#endif
+
     board_init();
 
-    // Before any module registers with it. Also starts and feeds the
-    // watchdog on boards with HELM_HAS_IWDG.
+    // Before any module registers with it. On boards with HELM_HAS_IWDG
+    // its task feeds the watchdog started above.
     supervisor_start();
 
 #if HELM_FEATURE_PARAMS_PERSIST

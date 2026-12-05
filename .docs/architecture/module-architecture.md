@@ -110,8 +110,12 @@ pass from running has the same effect. `board_init()` / output init are
 responsible for coming up in a safe state on reboot.
 
 Implemented on [![bench-verified #5](https://img.shields.io/badge/bench--verified-%235-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/5) `matek_h743` and [![bench-verified #11](https://img.shields.io/badge/bench--verified-%2311-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/11) `afroflight32`:
-`lib/supervisor/supervisor.c`'s task starts and feeds IWDG itself, gated
-on `HELM_HAS_IWDG`; the register-level init/refresh calls it makes live
+`src/main.c` starts IWDG right after `HAL_Init()` and
+`lib/supervisor/supervisor.c`'s task feeds it, gated on `HELM_HAS_IWDG`.
+Until #144 the task also started it, so a hang before the scheduler ran
+(`board_init()`, a `_start()`, `xPortStartScheduler`) never reset the
+board; on the bench the first feed now comes 10 ms after the start, of a
+~250 ms timeout. The register-level init/refresh calls it makes live
 in each board's own `board.c`, same standard as every other clock/
 peripheral decision in this repo — the two implementations differ in
 their prescaler/reload numbers (different nominal LSI frequency per

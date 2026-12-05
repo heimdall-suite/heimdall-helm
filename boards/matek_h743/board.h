@@ -112,8 +112,8 @@ uint8_t board_sport_uart_read_byte(void);
 void board_sport_uart_write(const uint8_t *data, uint8_t length);
 
 /* IWDG1, the independent watchdog (#5, module-architecture.md "Crash
-   safety"). Started once by the supervisor task (HELM_HAS_IWDG): once
-   running it can't be stopped, so it starts in the task that feeds it. */
+   safety"). Started once by main() right after HAL_Init() (HELM_HAS_IWDG,
+   #144), so start-up is covered too; can't be stopped once on. */
 void board_iwdg_init(void);
 
 /* Feeds the watchdog. Only the supervisor calls it, after a complete

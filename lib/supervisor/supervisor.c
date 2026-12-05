@@ -76,14 +76,10 @@ void supervisor_set_reset_on_wedge(SupervisorHandle handle) {
     entries[handle].reset_on_wedge = true;
 }
 
+/* With HELM_HAS_IWDG, main() has already started the watchdog (#144); this
+   task only feeds it. */
 static void supervisor_task(void *arg) {
     (void)arg;
-
-#if HELM_HAS_IWDG
-    /* Started here (#5): once running the watchdog can't be stopped, so it
-       starts in the task that feeds it. */
-    board_iwdg_init();
-#endif
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(SUPERVISOR_POLL_PERIOD_MS));
