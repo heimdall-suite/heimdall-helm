@@ -21,9 +21,9 @@ uint32_t board_reset_flags(void);
    turns JTAG off. Blinked by lib/debug/heartbeat.c. */
 void board_led_toggle(void);
 
-/* The independent watchdog (#11). Started once by the supervisor task
-   (HELM_HAS_IWDG): once running it can't be stopped, so it starts in the
-   task that feeds it. */
+/* The independent watchdog (#11). Started once by main() right after
+   HAL_Init() (HELM_HAS_IWDG, #144), so start-up is covered too; can't be
+   stopped once on. */
 void board_iwdg_init(void);
 
 /* Feeds the watchdog. Only the supervisor calls it, after a complete

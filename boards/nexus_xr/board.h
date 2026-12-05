@@ -65,7 +65,8 @@ void board_imu_spi_init(void);
 bool board_imu_spi_write_reg(uint8_t reg, uint8_t value);
 bool board_imu_spi_read_regs(uint8_t startReg, uint8_t *buf, uint8_t len);
 
-/* IWDG (#5). Started by the supervisor task; can't be stopped once on. */
+/* IWDG (#5). Started by main() right after HAL_Init() (#144); can't be
+   stopped once on. */
 void board_iwdg_init(void);
 void board_iwdg_refresh(void);
 
