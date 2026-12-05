@@ -255,8 +255,10 @@ char const *param_result_text(ParamResult result);
 ParamResult param_value_allowed(ParamId id, uint32_t value);
 
 /* Checked write for every setting but ports: metadata, then for
-   out<N>.* the order check, then flash. Nothing is written unless the
-   result is OK. A port gives PARAM_ERR_FORMAT: use param_set_port(). */
+   out<N>.* the order check, and for a `.source` turned to direct the same
+   port collision check as param_set_port() (#102), then flash. Nothing is
+   written unless the result is OK. A port gives PARAM_ERR_FORMAT: use
+   param_set_port(). */
 ParamResult param_set_checked(ParamId id, uint32_t value);
 
 /* Reads the record from flash into RAM; call once, before any get or set.
