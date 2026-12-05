@@ -209,4 +209,9 @@ void telemetry_set(TelemetryField field, float value, TelemetryStatus status) {
 
 void telemetry_get(TelemetryField field, TelemetryEntry *out) {
     xQueuePeek(field_queues[field], out, 0);
+    /* Unsigned, so the tick counter's wrap doesn't matter. */
+    uint32_t const age = xTaskGetTickCount() * portTICK_PERIOD_MS - out->last_updated_ms;
+    if (age > TELEMETRY_MAX_AGE_MS) {
+        out->status = TELEM_STATUS_FAILED;
+    }
 }
