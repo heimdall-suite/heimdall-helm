@@ -356,6 +356,8 @@ ParamResult param_value_allowed(ParamId id, uint32_t value) {
     return PARAM_ERR_RANGE;
 }
 
+static ParamResult source_turn_on_check(ParamId sourceId, uint32_t value);
+
 ParamResult param_set_checked(ParamId id, uint32_t value) {
     if (id >= PARAM_COUNT) {
         return PARAM_ERR_UNKNOWN_PARAM;
@@ -369,6 +371,10 @@ ParamResult param_set_checked(ParamId id, uint32_t value) {
     }
     if (param_id_is_output_field(id)) {
         return param_set_output(id, value);
+    }
+    ParamResult const claim = source_turn_on_check(id, value);
+    if (claim != PARAM_OK) {
+        return claim;
     }
     return param_set_u32(id, value) ? PARAM_OK : PARAM_ERR_FLASH_WRITE;
 }
@@ -569,32 +575,55 @@ static PortOwnerFields const kPortOwners[] = {
     {PARAM_TELEMETRY_PORT, PARAM_TELEMETRY_SOURCE},
 };
 
+/* Whether a subsystem other than `selfPortId`'s claims `port`: its
+   `.source` is direct and its `.port` is this one. A subsystem that isn't
+   direct claims nothing, whatever its `.port` says, and an unset port
+   never collides. */
+static bool port_claimed_by_other(ParamId selfPortId, uint32_t port) {
+    if (port == PARAM_PORT_UNSET) {
+        return false;
+    }
+    for (size_t i = 0; i < (sizeof(kPortOwners) / sizeof(kPortOwners[0])); i++) {
+        if (kPortOwners[i].portId == selfPortId) {
+            continue;
+        }
+        uint32_t otherSource = PARAM_PORT_SOURCE_NONE;
+        uint32_t otherPort = PARAM_PORT_UNSET;
+        param_get_u32(kPortOwners[i].sourceId, &otherSource);
+        param_get_u32(kPortOwners[i].portId, &otherPort);
+        if (otherSource == PARAM_PORT_SOURCE_DIRECT && otherPort == port) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Turning a `.source` to direct claims the subsystem's `.port`, so it
+   gets the same check as setting the port (#102): otherwise `gps.port = c`
+   while gps.source is none, then another subsystem takes c, then
+   `gps.source = direct` would leave two claims on c. OK for every other
+   setting and value. */
+static ParamResult source_turn_on_check(ParamId sourceId, uint32_t value) {
+    if (value != PARAM_PORT_SOURCE_DIRECT) {
+        return PARAM_OK;
+    }
+    for (size_t i = 0; i < (sizeof(kPortOwners) / sizeof(kPortOwners[0])); i++) {
+        if (kPortOwners[i].sourceId == sourceId) {
+            uint32_t port = PARAM_PORT_UNSET;
+            param_get_u32(kPortOwners[i].portId, &port);
+            return port_claimed_by_other(kPortOwners[i].portId, port) ? PARAM_ERR_PORT_CLAIMED : PARAM_OK;
+        }
+    }
+    return PARAM_OK;
+}
+
 ParamResult param_set_port(ParamId portId, uint8_t portIndex, ParamPortTransport transport) {
     if (portIndex != PARAM_PORT_UNSET && !param_port_exists(portIndex, transport)) {
         return PARAM_ERR_PORT_MISSING;
     }
-
-    /* Refuse a port another subsystem has claimed: its `.source` is direct
-       and its `.port` is this one. A subsystem that isn't direct claims
-       nothing, whatever its `.port` says, and clearing a claim never
-       collides. Turning `.source` on isn't checked yet (#102). */
-    if (portIndex != PARAM_PORT_UNSET) {
-        for (size_t i = 0; i < (sizeof(kPortOwners) / sizeof(kPortOwners[0])); i++) {
-            if (kPortOwners[i].portId == portId) {
-                continue; /* self */
-            }
-
-            uint32_t otherSource = PARAM_PORT_SOURCE_NONE;
-            uint32_t otherPort = PARAM_PORT_UNSET;
-            param_get_u32(kPortOwners[i].sourceId, &otherSource);
-            param_get_u32(kPortOwners[i].portId, &otherPort);
-
-            if (otherSource == PARAM_PORT_SOURCE_DIRECT && otherPort == (uint32_t)portIndex) {
-                return PARAM_ERR_PORT_CLAIMED;
-            }
-        }
+    if (port_claimed_by_other(portId, portIndex)) {
+        return PARAM_ERR_PORT_CLAIMED;
     }
-
     return param_set_u32(portId, portIndex) ? PARAM_OK : PARAM_ERR_FLASH_WRITE;
 }
 
