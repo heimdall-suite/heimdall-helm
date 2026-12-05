@@ -68,10 +68,14 @@ static void test_passthrough(void) {
     check_eq("CH1 1811 -> 2011 us", resolve_slot(SLOT_CH1, true, 1811), 2011);
     check_eq("CH1 extended 2047 -> 2159 us", resolve_slot(SLOT_CH1, true, 2047), 2159);
     check_eq("electrical limit: 5000 -> 2500 us", passthrough_us(5000), 2500);
-    /* Slot 0's default trim is reversed with a 1550 center (#106): it must
-       not touch a passthrough output. */
-    check("slot 0's reverse and 1550 center are ignored", slotTrim[SLOT_CH1].reversed &&
-                                                            resolve_slot(SLOT_CH1, true, 992) == 1500);
+    check("default trim: 1000/1500/2000, not reversed (#106)",
+          slotTrim[SLOT_CH1].min == 1000 && slotTrim[SLOT_CH1].center == 1500 && slotTrim[SLOT_CH1].max == 2000 &&
+              !slotTrim[SLOT_CH1].reversed);
+    set(trim_id(SLOT_CH1, PARAM_OUTPUT_FIELD_REVERSED), 1);
+    set(trim_id(SLOT_CH1, PARAM_OUTPUT_FIELD_CENTER), 1550);
+    load_slot_trim();
+    check("passthrough ignores reverse and center", resolve_slot(SLOT_CH1, true, 992) == 1500 &&
+                                                          resolve_slot(SLOT_CH1, true, 172) == 988);
     set(trim_id(SLOT_CH3, PARAM_OUTPUT_FIELD_MAX), 1800);
     load_slot_trim();
     check_eq("passthrough ignores its own max", resolve_slot(SLOT_CH3, true, 1811), 2011);
