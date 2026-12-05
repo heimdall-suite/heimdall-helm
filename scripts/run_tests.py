@@ -35,7 +35,8 @@ TESTS = {
     "test_crsf": {"sources": ["lib/rx/shared/rx_timeout.c", *_WITH_PARAMS],
                   "include": ["lib/rx", *_RTOS_HEADERS]},
     "test_crsf_telemetry": {"sources": ["lib/telemetry/crsf_telemetry.c", "tests/stubs/fake_rtos.c"],
-                            "include": ["lib/telemetry", "lib/rx", *_RTOS_HEADERS]},
+                            "include": ["lib/telemetry", "lib/rx", *_RTOS_HEADERS]},    "test_telemetry": {"sources": ["lib/telemetry/telemetry.c", "tests/stubs/fake_rtos.c"],
+                       "include": ["lib/telemetry", "lib/sensors", "lib/mapping", "lib/rx", *_RTOS_HEADERS]},
 }
 
 
