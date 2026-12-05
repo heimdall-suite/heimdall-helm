@@ -21,6 +21,16 @@
 #define configUSE_TICK_HOOK 0
 #define configCHECK_FOR_STACK_OVERFLOW 2
 #define configUSE_MALLOC_FAILED_HOOK 1
+
+/* FreeRTOS's own checks (#104): NULL handles, an API called from an
+   interrupt above configMAX_SYSCALL_INTERRUPT_PRIORITY, a wrong NVIC
+   priority grouping, and more. A failed one halts in main.c's
+   vAssertCalled(), like the other hooks, so the watchdog resets the
+   board. */
+#ifndef __ASSEMBLER__
+void vAssertCalled(void);
+#endif
+#define configASSERT(x)          do {                             if ((x) == 0) {                  vAssertCalled();         }                        } while (0)
 #define configQUEUE_REGISTRY_SIZE 8
 
 /* `diag tasks`: how much CPU each task takes, counted in CPU cycles

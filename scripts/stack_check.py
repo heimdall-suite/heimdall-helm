@@ -57,8 +57,11 @@ INDIRECT = {
 
 # Addresses that lie in the firmware, but that no task calls through:
 # interrupt callbacks, USB descriptors, and the C library's own tables.
+# SVC_Handler and PendSV_Handler: with configASSERT on (#104),
+# xPortStartScheduler() compares their addresses with the vector table
+# (configCHECK_HANDLER_INSTALLATION); only the CPU calls them.
 NOT_FROM_TASKS = ["UART_DMA*", "USBD_CDC_*", "cdc_*", "*_descriptor", "__ascii_*",
-                  "prvTaskExitError"]
+                  "prvTaskExitError", "SVC_Handler", "PendSV_Handler"]
 
 
 def tool(name):
