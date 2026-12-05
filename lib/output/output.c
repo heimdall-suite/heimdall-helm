@@ -9,89 +9,40 @@
 #include "pipeline.h"
 #include "mapping.h"
 #include "control.h"
-#if HELM_FEATURE_PARAMS_PERSIST
 #include "params.h"
+
+/* Every output's defaults (source, trim, failsafe) are the settings
+   store's, in params.c's table (#106): one place, read through
+   param_get_u32() whether or not anything was ever saved. */
+#if !HELM_FEATURE_PARAMS_PERSIST
+#error "output.c reads its settings from lib/params (#106)"
 #endif
+_Static_assert(HELM_SERVO_COUNT <= HELM_PARAMS_MAX_OUTPUT_SLOTS,
+               "a board with more outputs needs more out<N> settings in params.c");
 
 /* Runs when Control has published (#78). */
 
-/* Standard hobby servo range, microseconds: what servo.c writes to its
-   timers. */
-#define OUTPUT_SERVO_MIN_US 1000U
+/* Standard hobby servo center, microseconds: where passthrough puts the
+   receiver's center tick. */
 #define OUTPUT_SERVO_CENTER_US 1500U
-#define OUTPUT_SERVO_MAX_US 2000U
 
-/* An output's source (#72), the same numbers as params.h's PARAM_SRC_*
-   (kept here because lib/params isn't built on every board): 0 off (no
-   pulses), 1..16 CH1..CH16, 32+ a function. */
-#define OUTPUT_SRC_OFF 0U
-#define OUTPUT_SRC_CHANNEL_FIRST 1U
-#define OUTPUT_SRC_CHANNEL_LAST RX_MAX_CHANNELS
-#define OUTPUT_SRC_PITCH 32U
-#define OUTPUT_SRC_TEST 33U /* bench-only (#79), unknown to normal builds */
-#if HELM_FEATURE_PARAMS_PERSIST
-_Static_assert(OUTPUT_SRC_OFF == PARAM_SRC_OFF && OUTPUT_SRC_CHANNEL_FIRST == PARAM_SRC_CHANNEL_FIRST &&
-                   OUTPUT_SRC_CHANNEL_LAST == PARAM_SRC_CHANNEL_LAST && OUTPUT_SRC_PITCH == PARAM_SRC_PITCH &&
-                   OUTPUT_SRC_TEST == PARAM_SRC_TEST,
-               "output.c's source encoding must match params.h's PARAM_SRC_*");
-#endif
+/* An output's source (#72): 0 off (no pulses), 1..16 CH1..CH16, 32+ a
+   function. */
+#define OUTPUT_SRC_OFF PARAM_SRC_OFF
+#define OUTPUT_SRC_CHANNEL_FIRST PARAM_SRC_CHANNEL_FIRST
+#define OUTPUT_SRC_CHANNEL_LAST PARAM_SRC_CHANNEL_LAST
+#define OUTPUT_SRC_PITCH PARAM_SRC_PITCH
+#define OUTPUT_SRC_TEST PARAM_SRC_TEST /* bench-only (#79), unknown to normal builds */
+_Static_assert(PARAM_SRC_CHANNEL_LAST == RX_MAX_CHANNELS, "one passthrough source per receiver channel");
 
 static bool src_is_channel(uint8_t src) {
     return src >= OUTPUT_SRC_CHANNEL_FIRST && src <= OUTPUT_SRC_CHANNEL_LAST;
 }
 
-/* `out<N>.fs` (#66), the same numbers as params.h's PARAM_FS_*. */
-#define OUTPUT_FS_HOLD 0U     /* last position; no pulses before the first */
-#define OUTPUT_FS_NO_PULSE 1U
-#define OUTPUT_FS_VALUE 2U    /* out<N>.fs_value us, sent from boot */
-#if HELM_FEATURE_PARAMS_PERSIST
-_Static_assert(OUTPUT_FS_HOLD == PARAM_FS_HOLD && OUTPUT_FS_NO_PULSE == PARAM_FS_NO_PULSE &&
-                   OUTPUT_FS_VALUE == PARAM_FS_VALUE,
-               "output.c's failsafe encoding must match params.h's PARAM_FS_*");
-#endif
-
-/* Per-output defaults. Nothing outside this file needs them. */
-typedef struct {
-    /* Source without a settings store; params.c's default matches it. */
-    uint8_t defaultSrc;
-
-    /* Source range of a function output, if not the receiver's 172/992/1811.
-       Unused so far: Pitch still emits receiver-range values. */
-    bool hasSourceRangeOverride;
-    uint16_t sourceMin;
-    uint16_t sourceCenter;
-    uint16_t sourceMax;
-
-    /* Default trim of a function output. Since #39 the settings override
-       it; see slotTrim[]. */
-    uint16_t outputMin;
-    uint16_t outputCenter;
-    uint16_t outputMax;
-
-    bool reversed;
-} OutputSlotConfig;
-
-/* Defaults per output, the same on every board and matching params.c:
-   slot 1 is Pitch, the rest pass through their own channel number. Slot
-   0's reverse and 1550 center are an old bench fixture with no effect:
-   passthrough ignores trim (#106). */
-#define OUTPUT_SLOT_DEFAULT(src)                                                                         {.defaultSrc = (src),                                                                                 .outputMin = OUTPUT_SERVO_MIN_US,                                                                    .outputCenter = OUTPUT_SERVO_CENTER_US,                                                              .outputMax = OUTPUT_SERVO_MAX_US}
-static const OutputSlotConfig slotConfigs[] = {
-    {.defaultSrc = 1U, /* CH1 */
-     .outputMin = OUTPUT_SERVO_MIN_US,
-     .outputCenter = 1550,
-     .outputMax = OUTPUT_SERVO_MAX_US,
-     .reversed = true},
-    OUTPUT_SLOT_DEFAULT(OUTPUT_SRC_PITCH),
-    OUTPUT_SLOT_DEFAULT(3U),
-    OUTPUT_SLOT_DEFAULT(4U),
-    OUTPUT_SLOT_DEFAULT(5U),
-    OUTPUT_SLOT_DEFAULT(6U),
-    OUTPUT_SLOT_DEFAULT(7U),
-    OUTPUT_SLOT_DEFAULT(8U),
-};
-_Static_assert(HELM_SERVO_COUNT <= sizeof(slotConfigs) / sizeof(slotConfigs[0]),
-               "add defaults to slotConfigs[] for a board with more outputs");
+/* `out<N>.fs` (#66). */
+#define OUTPUT_FS_HOLD PARAM_FS_HOLD /* last position; no pulses before the first */
+#define OUTPUT_FS_NO_PULSE PARAM_FS_NO_PULSE
+#define OUTPUT_FS_VALUE PARAM_FS_VALUE /* out<N>.fs_value us, sent from boot */
 
 /* Silkscreen labels, from the board (board_features.h). */
 static const char *const slotNames[] = HELM_OUTPUT_NAMES;
@@ -110,42 +61,20 @@ typedef struct {
 
 static OutputSlotTrim slotTrim[HELM_SERVO_COUNT];
 
+static uint16_t setting_u16(ParamId id) {
+    uint32_t value = 0U;
+    param_get_u32(id, &value);
+    return (uint16_t)value;
+}
+
 static void load_slot_trim(void) {
     for (uint8_t i = 0; i < HELM_SERVO_COUNT; i++) {
-#if HELM_FEATURE_PARAMS_PERSIST
-        uint32_t value;
-
-        value = slotConfigs[i].outputMin;
-        param_get_u32(param_output_slot_id(i, PARAM_OUTPUT_FIELD_MIN), &value);
-        slotTrim[i].min = (uint16_t)value;
-
-        value = slotConfigs[i].outputCenter;
-        param_get_u32(param_output_slot_id(i, PARAM_OUTPUT_FIELD_CENTER), &value);
-        slotTrim[i].center = (uint16_t)value;
-
-        value = slotConfigs[i].outputMax;
-        param_get_u32(param_output_slot_id(i, PARAM_OUTPUT_FIELD_MAX), &value);
-        slotTrim[i].max = (uint16_t)value;
-
-        value = slotConfigs[i].reversed ? 1U : 0U;
-        param_get_u32(param_output_slot_id(i, PARAM_OUTPUT_FIELD_REVERSED), &value);
-        slotTrim[i].reversed = (value != 0U);
-
-        value = OUTPUT_FS_HOLD;
-        param_get_u32(param_output_fs_id(i), &value);
-        slotTrim[i].fs = (uint8_t)value;
-
-        value = OUTPUT_SERVO_CENTER_US;
-        param_get_u32(param_output_fs_value_id(i), &value);
-        slotTrim[i].fsValue = (uint16_t)value;
-#else
-        slotTrim[i].min = slotConfigs[i].outputMin;
-        slotTrim[i].center = slotConfigs[i].outputCenter;
-        slotTrim[i].max = slotConfigs[i].outputMax;
-        slotTrim[i].reversed = slotConfigs[i].reversed;
-        slotTrim[i].fs = OUTPUT_FS_HOLD;
-        slotTrim[i].fsValue = OUTPUT_SERVO_CENTER_US;
-#endif
+        slotTrim[i].min = setting_u16(param_output_slot_id(i, PARAM_OUTPUT_FIELD_MIN));
+        slotTrim[i].center = setting_u16(param_output_slot_id(i, PARAM_OUTPUT_FIELD_CENTER));
+        slotTrim[i].max = setting_u16(param_output_slot_id(i, PARAM_OUTPUT_FIELD_MAX));
+        slotTrim[i].reversed = setting_u16(param_output_slot_id(i, PARAM_OUTPUT_FIELD_REVERSED)) != 0U;
+        slotTrim[i].fs = (uint8_t)setting_u16(param_output_fs_id(i));
+        slotTrim[i].fsValue = setting_u16(param_output_fs_value_id(i));
     }
 }
 
@@ -156,10 +85,8 @@ static uint8_t slotSrc[HELM_SERVO_COUNT];
 
 static void load_slot_src(void) {
     for (uint8_t i = 0; i < HELM_SERVO_COUNT; i++) {
-        uint32_t value = slotConfigs[i].defaultSrc;
-#if HELM_FEATURE_PARAMS_PERSIST
+        uint32_t value = OUTPUT_SRC_OFF;
         param_get_u32(param_output_src_id(i), &value);
-#endif
         bool known = value == OUTPUT_SRC_OFF || value == OUTPUT_SRC_PITCH || src_is_channel((uint8_t)value);
 #if HELM_FEATURE_TEST_FUNCTION
         known = known || value == OUTPUT_SRC_TEST;
@@ -201,11 +128,9 @@ static uint16_t scale_slot(int32_t raw, int32_t srcMin, int32_t srcCenter, int32
    corrupt raw value. */
 #define OUTPUT_PASSTHROUGH_ABS_MIN_US 500
 #define OUTPUT_PASSTHROUGH_ABS_MAX_US 2500
-#if HELM_FEATURE_PARAMS_PERSIST
 _Static_assert(OUTPUT_PASSTHROUGH_ABS_MIN_US == PARAM_OUTPUT_PULSE_MIN_US &&
                    OUTPUT_PASSTHROUGH_ABS_MAX_US == PARAM_OUTPUT_PULSE_MAX_US,
                "passthrough guard must match params.h's trim limits");
-#endif
 
 /* Receiver ticks to microseconds, the SBUS/CRSF convention EdgeTX and
    Betaflight use: us = 1500 + (raw - 992) * 5/8. Linear over the whole raw
@@ -239,7 +164,6 @@ static uint16_t clamp_to_travel(const OutputSlotTrim *trim, uint16_t value) {
    failsafe value is a literal position: not scaled or reversed, but kept
    within travel on a function output. Records the pulse for HOLD. */
 static uint16_t resolve_slot(uint8_t slot, bool sourceValid, uint16_t rawValue) {
-    const OutputSlotConfig *cfg = &slotConfigs[slot];
     const OutputSlotTrim *trim = &slotTrim[slot];
 
     /* Off (#72): no pulses, so a servo goes limp and an ESC sees signal loss.
@@ -268,14 +192,11 @@ static uint16_t resolve_slot(uint8_t slot, bool sourceValid, uint16_t rawValue) 
         return pulse;
     }
 
-    uint16_t srcMin = RX_CHANNEL_RAW_MIN;
-    uint16_t srcCenter = RX_CHANNEL_RAW_CENTER;
-    uint16_t srcMax = RX_CHANNEL_RAW_MAX;
-    if (cfg->hasSourceRangeOverride) {
-        srcMin = cfg->sourceMin;
-        srcCenter = cfg->sourceCenter;
-        srcMax = cfg->sourceMax;
-    }
+    /* A function emits receiver-range values (Pitch does so far), so its
+       source range is the receiver's. */
+    uint16_t const srcMin = RX_CHANNEL_RAW_MIN;
+    uint16_t const srcCenter = RX_CHANNEL_RAW_CENTER;
+    uint16_t const srcMax = RX_CHANNEL_RAW_MAX;
 
     /* Reverse maps source min to output max and the other way round, so the
        center stays where it's set. Mirroring around the midpoint instead put

@@ -35,13 +35,15 @@
     {.name = (n), .type = PARAM_TYPE_U32, .defaultValue = (def), .min = 0U, .max = 0U,                \
      .choices = NULL, .kind = PARAM_KIND_PORT, .unit = PARAM_UNIT_NONE, .flags = (fl)}
 /* out<N>.min/center/max/reversed -- applied live (output.c reloads trim
-   every tick). The order check stays in param_set_output(). */
-#define P_OUT_SLOT(N, center, rev)                                                                   \
+   every tick). The order check stays in param_set_output(). These are the
+   only output defaults: output.c has none of its own (#106). A standard
+   1000/1500/2000 us servo, not reversed. */
+#define P_OUT_SLOT(N)                                                                                \
     P_NUM("out" #N ".min", 1000U, PARAM_OUTPUT_PULSE_MIN_US, PARAM_OUTPUT_PULSE_MAX_US, PARAM_UNIT_US, 0U), \
-    P_NUM("out" #N ".center", (center), PARAM_OUTPUT_PULSE_MIN_US, PARAM_OUTPUT_PULSE_MAX_US,         \
+    P_NUM("out" #N ".center", 1500U, PARAM_OUTPUT_PULSE_MIN_US, PARAM_OUTPUT_PULSE_MAX_US,           \
           PARAM_UNIT_US, 0U),                                                                        \
     P_NUM("out" #N ".max", 2000U, PARAM_OUTPUT_PULSE_MIN_US, PARAM_OUTPUT_PULSE_MAX_US, PARAM_UNIT_US, 0U), \
-    P_BOOL("out" #N ".reversed", (rev), 0U)
+    P_BOOL("out" #N ".reversed", 0U, 0U)
 
 #define P_FS_VALUE(N)                                                                                \
     P_NUM("out" #N ".fs_value", 1500U, PARAM_OUTPUT_PULSE_MIN_US, PARAM_OUTPUT_PULSE_MAX_US, PARAM_UNIT_US, 0U)
@@ -93,18 +95,16 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_ENUM("telemetry.source", HELM_TELEMETRY_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
 
     /* Trim per output (#39), for HELM_PARAMS_MAX_OUTPUT_SLOTS on every board.
-       N is output.c's 0-based slot index, not the silkscreen label. Slot 0's
-       reverse and 1550 center come from an old bench fixture and do nothing
-       on a passthrough output (#106). */
-    P_OUT_SLOT(0, 1550U, 1U),
-    P_OUT_SLOT(1, 1500U, 0U),
-    P_OUT_SLOT(2, 1500U, 0U),
-    P_OUT_SLOT(3, 1500U, 0U),
-    P_OUT_SLOT(4, 1500U, 0U),
-    P_OUT_SLOT(5, 1500U, 0U),
+       N is output.c's 0-based slot index, not the silkscreen label. */
+    P_OUT_SLOT(0),
+    P_OUT_SLOT(1),
+    P_OUT_SLOT(2),
+    P_OUT_SLOT(3),
+    P_OUT_SLOT(4),
+    P_OUT_SLOT(5),
     /* out6/out7: only matek_h743 has them, but they need sane defaults. */
-    P_OUT_SLOT(6, 1500U, 0U),
-    P_OUT_SLOT(7, 1500U, 0U),
+    P_OUT_SLOT(6),
+    P_OUT_SLOT(7),
 
     /* Routing (#72): slot 1 (S4/OUT2) is Pitch, the rest pass through their
        own channel number; Pitch reads mode from CH9 and target from CH12. */
