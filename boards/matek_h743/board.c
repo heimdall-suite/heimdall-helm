@@ -238,7 +238,14 @@ void USART6_IRQHandler(void) {
     }
 }
 
-void board_sbus_uart_init(void) {
+/* Port letters as `input.port` / `telemetry.port` count them (A = 0). */
+#define SBUS_PORT_INDEX 4U  /* E, USART6 */
+#define SPORT_PORT_INDEX 5U /* F, UART7 */
+
+bool board_sbus_uart_init(uint8_t portIndex) {
+    if (portIndex != SBUS_PORT_INDEX) {
+        return false;
+    }
     sbusUart.Instance = USART6;
     sbusUart.Init.BaudRate = 100000;
     /* SBUS is 8E2. STM32 counts the parity bit in the word length: 8 data
@@ -260,6 +267,7 @@ void board_sbus_uart_init(void) {
     }
 
     sbus_uart_rearm();
+    return true;
 }
 
 bool board_sbus_uart_take_frame(uint8_t out[SBUS_UART_FRAME_LEN]) {
@@ -307,7 +315,10 @@ void board_sport_uart_set_rx_task(TaskHandle_t task) {
     sportRxTask = task;
 }
 
-void board_sport_uart_init(void) {
+bool board_sport_uart_init(uint8_t portIndex) {
+    if (portIndex != SPORT_PORT_INDEX) {
+        return false;
+    }
     /* HAL only for setup: it computes the baud rate from the real clock
        and calls HAL_UART_MspInit(). LL's init functions would need
        USE_FULL_LL_DRIVER. After this, registers only; the LL macros used
@@ -343,6 +354,7 @@ void board_sport_uart_init(void) {
     /* Receive interrupt always on: finding polls needs every byte. The
        transmit interrupts are only on during a send. */
     LL_USART_EnableIT_RXNE(UART7);
+    return true;
 }
 
 bool board_sport_uart_available(void) {

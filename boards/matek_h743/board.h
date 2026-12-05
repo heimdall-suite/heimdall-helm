@@ -34,8 +34,12 @@ void board_led_toggle(void);
 
    DMA with idle-line detection (HAL_UARTEx_ReceiveToIdle_DMA), re-armed
    after every capture: no interrupt per byte, so other tasks and
-   interrupts can't make it miss bytes. DMA1 Stream0, the only DMA user. */
-void board_sbus_uart_init(void);
+   interrupts can't make it miss bytes. DMA1 Stream0, the only DMA user.
+
+   `portIndex` is `input.port` (#103): only E (USART6) can do SBUS here.
+   False, and nothing set up, for any other port; rx then stays in
+   FAILSAFE. */
+bool board_sbus_uart_init(uint8_t portIndex);
 
 /* Copies the newest complete frame into `out` and returns true, or false
    if none arrived since the last call. A short capture (noise, a lost
@@ -91,8 +95,10 @@ void board_sport_uart_set_rx_task(TaskHandle_t task);
 
 /* PE8 push-pull with pull-up, 57600 8N1, both inverted, half duplex,
    receive interrupt always on, priority 5. Call once, after
-   board_sport_uart_set_rx_task(). */
-void board_sport_uart_init(void);
+   board_sport_uart_set_rx_task(). `portIndex` is `telemetry.port` (#103):
+   only F (UART7) can do S.Port here. False, and nothing set up, for any
+   other port. */
+bool board_sport_uart_init(uint8_t portIndex);
 
 /* True if a received byte is waiting. */
 bool board_sport_uart_available(void);
