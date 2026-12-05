@@ -62,7 +62,11 @@ void board_sport_uart_set_rx_task(TaskHandle_t task) {
     (void)task;
 }
 
-void board_sport_uart_init(void) {
+static int sportPort = -1;
+
+bool board_sport_uart_init(uint8_t portIndex) {
+    sportPort = portIndex;
+    return true;
 }
 
 bool board_sport_uart_available(void) {
@@ -224,7 +228,17 @@ static uint16_t answered_id(void) {
 }
 
 static void test_task(void) {
+    /* #103: nothing starts while telemetry.source is none (the test
+       board's default). */
+    fake_last_task = NULL;
     sport_start();
+    check("telemetry.source none: no task, UART untouched", fake_last_task == NULL && sportPort == -1);
+    check("telemetry.port B", param_set_port(PARAM_TELEMETRY_PORT, 1U, PARAM_PORT_TRANSPORT_UART) == PARAM_OK);
+    check("telemetry.source direct",
+          param_set_checked(PARAM_TELEMETRY_SOURCE, PARAM_PORT_SOURCE_DIRECT) == PARAM_OK);
+
+    sport_start();
+    check("then: task, UART on port B", fake_last_task != NULL && sportPort == 1);
     TaskFunction_t const task = fake_last_task;
     for (int i = 0; i < TELEM_FIELD_COUNT; i++) {
         telem_set((TelemetryField)i, 0.0f, TELEM_STATUS_FAILED);

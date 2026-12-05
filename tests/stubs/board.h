@@ -10,7 +10,7 @@
 #define HELM_BOARD_NAME "test"
 
 #define SBUS_UART_FRAME_LEN 25
-void board_sbus_uart_init(void);
+bool board_sbus_uart_init(uint8_t portIndex);
 bool board_sbus_uart_take_frame(uint8_t out[SBUS_UART_FRAME_LEN]);
 void board_sbus_uart_set_rx_task(TaskHandle_t task);
 
@@ -21,7 +21,7 @@ void board_crsf_uart_set_rx_task(TaskHandle_t task);
 bool board_crsf_uart_write(uint8_t const *data, uint8_t len);
 
 void board_sport_uart_set_rx_task(TaskHandle_t task);
-void board_sport_uart_init(void);
+bool board_sport_uart_init(uint8_t portIndex);
 bool board_sport_uart_available(void);
 uint8_t board_sport_uart_read_byte(void);
 void board_sport_uart_write(const uint8_t *data, uint8_t length);

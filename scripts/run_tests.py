@@ -25,7 +25,7 @@ TESTS = {
     "test_params": {"sources": [], "include": ["lib/params"]},
     "test_output": {"sources": _WITH_PARAMS,
                     "include": ["lib/output", "lib/rx", "lib/mapping", "lib/control", *_RTOS_HEADERS]},
-    "test_sbus": {"sources": ["lib/rx/shared/rx_timeout.c", "tests/stubs/fake_rtos.c"],
+    "test_sbus": {"sources": ["lib/rx/shared/rx_timeout.c", *_WITH_PARAMS],
                   "include": ["lib/rx", *_RTOS_HEADERS]},
     "test_sport": {"sources": _WITH_PARAMS, "include": ["lib/telemetry", *_RTOS_HEADERS]},
     "test_gps": {"sources": [*_WITH_PARAMS, "lib/sensors/ubx.c"], "include": ["lib/sensors", *_RTOS_HEADERS]},

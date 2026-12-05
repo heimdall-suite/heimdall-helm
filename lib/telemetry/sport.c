@@ -370,6 +370,17 @@ static void sport_task(void *arg) {
 }
 
 void sport_start(void) {
+    /* Only when telemetry.source isn't none and telemetry.port is set
+       (#103). The board says whether it can do S.Port on that port; if
+       not, the task waits for bytes that never come. */
+    uint32_t source = PARAM_PORT_SOURCE_NONE;
+    uint32_t port = PARAM_PORT_UNSET;
+    param_get_u32(PARAM_TELEMETRY_SOURCE, &source);
+    param_get_u32(PARAM_TELEMETRY_PORT, &port);
+    if (source == PARAM_PORT_SOURCE_NONE || port == PARAM_PORT_UNSET) {
+        return;
+    }
+
     TaskHandle_t task;
     /* Twice the minimum: a pushed setting is saved from this task, and
        erasing the flash goes deep (#91). */
@@ -377,7 +388,7 @@ void sport_start(void) {
 
     /* Before the UART is enabled, so the first byte has a task to wake. */
     board_sport_uart_set_rx_task(task);
-    board_sport_uart_init();
+    (void)board_sport_uart_init((uint8_t)port);
 }
 
 #endif /* HELM_HAS_SPORT_UART */
