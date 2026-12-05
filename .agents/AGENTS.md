@@ -16,11 +16,12 @@ Three targets are structurally supported from the start (`platformio.ini`
 has one `[env:...]` per board): `matek_h743` (STM32H743) and `afroflight32`
 (STM32F103) both build and link cleanly, each with its own real,
 bench-derived clock config ported from `aoa-boat-controller`. `nexus_xr`
-(STM32F722, the RadioMaster Nexus-XR) is structurally present —
+(STM32F722, the RadioMaster Nexus-XR) is the third:
 `boards/nexus_xr/` builds from Rotorflight's RDMS-NEXUS_XR.config (the
-board's reference design) and INAV's NEXUSX target, but nothing in it is
-confirmed on the board yet: `boards/nexus_xr/board.h` says which facts come
-from where and where the two disagree. The HSE crystal is in neither
+board's reference design) and INAV's NEXUSX target, and runs on the bench
+since 2026-12-03 (`.docs/hardware.md`'s bring-up checklist says what was
+checked): `boards/nexus_xr/board.h` says which facts come from where and
+where the two disagree. The HSE crystal is in neither
 config; `board.c` measures it at boot and runs on HSI unless it is 8 MHz
 (`diag clock`). Don't add pin or clock facts that neither source states.
 
@@ -59,7 +60,7 @@ see that file's own header comment), same `HELM_HAS_ROM_BOOTLOADER_JUMP`
 capability shape. Both the flash-over-UART path and the CLI running over
 that same UART bridge are bench-verified on the real unit (#13, which
 also fixed a VTOR + heap-exhaustion bug found in the process).
-`nexus_xr` remains unbuildable on purpose (see above).
+`nexus_xr` flashes over USB DFU, like `matek_h743` (see above).
 
 The module architecture is decided and implemented: one FreeRTOS task
 per module, latest-value queues, a supervisor that substitutes fallback
