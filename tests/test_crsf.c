@@ -140,6 +140,7 @@ static void test_decode(void) {
     };
     start();
     check("before any frame: FAILSAFE", poll_once().status == RX_STATUS_FAILSAFE);
+    check_eq("before any frame: none counted", (long)poll_once().frame_count, 0);
     for (size_t p = 0; p < sizeof(patterns) / sizeof(patterns[0]); p++) {
         send_rc(patterns[p]);
         RxFrame const f = poll_once();
@@ -178,6 +179,7 @@ static void test_stream(void) {
     r = poll_once();
     RxLinkStats s;
     check("back to back: both frames used", rx_crsf_link_stats(&s) && same_channels(&r, kMixed));
+    check_eq("back to back: only the channel frame counted", (long)r.frame_count, 1);
 
     /* A bad CRC: dropped and counted, the old channels stay. */
     start();

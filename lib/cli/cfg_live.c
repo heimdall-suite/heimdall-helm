@@ -173,8 +173,8 @@ static void send_rc(void) {
     for (int i = 0; i < RX_MAX_CHANNELS; i++) {
         ln_add("%s%u", i == 0 ? "" : ",", (unsigned)f.channels[i]);
     }
-    ln_add("],\"fs\":%u,\"lost\":%lu,\"age\":%lu}", f.status == RX_STATUS_OK ? 0U : 1U,
-           (unsigned long)f.frame_loss_count, (unsigned long)f.last_frame_age_ms);
+    ln_add("],\"fs\":%u,\"lost\":%lu,\"age\":%lu,\"frames\":%lu}", f.status == RX_STATUS_OK ? 0U : 1U,
+           (unsigned long)f.frame_loss_count, (unsigned long)f.last_frame_age_ms, (unsigned long)f.frame_count);
     ln_send();
 }
 

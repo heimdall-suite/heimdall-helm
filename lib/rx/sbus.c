@@ -82,6 +82,7 @@ static void sbus_poll(RxFrame *out) {
         /* Any well-formed frame, failsafe bit or not, shows the wire and
            receiver are alive. */
         rx_timeout_note_valid_frame(&timeout_watchdog);
+        latest.frame_count++;
 
         bool const frameLost = (raw[23] & SBUS_FLAG_BIT_FRAME_LOST) != 0;
         bool const failsafe = (raw[23] & SBUS_FLAG_BIT_FAILSAFE) != 0;

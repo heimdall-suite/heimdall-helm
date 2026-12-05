@@ -129,6 +129,7 @@ static void test_framing(void) {
     for (int i = 0; i < 16; i++) {
         ch[i] = 1500;
     }
+    uint32_t const frames = poll_once().frame_count;
     send(ch, 0);
     pending[0] = 0x0E;
     check_eq("wrong header: ignored, last channels kept", poll_once().channels[0], 1000);
@@ -138,6 +139,9 @@ static void test_framing(void) {
     send(ch, 0x08);
     pending[24] = 0x04;
     check_eq("wrong footer with failsafe bit: status unchanged", poll_once().status, RX_STATUS_OK);
+    check_eq("bad frames: not counted", poll_once().frame_count, frames);
+    send(ch, 0x08);
+    check_eq("failsafe-bit frame: counted", poll_once().frame_count, frames + 1);
 }
 
 static void test_timeout(void) {
@@ -168,6 +172,7 @@ int main(void) {
     fake_tick = 0;
     rx_sbus_driver()->init();
     check_eq("before any frame: FAILSAFE", poll_once().status, RX_STATUS_FAILSAFE);
+    check_eq("before any frame: none counted", poll_once().frame_count, 0);
     test_decode();
     test_flags();
     test_framing();
