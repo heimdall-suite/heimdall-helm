@@ -35,13 +35,15 @@
     {.name = (n), .type = PARAM_TYPE_U32, .defaultValue = (def), .min = 0U, .max = 0U,                \
      .choices = NULL, .kind = PARAM_KIND_PORT, .unit = PARAM_UNIT_NONE, .flags = (fl)}
 /* out<N>.min/center/max/reversed -- applied live (output.c reloads trim
-   every tick). The order check stays in param_set_output(). */
-#define P_OUT_SLOT(N, center, rev)                                                                   \
+   every tick). The order check stays in param_set_output(). These are the
+   only output defaults: output.c has none of its own (#106). A standard
+   1000/1500/2000 us servo, not reversed. */
+#define P_OUT_SLOT(N)                                                                                \
     P_NUM("out" #N ".min", 1000U, PARAM_OUTPUT_PULSE_MIN_US, PARAM_OUTPUT_PULSE_MAX_US, PARAM_UNIT_US, 0U), \
-    P_NUM("out" #N ".center", (center), PARAM_OUTPUT_PULSE_MIN_US, PARAM_OUTPUT_PULSE_MAX_US,         \
+    P_NUM("out" #N ".center", 1500U, PARAM_OUTPUT_PULSE_MIN_US, PARAM_OUTPUT_PULSE_MAX_US,           \
           PARAM_UNIT_US, 0U),                                                                        \
     P_NUM("out" #N ".max", 2000U, PARAM_OUTPUT_PULSE_MIN_US, PARAM_OUTPUT_PULSE_MAX_US, PARAM_UNIT_US, 0U), \
-    P_BOOL("out" #N ".reversed", (rev), 0U)
+    P_BOOL("out" #N ".reversed", 0U, 0U)
 
 #define P_FS_VALUE(N)                                                                                \
     P_NUM("out" #N ".fs_value", 1500U, PARAM_OUTPUT_PULSE_MIN_US, PARAM_OUTPUT_PULSE_MAX_US, PARAM_UNIT_US, 0U)
@@ -94,18 +96,16 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_ENUM("telemetry.source", HELM_TELEMETRY_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
 
     /* Trim per output (#39), for HELM_PARAMS_MAX_OUTPUT_SLOTS on every board.
-       N is output.c's 0-based slot index, not the silkscreen label. Slot 0's
-       reverse and 1550 center come from an old bench fixture and do nothing
-       on a passthrough output (#106). */
-    P_OUT_SLOT(0, 1550U, 1U),
-    P_OUT_SLOT(1, 1500U, 0U),
-    P_OUT_SLOT(2, 1500U, 0U),
-    P_OUT_SLOT(3, 1500U, 0U),
-    P_OUT_SLOT(4, 1500U, 0U),
-    P_OUT_SLOT(5, 1500U, 0U),
+       N is output.c's 0-based slot index, not the silkscreen label. */
+    P_OUT_SLOT(0),
+    P_OUT_SLOT(1),
+    P_OUT_SLOT(2),
+    P_OUT_SLOT(3),
+    P_OUT_SLOT(4),
+    P_OUT_SLOT(5),
     /* out6/out7: only matek_h743 has them, but they need sane defaults. */
-    P_OUT_SLOT(6, 1500U, 0U),
-    P_OUT_SLOT(7, 1500U, 0U),
+    P_OUT_SLOT(6),
+    P_OUT_SLOT(7),
 
     /* Routing (#72): slot 1 (S4/OUT2) is Pitch, the rest pass through their
        own channel number; Pitch reads mode from CH9 and target from CH12. */
@@ -357,6 +357,8 @@ ParamResult param_value_allowed(ParamId id, uint32_t value) {
     return PARAM_ERR_RANGE;
 }
 
+static ParamResult source_turn_on_check(ParamId sourceId, uint32_t value);
+
 ParamResult param_set_checked(ParamId id, uint32_t value) {
     if (id >= PARAM_COUNT) {
         return PARAM_ERR_UNKNOWN_PARAM;
@@ -370,6 +372,10 @@ ParamResult param_set_checked(ParamId id, uint32_t value) {
     }
     if (param_id_is_output_field(id)) {
         return param_set_output(id, value);
+    }
+    ParamResult const claim = source_turn_on_check(id, value);
+    if (claim != PARAM_OK) {
+        return claim;
     }
     return param_set_u32(id, value) ? PARAM_OK : PARAM_ERR_FLASH_WRITE;
 }
@@ -570,32 +576,55 @@ static PortOwnerFields const kPortOwners[] = {
     {PARAM_TELEMETRY_PORT, PARAM_TELEMETRY_SOURCE},
 };
 
+/* Whether a subsystem other than `selfPortId`'s claims `port`: its
+   `.source` is direct and its `.port` is this one. A subsystem that isn't
+   direct claims nothing, whatever its `.port` says, and an unset port
+   never collides. */
+static bool port_claimed_by_other(ParamId selfPortId, uint32_t port) {
+    if (port == PARAM_PORT_UNSET) {
+        return false;
+    }
+    for (size_t i = 0; i < (sizeof(kPortOwners) / sizeof(kPortOwners[0])); i++) {
+        if (kPortOwners[i].portId == selfPortId) {
+            continue;
+        }
+        uint32_t otherSource = PARAM_PORT_SOURCE_NONE;
+        uint32_t otherPort = PARAM_PORT_UNSET;
+        param_get_u32(kPortOwners[i].sourceId, &otherSource);
+        param_get_u32(kPortOwners[i].portId, &otherPort);
+        if (otherSource == PARAM_PORT_SOURCE_DIRECT && otherPort == port) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Turning a `.source` to direct claims the subsystem's `.port`, so it
+   gets the same check as setting the port (#102): otherwise `gps.port = c`
+   while gps.source is none, then another subsystem takes c, then
+   `gps.source = direct` would leave two claims on c. OK for every other
+   setting and value. */
+static ParamResult source_turn_on_check(ParamId sourceId, uint32_t value) {
+    if (value != PARAM_PORT_SOURCE_DIRECT) {
+        return PARAM_OK;
+    }
+    for (size_t i = 0; i < (sizeof(kPortOwners) / sizeof(kPortOwners[0])); i++) {
+        if (kPortOwners[i].sourceId == sourceId) {
+            uint32_t port = PARAM_PORT_UNSET;
+            param_get_u32(kPortOwners[i].portId, &port);
+            return port_claimed_by_other(kPortOwners[i].portId, port) ? PARAM_ERR_PORT_CLAIMED : PARAM_OK;
+        }
+    }
+    return PARAM_OK;
+}
+
 ParamResult param_set_port(ParamId portId, uint8_t portIndex, ParamPortTransport transport) {
     if (portIndex != PARAM_PORT_UNSET && !param_port_exists(portIndex, transport)) {
         return PARAM_ERR_PORT_MISSING;
     }
-
-    /* Refuse a port another subsystem has claimed: its `.source` is direct
-       and its `.port` is this one. A subsystem that isn't direct claims
-       nothing, whatever its `.port` says, and clearing a claim never
-       collides. Turning `.source` on isn't checked yet (#102). */
-    if (portIndex != PARAM_PORT_UNSET) {
-        for (size_t i = 0; i < (sizeof(kPortOwners) / sizeof(kPortOwners[0])); i++) {
-            if (kPortOwners[i].portId == portId) {
-                continue; /* self */
-            }
-
-            uint32_t otherSource = PARAM_PORT_SOURCE_NONE;
-            uint32_t otherPort = PARAM_PORT_UNSET;
-            param_get_u32(kPortOwners[i].sourceId, &otherSource);
-            param_get_u32(kPortOwners[i].portId, &otherPort);
-
-            if (otherSource == PARAM_PORT_SOURCE_DIRECT && otherPort == (uint32_t)portIndex) {
-                return PARAM_ERR_PORT_CLAIMED;
-            }
-        }
+    if (port_claimed_by_other(portId, portIndex)) {
+        return PARAM_ERR_PORT_CLAIMED;
     }
-
     return param_set_u32(portId, portIndex) ? PARAM_OK : PARAM_ERR_FLASH_WRITE;
 }
 

@@ -103,6 +103,8 @@ Two checks whenever `<subsystem>.port` is set:
 2. **Is it already claimed by a different subsystem** — a port can be
    claimed by exactly one subsystem, full stop. Reject at `param set`
    time, never silently accept and leave hardware misconfigured at boot.
+   Turning `<subsystem>.source` to `direct` is a claim too, so it runs
+   the same check against that subsystem's `.port` (#102).
 
 This isn't a software-policy choice for check 2 — it's a real hardware
 one. Two different protocols on one USART peripheral need genuinely

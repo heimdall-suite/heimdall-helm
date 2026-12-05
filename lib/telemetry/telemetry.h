@@ -11,9 +11,10 @@
 
 typedef enum {
     TELEM_STATUS_OK,
-    TELEM_STATUS_STALE,  /* refreshed too long ago. Nothing sets it yet; adapters
-   should judge age from last_updated_ms (#100). */
-    TELEM_STATUS_FAILED, /* source reported FAILED/absent. */
+    TELEM_STATUS_STALE,  /* the source's own STALE: its last reading, kept a
+                            little past its period. */
+    TELEM_STATUS_FAILED, /* source reported FAILED/absent, or the value
+                            wasn't refreshed for TELEMETRY_MAX_AGE_MS (#100). */
 } TelemetryStatus;
 
 typedef enum {
@@ -63,15 +64,22 @@ typedef struct {
     uint32_t last_updated_ms;
 } TelemetryEntry;
 
-/* Starts the gather task (HELM_FEATURE_TELEMETRY). Not supervised: a
-   stalled gather task leaves values ageing in last_updated_ms, which the
-   adapters don't check yet (#100). */
+/* A value not refreshed for this long reads FAILED (#100), so a stalled
+   gather task can't keep a frozen battery voltage looking fresh on the
+   radio. Three times the slowest refresh (sys.awake, once a second); the
+   rest are refreshed every 100 ms. */
+#define TELEMETRY_MAX_AGE_MS 3000U
+
+/* Starts the gather task (HELM_FEATURE_TELEMETRY). Not supervised; a
+   stalled one shows as every value going FAILED (TELEMETRY_MAX_AGE_MS). */
 void telemetry_start(void);
 
 /* Sets a value; the last writer wins. Safe from any task. */
 void telemetry_set(TelemetryField field, float value, TelemetryStatus status);
 
-/* Reads a value: the only way an adapter gets telemetry. */
+/* Reads a value: the only way an adapter gets telemetry. FAILED when it
+   is older than TELEMETRY_MAX_AGE_MS, whatever it was set with; value and
+   last_updated_ms as they were. */
 void telemetry_get(TelemetryField field, TelemetryEntry *out);
 
 #endif /* HELM_TELEMETRY_H */

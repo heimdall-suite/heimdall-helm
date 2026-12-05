@@ -244,6 +244,21 @@ static void test_ports(void) {
     check("mag on H over I2C ok", param_set_port(PARAM_MAG_PORT, 7U, PARAM_PORT_TRANSPORT_I2C) == PARAM_OK);
     check("clearing a port never collides",
           param_set_port(PARAM_TELEMETRY_PORT, PARAM_PORT_UNSET, PARAM_PORT_TRANSPORT_UART) == PARAM_OK);
+
+    /* #102: turning .source to direct checks the port too. */
+    check("telemetry.port = A while telemetry is off (input has A)",
+          param_set_port(PARAM_TELEMETRY_PORT, 0U, PARAM_PORT_TRANSPORT_UART) == PARAM_ERR_PORT_CLAIMED);
+    check("input.source none frees A", param_set_checked(PARAM_INPUT_SOURCE, PARAM_PORT_SOURCE_NONE) == PARAM_OK);
+    check("telemetry.port = A now ok", param_set_port(PARAM_TELEMETRY_PORT, 0U, PARAM_PORT_TRANSPORT_UART) == PARAM_OK);
+    check("telemetry.source direct: claims A", param_set_checked(PARAM_TELEMETRY_SOURCE, PARAM_PORT_SOURCE_DIRECT) == PARAM_OK);
+    check("input.source direct on A refused: telemetry has it",
+          param_set_checked(PARAM_INPUT_SOURCE, PARAM_PORT_SOURCE_DIRECT) == PARAM_ERR_PORT_CLAIMED);
+    check("... and nothing written", get(PARAM_INPUT_SOURCE) == PARAM_PORT_SOURCE_NONE);
+    check("input.source onboard isn't a claim: ok",
+          param_set_checked(PARAM_INPUT_SOURCE, PARAM_PORT_SOURCE_ONBOARD) == PARAM_OK);
+    check("telemetry.source direct again (already direct): ok",
+          param_set_checked(PARAM_TELEMETRY_SOURCE, PARAM_PORT_SOURCE_DIRECT) == PARAM_OK);
+    check("gps.source direct on its own B: ok", param_set_checked(PARAM_GPS_SOURCE, PARAM_PORT_SOURCE_DIRECT) == PARAM_OK);
     check("only the four .port settings are ports",
           param_id_is_port_field(PARAM_GPS_PORT) && param_id_is_port_field(PARAM_TELEMETRY_PORT) &&
               !param_id_is_port_field(PARAM_GPS_SOURCE));

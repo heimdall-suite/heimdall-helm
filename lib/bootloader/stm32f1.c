@@ -63,9 +63,6 @@ void bootloader_jump_if_requested(void) {
         jump_to_system_bootloader();
     }
 
-    /* After the serial bootloader's "Go" (not a reset), VTOR still points
-       at the bootloader's vector table, so the first interrupt would hang. */
-    SCB->VTOR = FLASH_BASE;
 }
 
 void bootloader_request_dfu(void) {
