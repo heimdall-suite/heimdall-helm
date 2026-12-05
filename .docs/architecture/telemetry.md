@@ -90,7 +90,10 @@ and when, but both only ever read from the same table.
 ...), each holding `{value, status, last_updated}` -- the same shape as
 `RxFrame`'s `{channels, status, last_frame_age_ms}`, reusing
 [sensors.md](sensors.md)'s `OK`/`STALE`/`FAILED` status model rather than
-inventing a new one. Fixed-size and allocated at compile time: the crash
+inventing a new one. A value not refreshed for `TELEMETRY_MAX_AGE_MS`
+(3 s) reads `FAILED` from `telemetry_get()` (#100), so a stalled gather
+task makes values disappear on the radio instead of freezing there; every
+adapter gets that without checking ages itself. Fixed-size and allocated at compile time: the crash
 hooks already treat `malloc` failure as a fault condition to guard
 against ([module-architecture.md](module-architecture.md)'s Crash
 safety section), so a telemetry data model with unpredictable allocation
