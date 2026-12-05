@@ -1,8 +1,8 @@
 # CLI
 
 Status: implemented and bench-verified on both `matek_h743` (issue #1)
-and `afroflight32` (#12/#13) — see "Which boards have it" below. Not
-ported to `nexus_xr` at all.
+and `afroflight32` (#12/#13), and running on `nexus_xr` since its
+bring-up (#125) — see "Which boards have it" below.
 
 A command console the host reaches over what looks like a USB virtual COM
 port, so the board can be talked to from a normal serial terminal without
@@ -57,7 +57,7 @@ Badge color: green = closed issue, bench-verified on real hardware; grey
 |---|---|---|---|
 | `matek_h743` | [![bench-verified #1](https://img.shields.io/badge/bench--verified-%231-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/1) | [![bench-verified #1](https://img.shields.io/badge/bench--verified-%231-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/1)/[![#3](https://img.shields.io/badge/bench--verified-%233-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/3) <br />(USB DFU, `lib/bootloader/stm32h7.c`) | [![bench-verified #1](https://img.shields.io/badge/bench--verified-%231-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/1)/[![#3](https://img.shields.io/badge/bench--verified-%233-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/3) |
 | `afroflight32` | [![bench-verified #13](https://img.shields.io/badge/bench--verified-%2313-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/13) | [![bench-verified #28](https://img.shields.io/badge/bench--verified-%2328-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/28) <br />(plain UART ROM bootloader, AN3155 protocol, `lib/bootloader/stm32f1.c`) | [![bench-verified #13](https://img.shields.io/badge/bench--verified-%2313-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/13) <br />(PB4 "CAL" LED) |
-| `nexus_xr` | [![pending verify](https://img.shields.io/badge/pending_verify-yellow)](boards/nexus_xr/board.h) <br />(USB CDC, `lib/usb_cdc/stm32f7.c`) | [![pending verify](https://img.shields.io/badge/pending_verify-yellow)](boards/nexus_xr/board.h) <br />(USB DFU, `lib/bootloader/stm32f7.c`; the FC button is the fallback) | [![pending verify](https://img.shields.io/badge/pending_verify-yellow)](boards/nexus_xr/board.h) <br />(PC10) |
+| `nexus_xr` | [![bench-verified #125](https://img.shields.io/badge/bench--verified-%23125-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/125) <br />(USB CDC, `lib/usb_cdc/stm32f7.c`) | [![bench-verified #125](https://img.shields.io/badge/bench--verified-%23125-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/125) <br />(USB DFU, `lib/bootloader/stm32f7.c`; the FC button is the fallback) | [![bench-verified #125](https://img.shields.io/badge/bench--verified-%23125-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/125) <br />(PC10) |
 
 Getting `afroflight32`'s CLI actually working on the bench needed two
 fixes beyond the transport/CLI wiring itself, both found during #13's
