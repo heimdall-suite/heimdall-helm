@@ -121,9 +121,10 @@ peripheral decision in this repo — the two implementations differ in
 their prescaler/reload numbers (different nominal LSI frequency per
 chip family) despite sharing the same register shape. Both
 bench-verified via the CLI's `diag wedge` (`lib/diag/diag.c`): starving
-the supervisor and confirming the board actually resets. ![not ported](https://img.shields.io/badge/not_ported-lightgrey)
-on `nexus_xr` (STM32F7): `HELM_HAS_IWDG` is 1 there, not yet tried on
-the board.
+the supervisor and confirming the board actually resets. `nexus_xr`
+(STM32F7, [#144](https://github.com/heimdall-suite/heimdall-helm/issues/144))
+too: `diag wedge` resets it through the watchdog, and the start-up
+timing above was measured on it.
 
 ## Case study: Input (RX), dual-protocol selection
 
