@@ -110,16 +110,21 @@ pass from running has the same effect. `board_init()` / output init are
 responsible for coming up in a safe state on reboot.
 
 Implemented on [![bench-verified #5](https://img.shields.io/badge/bench--verified-%235-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/5) `matek_h743` and [![bench-verified #11](https://img.shields.io/badge/bench--verified-%2311-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/11) `afroflight32`:
-`lib/supervisor/supervisor.c`'s task starts and feeds IWDG itself, gated
-on `HELM_HAS_IWDG`; the register-level init/refresh calls it makes live
+`src/main.c` starts IWDG right after `HAL_Init()` and
+`lib/supervisor/supervisor.c`'s task feeds it, gated on `HELM_HAS_IWDG`.
+Until #144 the task also started it, so a hang before the scheduler ran
+(`board_init()`, a `_start()`, `xPortStartScheduler`) never reset the
+board; on the bench the first feed now comes 10 ms after the start, of a
+~250 ms timeout. The register-level init/refresh calls it makes live
 in each board's own `board.c`, same standard as every other clock/
 peripheral decision in this repo — the two implementations differ in
 their prescaler/reload numbers (different nominal LSI frequency per
 chip family) despite sharing the same register shape. Both
 bench-verified via the CLI's `diag wedge` (`lib/diag/diag.c`): starving
-the supervisor and confirming the board actually resets. ![not ported](https://img.shields.io/badge/not_ported-lightgrey)
-on `nexus_xr` (STM32F7): `HELM_HAS_IWDG` is 1 there, not yet tried on
-the board.
+the supervisor and confirming the board actually resets. `nexus_xr`
+(STM32F7, [#144](https://github.com/heimdall-suite/heimdall-helm/issues/144))
+too: `diag wedge` resets it through the watchdog, and the start-up
+timing above was measured on it.
 
 ## Case study: Input (RX), dual-protocol selection
 

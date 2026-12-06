@@ -69,8 +69,10 @@ bring-up and both still in place as permanent fixes, not workarounds:
   reset, so interrupt vectoring still points at the ROM's own table --
   on F1 the first real interrupt (SysTick) then hung forever; on F7,
   after a DFU flash, FreeRTOS's handler check (`configASSERT`, #104)
-  stopped in `xPortStartScheduler`, before the watchdog starts, so the
-  board stayed off USB until a power cycle. This was F1-only until #104.
+  stopped in `xPortStartScheduler`, and since the watchdog then only
+  started with the scheduler, the board stayed off USB until a power
+  cycle (the watchdog starts in `main()` since #144). This was F1-only
+  until #104.
 - `boards/afroflight32/FreeRTOSConfig.h`'s `configTOTAL_HEAP_SIZE` went
   from 6KB to 10KB -- 6KB was an unmeasured guess that turned out too
   small once `vTaskStartScheduler()`'s own IDLE/timer-service task
