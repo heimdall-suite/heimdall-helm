@@ -95,6 +95,12 @@ void radio_cfg_on_chunk(radio_link_t const *link, uint8_t const *data, uint8_t l
 - **Set and save are separate.** `SetValue` changes the value in RAM,
   and live settings take effect at once. Only `Save` writes flash. A
   script saves when the user confirms, not on every encoder tick.
+  `Revert` reads the saved values back from flash, and live settings
+  snap back at once. A reboot without `Save` loses the changes too.
+- **Helm says when there are unsaved changes.** `Info`'s reply has an
+  unsaved flag: set by any `SetValue` that changed a value, cleared by
+  `Save` and `Revert`. A script can show it and warn before the user
+  leaves the screen. One bit; Helm keeps no list of what changed.
 - **The core runs in its own task.** A link only queues the chunk. A
   CRSF chunk arrives in the RX task, which drives the servo chain. A
   save takes about a second on matek_h743 and stalls everything on
