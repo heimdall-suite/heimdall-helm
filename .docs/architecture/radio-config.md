@@ -104,10 +104,25 @@ void radio_cfg_on_chunk(radio_link_t const *link, uint8_t const *data, uint8_t l
   script saves when the user confirms, not on every encoder tick.
   `Revert` reads the saved values back from flash, and live settings
   snap back at once. A reboot without `Save` loses the changes too.
+- **One set of pending changes for the whole board, from every
+  writer** (decided 2026-12-06). The radio, `cfg set`, the CLI's `set`
+  and the trim push all set in RAM; none of them saves by itself. A
+  save from any of them (the radio's `Save`, `cfg save`, the CLI's
+  `save`) saves all pending changes, and a revert from any of them
+  drops them all. Like one `DbContext` for the board. This replaces
+  today's save-on-set in `lib/params`; the configurator gets a Save
+  button for it.
 - **Helm says when there are unsaved changes.** `Info`'s reply has an
-  unsaved flag: set by any `SetValue` that changed a value, cleared by
-  `Save` and `Revert`. A script can show it and warn before the user
-  leaves the screen. One bit; Helm keeps no list of what changed.
+  unsaved flag: set by any write that changed a value, from any writer,
+  cleared by a save or revert. `cfg` reports the same flag, so the
+  radio and the configurator both see it. A script can show it and warn
+  before the user leaves the screen. One bit; Helm keeps no list of
+  what changed.
+- **No edits while driving is the user's rule, not a firmware check**
+  (decided 2026-12-06). Helm gets no armed state: the nitro engines are
+  started by hand, and arming doesn't fit these boats. Helm doesn't
+  refuse a write because the boat might be moving. A script may remind
+  the user.
 - **The core runs in its own task.** A link only queues the chunk. A
   CRSF chunk arrives in the RX task, which drives the servo chain. A
   save takes about a second on matek_h743 and stalls everything on
@@ -203,37 +218,20 @@ new firmware, or the other way round, can tell.
 
 ## Open questions
 
-1. **Saving or configuring while driving.** The owner's rule is
-   "never save parameters or configure while driving", but Helm has no
-   armed state yet. Whatever the check, it applies to every message
-   that changes something (`SetValue`, `Save`, `Revert`, `Reboot`,
-   `RunAction`), not only to saving; reads stay allowed. Options for
-   the check: the throttle output off idle, the receiver having a link,
-   or an armed state that doesn't exist yet. Also to decide: is trim an
-   exception? Today's trim push exists to trim from the radio.
-2. **Which settings the radio may change.** All of them, as the CLI
+1. **Which settings the radio may change.** All of them, as the CLI
    can? Or a flag per setting (`radio-writable`), so a stray message
    can't change the receiver protocol? The current trim-only rule is
    the narrow end.
-3. **Unsaved radio edits and the other writers.** Today every checked
-   setter saves the whole record at once. So with the radio's edits
-   pending in RAM, a `cfg set` or a trim push would save them too, with
-   no `Save` from the radio, and `Revert` would then bring them back.
-   Options:
-   - **A. Two copies, live and saved.** The radio edits the live copy
-     only; a save-on-set writer changes both and saves the saved copy.
-     Each writer saves only what it meant to. Costs another copy of the
-     record in RAM: about 0.5 KB for the ~126 settings, which matters
-     on afroflight32.
-   - **B. Every writer moves to set, then save.** `cfg set` stops
-     saving; the configurator gets a Save button (`cfg save`), the trim
-     push a save of its own. One set of pending changes for the whole
-     board: a save from anywhere saves all of it, and every client sees
-     the unsaved flag. No extra RAM; changes the `cfg` interface, so a
-     configurator issue.
-   - **C. Leave it, and document it:** a save from any writer saves all
-     pending changes. Simplest, but breaks the radio's "only on
-     confirm" promise.
-4. **CRSF chunk size** through ExpressLRS (above).
-5. **Does the S.Port reply ride the push ID's polls** with every FrSky
+2. **The trim push's save.** Under set-then-save the trim push only
+   changes RAM. Its script either sends a save of its own (a second
+   frame ID) or moves to this protocol.
+3. **CRSF chunk size** through ExpressLRS (above).
+4. **Does the S.Port reply ride the push ID's polls** with every FrSky
    receiver in use? Test with the X9D.
+
+Decided (2026-12-06): no armed state and no firmware check against
+edits while driving, a rule for the user; and one set of pending
+changes for every writer, set then save (both under the rules above).
+Two copies of the record (about 0.5 KB more RAM, too much for
+afroflight32) and documenting save-on-set as it is were the options
+not taken.
