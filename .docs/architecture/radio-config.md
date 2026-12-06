@@ -52,12 +52,12 @@ interface IRadioLink
 // Optional members are announced in Info.Capabilities.
 interface IRadioConfigService
 {
-    Info GetInfo();                                // protocol version, board, fw, setting count, capabilities
+    Info GetInfo();                                // protocol version, board, fw, setting count, capabilities, unsaved flag
     ParamMeta GetParamMeta(ushort id);             // name, kind, unit, flags, min, max, default, choices
     uint[] GetValues(ushort firstId, byte count);  // several values in one go
     ParamResult SetValue(ushort id, uint value);   // validated, applied in RAM, NOT saved
     ParamResult Save();                            // one flash write, on the user's confirm
-    ParamResult Revert();                          // discard unsaved changes
+    ParamResult Revert();                          // discard unsaved changes: reload the saved values from flash
 
     // Optional, by capability bit:
     ParamResult Reboot();                          // for settings flagged reboot-only
@@ -129,12 +129,12 @@ numbers get settled when this is built.
 
 | Type | Request body | Reply body |
 |---|---|---|
-| 0x01 Info | none | version, capabilities (bits), setting count, max message length, board name, fw version |
+| 0x01 Info | none | version, capabilities (bits), flags (bit 0: unsaved changes), setting count, max message length, board name, fw version |
 | 0x02 ParamMeta | id | id, kind, unit, flags, min, max, default, name, choices |
 | 0x03 GetValues | first id, count | the values |
 | 0x04 SetValue | id, value | result |
 | 0x05 Save | none | result |
-| 0x06 Revert | none | result |
+| 0x06 Revert | none | result; the saved values are back in RAM |
 | 0x10 Reboot | none | result, then the reboot |
 | 0x11 RunAction | action | result code |
 
