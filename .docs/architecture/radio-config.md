@@ -86,6 +86,13 @@ void radio_cfg_on_chunk(radio_link_t const *link, uint8_t const *data, uint8_t l
 - **The radio asks, Helm answers.** One request at a time. Helm never
   sends anything unasked. If no answer arrives, the radio retries
   after a timeout, so a lost chunk costs one retry.
+- **A retry never does the work twice.** A retry resends the same
+  request id and body; a new request takes the next id. Helm keeps the
+  last request's id and its reply. The same id again gets that reply
+  resent, and `Save`, `RunAction` or `Reboot` don't run a second time.
+  If it arrives while that request is still running (a save takes about
+  a second), Helm replies "busy" and the radio retries later. One
+  remembered request is enough, because only one is ever outstanding.
 - **Settings are numbered by `ParamId`.** These numbers are append-only
   already (#69), so a radio script and a newer firmware still agree on
   them. Names come from `GetParamMeta` and are only for showing.
@@ -136,13 +143,23 @@ numbers get settled when this is built.
 | Type | Request body | Reply body |
 |---|---|---|
 | 0x01 Info | none | version, capabilities (bits), flags (bit 0: unsaved changes), setting count, max message length, board name, fw version |
-| 0x02 ParamMeta | id | id, kind, unit, flags, min, max, default, name, choices |
-| 0x03 GetValues | first id, count | the values |
+| 0x02 ParamMeta | id | id, type (u32 or i32), kind, unit, flags, min, max, default, name, choices |
+| 0x03 GetValues | first id, count | first id, count, the values |
 | 0x04 SetValue | id, value | result |
 | 0x05 Save | none | result |
 | 0x06 Revert | none | result; the saved values are back in RAM |
 | 0x10 Reboot | none | result, then the reboot |
 | 0x11 RunAction | action | result code |
+
+Every value, and a setting's min, max and default, travels as 4 bytes,
+as `lib/params` stores it: an i32 setting (the IMU offsets, #75) in
+two's complement. The `type` from `ParamMeta` tells a script how to read
+them. Without it, a negative offset would show as a huge number.
+
+`GetValues` returns at most as many values as fit one reply: the body
+limit of 255 bytes, less status (1), first id (2) and count (1),
+leaves 251 bytes: 62 values. A larger count, or one past the last setting, is refused with "bad
+length" rather than cut short.
 
 ## The links
 
@@ -188,17 +205,35 @@ new firmware, or the other way round, can tell.
 
 1. **Saving or configuring while driving.** The owner's rule is
    "never save parameters or configure while driving", but Helm has no
-   armed state yet. Options: refuse `Save` and reboot-only settings while
-   the throttle output is off idle, or while the receiver has a link;
-   or wait for an armed state. Today's trim push only allows trim, for
-   the same reason.
+   armed state yet. Whatever the check, it applies to every message
+   that changes something (`SetValue`, `Save`, `Revert`, `Reboot`,
+   `RunAction`), not only to saving; reads stay allowed. Options for
+   the check: the throttle output off idle, the receiver having a link,
+   or an armed state that doesn't exist yet. Also to decide: is trim an
+   exception? Today's trim push exists to trim from the radio.
 2. **Which settings the radio may change.** All of them, as the CLI
    can? Or a flag per setting (`radio-writable`), so a stray message
    can't change the receiver protocol? The current trim-only rule is
    the narrow end.
-3. **`params` needs a split** between set-in-RAM and save. Today every
-   checked setter saves at once. `cfg set` and the trim push keep their
-   save-on-set behaviour unless we change them too.
+3. **Unsaved radio edits and the other writers.** Today every checked
+   setter saves the whole record at once. So with the radio's edits
+   pending in RAM, a `cfg set` or a trim push would save them too, with
+   no `Save` from the radio, and `Revert` would then bring them back.
+   Options:
+   - **A. Two copies, live and saved.** The radio edits the live copy
+     only; a save-on-set writer changes both and saves the saved copy.
+     Each writer saves only what it meant to. Costs another copy of the
+     record in RAM: about 0.5 KB for the ~126 settings, which matters
+     on afroflight32.
+   - **B. Every writer moves to set, then save.** `cfg set` stops
+     saving; the configurator gets a Save button (`cfg save`), the trim
+     push a save of its own. One set of pending changes for the whole
+     board: a save from anywhere saves all of it, and every client sees
+     the unsaved flag. No extra RAM; changes the `cfg` interface, so a
+     configurator issue.
+   - **C. Leave it, and document it:** a save from any writer saves all
+     pending changes. Simplest, but breaks the radio's "only on
+     confirm" promise.
 4. **CRSF chunk size** through ExpressLRS (above).
 5. **Does the S.Port reply ride the push ID's polls** with every FrSky
    receiver in use? Test with the X9D.
