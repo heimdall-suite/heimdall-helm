@@ -293,8 +293,12 @@ whole reply:
 
 S.Port moves a 6-byte chunk about every 40 ms: slow, but usable for a
 settings screen that caches what it read. The first run on the GX15,
-right after the radio came off USB, got no Info reply in three tries;
-every run after that was clean.
+right after the radio came off USB storage mode, got no Info reply in
+three tries: the radio had lost its telemetry downlink while the
+receiver still got channels (no failsafe), and only a reboot of the
+radio brought it back. Every run after that was clean. A radio script
+should check for telemetry before it asks, and say so when there is
+none, rather than retry into a dead downlink.
 
 ## Per radio
 
