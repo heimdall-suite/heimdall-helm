@@ -5,8 +5,8 @@
 /* `dfu` on nexus_xr: restart into the STM32F722's ROM USB DFU bootloader
    (0483:df11). The same scheme as stm32h7.c, from Betaflight's
    system_stm32f7xx.c and persistent.c: a flag in an RTC backup register,
-   a reset, and a check first thing at boot. Not yet tried on hardware;
-   the FC button is the fallback way into DFU. */
+   a reset, and a check first thing at boot. Bench-verified (#125); the
+   FC button is the fallback way into DFU. */
 
 /* Backup register holding the request; nothing else uses them. */
 #define BOOT_REQUEST_BKP_REGISTER RTC_BKP_DR0
@@ -19,9 +19,17 @@ static uint32_t *const kSysMemBootVectorTable = (uint32_t *)0x1FF00000U;
 
 typedef void (*BootJumpFn)(void);
 
-/* Backup register access on F7: the PWR clock, DBP, and the RTC. */
+/* Backup register access on F7: the PWR clock, DBP, the RTC, and on
+   F72x/F73x the RTC's own APB clock (RCC_APB1ENR_RTCEN). That clock is on
+   after a reset, but not when the ROM bootloader starts the firmware
+   after a flash (dfu-util's leave, no reset): without it the request
+   below was silently lost, so every other `dfu` booted Helm again
+   instead of DFU. */
 static void enable_backup_register_access(void) {
     __HAL_RCC_PWR_CLK_ENABLE();
+#ifdef __HAL_RCC_RTC_CLK_ENABLE
+    __HAL_RCC_RTC_CLK_ENABLE();
+#endif
     HAL_PWR_EnableBkUpAccess();
     __HAL_RCC_RTC_ENABLE();
 
