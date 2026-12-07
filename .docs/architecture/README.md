@@ -28,6 +28,7 @@ flowchart LR
 |---|---|
 | [module-architecture.md](module-architecture.md) | Cross-cutting: module lifecycle, task priority tiers, inter-stage queues, fault isolation/supervisor, crash safety — the convention every chain below is built on |
 | [receiver-to-servo.md](receiver-to-servo.md) | RX input, function/input mapping, failsafe, output mapping, servo driver |
+| [radio-config.md](radio-config.md) | Settings from the radio (#76): one protocol over every link, link adapters, per-radio scripts. Design only |
 | [control-loops.md](control-loops.md) | Per-axis control loops, mode transitions, timing/rate constraints |
 | [sensors.md](sensors.md) | Sensor driver model, onboard vs. peripheral, hard-required vs. optional |
 | [ports.md](ports.md) | Peripheral port/protocol/source routing — replaces the old `HELM_HAS_GPS`-style board flag, covers GPS/mag/input/telemetry and future telemetry bridges |
