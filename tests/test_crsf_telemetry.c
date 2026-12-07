@@ -39,8 +39,9 @@ static void test_radio_cfg_reply(void) {
     fake_cfg_stage_reply(&radio_cfg_link_crsf, (uint8_t const[]){0x80, 0x01, 0x81, 0x07, 0x01, 0x00}, 6);
     fake_run_task(task, 1);
     bool const ok = sentType == 0x7B && sentLen == 8 &&
-                    memcmp(sent, (uint8_t const[]){0xEA, 0xC8, 0x80, 0x01, 0x81, 0x07, 0x01, 0x00}, 8) == 0;
-    printf("%s reply chunk: 0x7B, EA C8 then the chunk\n", ok ? "  ok  " : " FAIL ");
+                    memcmp(sent, (uint8_t const[]){0xEA, 0xC8, 0x80, 0x01, 0x81, 0x07, 0x01, 0x00}, 8) == 0 &&
+                    crsf_telemetry_cfg_chunks_out() == 1U;
+    printf("%s reply chunk: 0x7B, EA C8 then the chunk, counted\n", ok ? "  ok  " : " FAIL ");
     failures += ok ? 0 : 1;
 
     sentType = 0;

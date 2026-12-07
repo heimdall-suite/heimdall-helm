@@ -23,6 +23,10 @@
 #include "radio_cfg.h"
 #endif
 
+/* Radio config request chunks queued, for `diag rx`. Written by the RX
+   task only. */
+static uint32_t cfgChunksIn;
+
 /* CRSF driver (#9): the protocol an ExpressLRS or Crossfire receiver
    speaks to the flight controller, 420000 baud 8N1, not inverted.
    board.c owns the UART and hands over bytes (board_crsf_uart_*()) from
@@ -138,7 +142,9 @@ static void handle_frame(uint8_t const *f) {
              payload[0] == CRSF_ADDR_FLIGHT_CONTROLLER && payload[1] == CRSF_ADDR_RADIO) {
         /* Queued for the radio config task; a full queue drops it and the
            radio retries. */
-        (void)radio_cfg_queue_chunk(&radio_cfg_link_crsf, &payload[2], (uint8_t)(payloadLen - 2U));
+        if (radio_cfg_queue_chunk(&radio_cfg_link_crsf, &payload[2], (uint8_t)(payloadLen - 2U))) {
+            cfgChunksIn++;
+        }
     }
 #endif
     /* Other types (telemetry from other devices, commands) aren't for us. */
@@ -275,6 +281,10 @@ bool rx_crsf_link_stats(RxLinkStats *out) {
 }
 
 #endif /* HELM_HAS_CRSF_UART */
+
+uint32_t rx_crsf_cfg_chunks_in(void) {
+    return cfgChunksIn;
+}
 
 static const rx_driver_t driver = {
     .init = crsf_init,

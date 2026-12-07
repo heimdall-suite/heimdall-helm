@@ -15,6 +15,11 @@
 #if HELM_HAS_SPORT_UART
 #include "sport.h"
 #endif
+/* Where the radio config protocol can answer over CRSF (#76). */
+#define DIAG_CRSF_RADIO_CFG (HELM_FEATURE_RADIO_CFG && HELM_FEATURE_TELEMETRY_CRSF && HELM_HAS_CRSF_TX)
+#if DIAG_CRSF_RADIO_CFG
+#include "crsf_telemetry.h"
+#endif
 #include "imu.h"
 #include "baro.h"
 #include "gps.h"
@@ -66,6 +71,12 @@ __attribute__((noinline)) static void diag_rx_link(void) {
              s.uplink_rssi1_dbm, s.uplink_rssi2_dbm, s.uplink_lq, s.uplink_snr_db, s.active_antenna, s.rf_mode,
              s.uplink_tx_power, s.downlink_rssi_dbm, s.downlink_lq, s.downlink_snr_db);
     shell_print(line);
+#if DIAG_CRSF_RADIO_CFG
+    /* Radio config chunks in from the radio and replies out (#76). */
+    snprintf(line, sizeof(line), "rx: radio cfg_in=%lu cfg_out=%lu\r\n", (unsigned long)rx_crsf_cfg_chunks_in(),
+             (unsigned long)crsf_telemetry_cfg_chunks_out());
+    shell_print(line);
+#endif
 }
 
 /* `rx`: the receiver frame, with frame age and lost-frame count. A small

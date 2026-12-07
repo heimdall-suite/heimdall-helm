@@ -325,6 +325,7 @@ static void test_radio_cfg(void) {
     put(f, build(f, 0xC8, 0x7A, (uint8_t const[]){0xC8, 0xEA}, 2));
     poll_once();
     check_eq("not from the radio, not to Helm, or no chunk: dropped", fake_cfg_queued_count, 2);
+    check_eq("diag rx's cfg_in counts the two queued", (long)rx_crsf_cfg_chunks_in(), 2);
 }
 
 static void test_timeout(void) {

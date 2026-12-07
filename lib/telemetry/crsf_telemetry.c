@@ -124,6 +124,14 @@ void crsf_telemetry_attitude_payload(float pitch_deg, float roll_deg, unsigned c
     out[5] = 0;
 }
 
+/* Radio config reply chunks sent (#76), for `diag rx`. Written by the
+   sending task only; stays 0 without it. */
+static uint32_t cfgChunksOut;
+
+uint32_t crsf_telemetry_cfg_chunks_out(void) {
+    return cfgChunksOut;
+}
+
 #if HELM_FEATURE_TELEMETRY_CRSF && HELM_HAS_CRSF_TX
 
 #include "FreeRTOS.h"
@@ -206,7 +214,9 @@ static bool send_radio_cfg_reply(void) {
     }
     payload[0] = CRSF_ADDR_RADIO;
     payload[1] = CRSF_ADDR_FLIGHT_CONTROLLER;
-    (void)rx_crsf_send_frame(CRSF_TYPE_RADIO_CFG_REPLY, payload, (uint8_t)(n + 2U));
+    if (rx_crsf_send_frame(CRSF_TYPE_RADIO_CFG_REPLY, payload, (uint8_t)(n + 2U))) {
+        cfgChunksOut++;
+    }
     return true;
 }
 #endif
