@@ -1,9 +1,12 @@
 # Radio config protocol
 
-Status: **design, for review** ([#76](https://github.com/heimdall-suite/heimdall-helm/issues/76)).
-Nothing below is built. On the bench (2026-12-06), CRSF frames 0x7A/0x7B
-crossed ExpressLRS 3.6.0 in both directions; that is all this page
-rests on so far.
+Status: **core built, links not yet** ([#76](https://github.com/heimdall-suite/heimdall-helm/issues/76)).
+Set then save is in `lib/params` (#149). The protocol core is
+`lib/radio_cfg/`, PC-tested (`tests/test_radio_cfg.c`) but not run on a
+board: no link feeds it yet. The CRSF and S.Port adapters and the
+radio config task come next, with a radio on the bench. On the bench
+(2026-12-06), CRSF frames 0x7A/0x7B crossed ExpressLRS 3.6.0 in both
+directions.
 
 Goal: change Helm's settings from the radio, with no computer. The
 firmware speaks **one protocol**, whatever the radio and whatever the
@@ -65,20 +68,23 @@ interface IRadioConfigService
 }
 ```
 
-Mapped to C as Helm already does it (`rx_driver_t` is the model): a link
-is a struct of function pointers, and the service is a set of message
-handlers in the core.
+In C (`lib/radio_cfg/radio_cfg.h`), the service is a set of message
+handlers in the core, and a link is a name and a chunk size. A link
+doesn't push replies: it pulls the next chunk when its own link has room
+for one (a CRSF telemetry slot, an S.Port poll), so the core needs no
+queue of outgoing chunks.
 
 ```c
 typedef struct {
-    char const *name;
-    uint8_t max_chunk;
-    bool (*send_chunk)(uint8_t const *data, uint8_t len);
+    char const *name;   /* "crsf", "sport" */
+    uint8_t max_chunk;  /* the chunk byte included: 6 on S.Port */
 } radio_link_t;
 
-/* Called by a link for every chunk it receives. Copies it into the
-   core's queue and returns; never blocks the caller. */
-void radio_cfg_on_chunk(radio_link_t const *link, uint8_t const *data, uint8_t len);
+/* Every chunk a link receives. Run in the radio config task. */
+void radio_cfg_handle_chunk(radio_link_t const *link, uint8_t const *data, uint8_t len);
+
+/* The next reply chunk for this link, or 0 when there is none. */
+uint8_t radio_cfg_take_chunk(radio_link_t const *link, uint8_t *out);
 ```
 
 ### Rules every link and the core follow
@@ -90,8 +96,9 @@ void radio_cfg_on_chunk(radio_link_t const *link, uint8_t const *data, uint8_t l
   request id and body; a new request takes the next id. Helm keeps the
   last request's id and its reply. The same id again gets that reply
   resent, and `Save`, `RunAction` or `Reboot` don't run a second time.
-  If it arrives while that request is still running (a save takes about
-  a second), Helm replies "busy" and the radio retries later. One
+  "The same" means byte for byte, from the same link. A retry that
+  arrives while that request is still running (a save takes about a
+  second) waits its turn in the task, then gets the reply. One
   remembered request is enough, because only one is ever outstanding.
 - **Settings are numbered by `ParamId`.** These numbers are append-only
   already (#69), so a radio script and a newer firmware still agree on
@@ -169,9 +176,18 @@ the message header:
 | 3 | Body length in bytes, at most 255 |
 | 4.. | Body, continued in later chunks |
 
-A reply's body starts with a status byte: a `ParamResult`, or a protocol
-error (unknown type, bad length, busy, not allowed now). Its exact
-numbers get settled when this is built.
+A reply's body starts with a status byte: a `ParamResult` (below 0x80:
+0 ok, 1 range ... 10 busy, as in `.docs/cli.md`), or a protocol error:
+
+| Status | Meaning |
+|---|---|
+| 0x80 | Unknown type |
+| 0x81 | Bad length: the body doesn't fit the type, or a read too large |
+| 0x82 | Not from the radio: the setting carries `PARAM_FLAG_NO_RADIO` |
+| 0x83 | Bad version: the request's protocol version isn't 1 |
+| 0x84 | Too big: the reply wouldn't fit 255 bytes (a firmware bug) |
+
+A reply whose status isn't ok has nothing after the status byte.
 
 Field widths are in brackets: u8, u16, u32 (little-endian, as above),
 and `str`. A `str` is one length byte followed by that many bytes of
@@ -180,7 +196,7 @@ row parse without guessing.
 
 | Type | Request body | Reply body, after the status byte |
 |---|---|---|
-| 0x01 Info | none | version (u8), capabilities (u8, bits), flags (u8, bit 0: unsaved changes), setting count (u16), max message length (u8), UART ports (u8), I2C ports (u8), board name (str), fw version (str) |
+| 0x01 Info | none | version (u8), capabilities (u8, bits: 0 Reboot, 1 RunAction; none set yet), flags (u8, bit 0: unsaved changes), setting count (u16), max message length (u8), UART ports (u16), I2C ports (u16), board name (str), fw version (str) |
 | 0x02 ParamMeta | id (u16) | id (u16), type (u8: 0 u32, 1 i32), kind (u8), unit (u8), flags (u8), min (u32), max (u32), default (u32), name (str), choices (str) |
 | 0x03 GetValues | first id (u16), count (u8) | first id (u16), count (u8), the values (u32 each) |
 | 0x04 SetValue | id (u16), value (u32) | nothing more |
@@ -201,7 +217,8 @@ radio screen.
 **Ports** (kind PORT: `gps.port`, `mag.port`, `input.port`,
 `telemetry.port`) have no choice string. Their value is a port index,
 0 for A, 1 for B and so on, and 0xFF for none (`PARAM_PORT_UNSET`).
-`Info` carries the board's ports as two bit masks, bit 0 = port A: one
+`Info` carries the board's ports as two bit masks, bit 0 = port A (u16:
+boards have up to nine letters, A to I): one
 for UART ports, one for I2C ports, as `cfg info` lists them. For a port
 setting, `ParamMeta`'s min holds its transport (0 UART, 1 I2C), so a
 script offers that mask's letters plus "none", with no per-board table.

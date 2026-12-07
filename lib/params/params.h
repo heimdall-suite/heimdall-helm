@@ -195,6 +195,11 @@ typedef enum {
 #define PARAM_FLAG_REBOOT 0x01U
 /* Unused or test-only. Still settable, but a client hides it by default. */
 #define PARAM_FLAG_HIDDEN 0x02U
+/* Not settable from the radio (#76): the radio's own link depends on it,
+   so a wrong value would cut off the link needed to fix it. The CLI and
+   the configurator can still set it. A new setting is writable from the
+   radio unless it joins this short list. */
+#define PARAM_FLAG_NO_RADIO 0x04U
 
 typedef struct {
     const char *name;
@@ -308,6 +313,10 @@ int16_t param_find_by_name(char const *name);
 
 /* True for the four .port settings: the CLI shows those as letters. */
 bool param_id_is_port_field(ParamId id);
+
+/* Which transport a .port setting needs: mag.port is I2C (matek_h743's
+   port H, afroflight32's port B), the rest are UARTs. */
+ParamPortTransport param_port_transport(ParamId id);
 
 /* Whether port `portIndex` (A=0) exists on this board for `transport`:
    HELM_HAS_PORT_<X>_UART/_I2C (#53). A flag the board doesn't define
