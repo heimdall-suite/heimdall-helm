@@ -172,16 +172,39 @@ A reply's body starts with a status byte: a `ParamResult`, or a protocol
 error (unknown type, bad length, busy, not allowed now). Its exact
 numbers get settled when this is built.
 
-| Type | Request body | Reply body |
+Field widths are in brackets: u8, u16, u32 (little-endian, as above),
+and `str`. A `str` is one length byte followed by that many bytes of
+ASCII, no terminator; length 0 is an empty string. So two strings in a
+row parse without guessing.
+
+| Type | Request body | Reply body, after the status byte |
 |---|---|---|
-| 0x01 Info | none | version, capabilities (bits), flags (bit 0: unsaved changes), setting count, max message length, board name, fw version |
-| 0x02 ParamMeta | id | id, type (u32 or i32), kind, unit, flags, min, max, default, name, choices |
-| 0x03 GetValues | first id, count | first id, count, the values |
-| 0x04 SetValue | id, value | result |
-| 0x05 Save | none | result |
-| 0x06 Revert | none | result; the saved values are back in RAM |
-| 0x10 Reboot | none | result, then the reboot |
-| 0x11 RunAction | action | result code |
+| 0x01 Info | none | version (u8), capabilities (u8, bits), flags (u8, bit 0: unsaved changes), setting count (u16), max message length (u8), UART ports (u8), I2C ports (u8), board name (str), fw version (str) |
+| 0x02 ParamMeta | id (u16) | id (u16), type (u8: 0 u32, 1 i32), kind (u8), unit (u8), flags (u8), min (u32), max (u32), default (u32), name (str), choices (str) |
+| 0x03 GetValues | first id (u16), count (u8) | first id (u16), count (u8), the values (u32 each) |
+| 0x04 SetValue | id (u16), value (u32) | nothing more |
+| 0x05 Save | none | nothing more |
+| 0x06 Revert | none | nothing more; the saved values are back in RAM |
+| 0x10 Reboot | none | nothing more, then the reboot |
+| 0x11 RunAction | action (u8) | nothing more |
+
+`kind`, `unit` and the flag bits are `lib/params`' own numbers
+(`ParamKind`, `ParamUnit`, `PARAM_FLAG_*`), so the radio and `cfg` read
+the same thing. `choices` is `lib/params`' choice string as it stands,
+`"0=hold,1=no pulses,2=value"`: value=label pairs, comma-separated, empty
+for a setting that isn't a list. The longest today, `out<N>.src`, is
+about 140 bytes. A PC test checks that every setting's `ParamMeta` reply
+fits 255 bytes, so a new setting that doesn't fit fails the tests, not a
+radio screen.
+
+**Ports** (kind PORT: `gps.port`, `mag.port`, `input.port`,
+`telemetry.port`) have no choice string. Their value is a port index,
+0 for A, 1 for B and so on, and 0xFF for none (`PARAM_PORT_UNSET`).
+`Info` carries the board's ports as two bit masks, bit 0 = port A: one
+for UART ports, one for I2C ports, as `cfg info` lists them. For a port
+setting, `ParamMeta`'s min holds its transport (0 UART, 1 I2C), so a
+script offers that mask's letters plus "none", with no per-board table.
+Firmware still checks every port write (exists, not claimed), as today.
 
 Every value, and a setting's min, max and default, travels as 4 bytes,
 as `lib/params` stores it: an i32 setting (the IMU offsets, #75) in
@@ -214,7 +237,12 @@ length" rather than cut short.
   as the trim push (#42) did. Replies go out when the receiver
   polls that ID. One frame has a frame ID plus 6 bytes, so `MaxChunk`
   is 6.
-- A frame ID of Helm's own; the trim push's 0x50 is retired.
+- Replies use frame ID 0x32: EdgeTX hands `sportTelemetryPop` only
+  frames with that ID (and DIY-stream data), and drops any other ID
+  before Lua sees it
+  ([frsky_sport.cpp](https://github.com/EdgeTX/edgetx/blob/bba5f762bf05b948d2f44b110eba100763b19b59/radio/src/telemetry/frsky_sport.cpp#L427-L433)).
+  The 6 bytes after it are Helm's own chunk, as on CRSF. Requests use a
+  frame ID of Helm's own; the trim push's 0x50 is retired.
 - Lua: `sportTelemetryPush` / `sportTelemetryPop`.
 
 Small chunks make S.Port slow (an Info reply is several polls of about
