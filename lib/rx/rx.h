@@ -78,6 +78,10 @@ typedef struct {
    without CRSF. */
 bool rx_crsf_link_stats(RxLinkStats *out);
 
+/* Radio config request chunks (#76) queued from CRSF frames 0x7A/0x7C.
+   Always 0 where Helm can't answer over CRSF. */
+uint32_t rx_crsf_cfg_chunks_in(void);
+
 /* Sends one CRSF frame to the receiver, for telemetry (#19). False when
    the board has no CRSF TX line (HELM_HAS_CRSF_TX), when CRSF isn't the
    receiver this boot, or when the payload is too long (60 bytes at most).

@@ -6,6 +6,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "fake_radio_cfg.h"
+#include "fake_rtos.h"
 #include "rx.h"
 #include "telemetry.h"
 
@@ -17,11 +19,37 @@ void telemetry_get(TelemetryField field, TelemetryEntry *out) {
     memset(out, 0, sizeof(*out));
 }
 
+/* The last frame the task sent. */
+static uint8_t sentType;
+static uint8_t sent[64];
+static uint8_t sentLen;
+
 bool rx_crsf_send_frame(uint8_t type, uint8_t const *payload, uint8_t payloadLen) {
-    (void)type;
-    (void)payload;
-    (void)payloadLen;
+    sentType = type;
+    sentLen = payloadLen;
+    memcpy(sent, payload, payloadLen);
     return true;
+}
+
+/* A radio config reply chunk (#76) takes the task's next slot, as an
+   extended frame 0x7B from Helm (0xC8) to the radio (0xEA). */
+static void test_radio_cfg_reply(void) {
+    crsf_telemetry_start();
+    TaskFunction_t const task = fake_last_task;
+    fake_cfg_stage_reply(&radio_cfg_link_crsf, (uint8_t const[]){0x80, 0x01, 0x81, 0x07, 0x01, 0x00}, 6);
+    fake_run_task(task, 1);
+    bool const ok = sentType == 0x7B && sentLen == 8 &&
+                    memcmp(sent, (uint8_t const[]){0xEA, 0xC8, 0x80, 0x01, 0x81, 0x07, 0x01, 0x00}, 8) == 0 &&
+                    crsf_telemetry_cfg_chunks_out() == 1U;
+    printf("%s reply chunk: 0x7B, EA C8 then the chunk, counted\n", ok ? "  ok  " : " FAIL ");
+    failures += ok ? 0 : 1;
+
+    sentType = 0;
+    fake_cfg_stage_reply(&radio_cfg_link_sport, (uint8_t const[]){0x80, 0x01}, 2);
+    fake_run_task(task, 1);
+    bool const ok2 = sentType != 0x7B;
+    printf("%s S.Port's reply: not sent here, telemetry as usual\n", ok2 ? "  ok  " : " FAIL ");
+    failures += ok2 ? 0 : 1;
 }
 
 static void check_text(char const *what, float mode, float target, char const *want) {
@@ -84,6 +112,7 @@ int main(void) {
     printf("%s too small a buffer: cut, still terminated: \"%s\"\n", ok ? "  ok  " : " FAIL ", small);
     failures += ok ? 0 : 1;
 
+    test_radio_cfg_reply();
     printf("%s\n", failures ? "FAILED" : "passed");
     return failures ? 1 : 0;
 }

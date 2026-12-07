@@ -11,8 +11,9 @@
 #include "task_priorities.h"
 #include "board.h"
 #include "telemetry.h"
-#if HELM_FEATURE_PARAMS_PERSIST
 #include "params.h"
+#if HELM_FEATURE_RADIO_CFG
+#include "radio_cfg.h"
 #endif
 
 /* Physical ID Helm answers polls on: 0x1B, one of the IDs Betaflight
@@ -20,15 +21,19 @@
    receiver on this wiring (aoa-boat-controller tried four; all did). */
 #define SPORT_PHYSICAL_ID 0x1B
 
-/* Physical ID a Lua sportTelemetryPush() arrives on (#42): 0x0D,
-   Betaflight's FSSP_SENSOR_ID2. The receiver polls it whether or not a
-   sensor answers, which is what a push rides on. */
+/* Physical ID a Lua sportTelemetryPush() arrives on: 0x0D, Betaflight's
+   FSSP_SENSOR_ID2. The receiver polls it whether or not a sensor
+   answers, which is what a push rides on. */
 #define SPORT_PUSH_PHYSICAL_ID 0x0D
 
-/* Frame ID of a "set one setting" push. Not one of Betaflight's MSP frame
-   IDs (0x30-0x32): one setting fits one frame, so Helm doesn't implement
-   MSP. */
-#define SPORT_SET_PARAM_FRAME_ID 0x50
+/* The radio config protocol (#76): a request chunk arrives as a push
+   with this frame ID, Helm's own, its 6 data bytes the chunk. A reply
+   chunk goes out in place of a telemetry value when the receiver polls
+   SPORT_PHYSICAL_ID, with frame ID 0x32: the only one besides data
+   frames that EdgeTX hands sportTelemetryPop(). */
+#define SPORT_RADIO_CFG_REQUEST_FRAME_ID 0x60
+#define SPORT_RADIO_CFG_REPLY_FRAME_ID 0x32
+#define SPORT_RADIO_CFG_CHUNK 6U
 
 /* Heartbeat (uptime). DIY range 0x5100-0x52FF; staying out of EdgeTX's
    DIY_STREAM range (0x5000-0x50FF), which feeds a shared Lua queue. */
@@ -187,19 +192,17 @@ static void sport_append_stuffed(uint8_t *bytes, uint8_t *length, uint8_t byte, 
     }
 }
 
-/* Builds a data frame (type 0x10): stuffed, with FrSky's checksum (sum as
-   uint16, folded to 8 bits, 0xFF minus that). Returns its length. */
-static uint8_t sport_build_data_frame(uint8_t *bytes, uint16_t dataId, int32_t value) {
+/* Builds a frame: its frame ID, then 6 bytes of data, stuffed, with
+   FrSky's checksum (sum as uint16, folded to 8 bits, 0xFF minus that).
+   Returns its length. */
+static uint8_t sport_build_frame(uint8_t *bytes, uint8_t frameId, uint8_t const data[6]) {
     uint8_t length = 0;
     uint16_t checksum = 0;
 
-    sport_append_stuffed(bytes, &length, SPORT_DATA_FRAME, &checksum);
-    sport_append_stuffed(bytes, &length, (uint8_t)(dataId & 0xFF), &checksum);
-    sport_append_stuffed(bytes, &length, (uint8_t)((dataId >> 8) & 0xFF), &checksum);
-    sport_append_stuffed(bytes, &length, (uint8_t)(value & 0xFF), &checksum);
-    sport_append_stuffed(bytes, &length, (uint8_t)((value >> 8) & 0xFF), &checksum);
-    sport_append_stuffed(bytes, &length, (uint8_t)((value >> 16) & 0xFF), &checksum);
-    sport_append_stuffed(bytes, &length, (uint8_t)((value >> 24) & 0xFF), &checksum);
+    sport_append_stuffed(bytes, &length, frameId, &checksum);
+    for (uint8_t i = 0; i < 6U; i++) {
+        sport_append_stuffed(bytes, &length, data[i], &checksum);
+    }
 
     while (checksum > 0xFF) {
         checksum = (uint16_t)((checksum & 0xFF) + (checksum >> 8));
@@ -213,7 +216,17 @@ static uint8_t sport_build_data_frame(uint8_t *bytes, uint16_t dataId, int32_t v
     return length;
 }
 
-/* Receive state machine, one byte at a time. The push half (#42) is
+/* A data frame (type 0x10): data ID then value, both little-endian. */
+static uint8_t sport_build_data_frame(uint8_t *bytes, uint16_t dataId, int32_t value) {
+    uint8_t const data[6] = {
+        (uint8_t)(dataId & 0xFF),         (uint8_t)((dataId >> 8) & 0xFF),
+        (uint8_t)(value & 0xFF),          (uint8_t)((value >> 8) & 0xFF),
+        (uint8_t)((value >> 16) & 0xFF), (uint8_t)((value >> 24) & 0xFF),
+    };
+    return sport_build_frame(bytes, SPORT_DATA_FRAME, data);
+}
+
+/* Receive state machine, one byte at a time. The push half is
    Betaflight's smartPortDataReceive(), which every Betaflight Lua script
    using MSP over telemetry relies on. Its checksum check (sum every byte,
    checksum included, fold, expect 0xFF) is the same algorithm as
@@ -236,28 +249,8 @@ static uint16_t sportPushChecksum;
 
 static uint32_t sportPollMarkerCount;
 static uint32_t sportPollMatchCount;
-static uint32_t sportPushAppliedCount;
-static uint32_t sportPushRejectedCount;
-
-#if HELM_FEATURE_PARAMS_PERSIST
-/* Applies a valid "set one setting" push. Only output trim (#39): a stray
-   or malicious push must never change the receiver protocol or the servo
-   rate mid-race. No reply to the radio yet; the servo moving is the
-   confirmation. Sets RAM only since #149, like every writer: nothing on
-   the radio can save yet. The radio protocol (#76) retires this push. */
-static void sport_apply_push(uint16_t valueId, uint32_t data) {
-    if (!param_id_is_output_field((ParamId)valueId)) {
-        sportPushRejectedCount++;
-        return;
-    }
-    /* Same validation as the CLI (#65). A rejection only shows in `diag sport`. */
-    if (param_set_output((ParamId)valueId, data) == PARAM_OK) {
-        sportPushAppliedCount++;
-    } else {
-        sportPushRejectedCount++;
-    }
-}
-#endif
+static uint32_t sportCfgInCount;
+static uint32_t sportCfgOutCount;
 
 /* True once per poll addressed to SPORT_PHYSICAL_ID. A push frame is
    consumed and applied here and never reaches the caller. */
@@ -308,13 +301,12 @@ static bool sport_receive_byte(uint8_t b) {
             return false;
         }
 
-#if HELM_FEATURE_PARAMS_PERSIST
-        uint8_t const frameId = sportPushBuf[0];
-        if (frameId == SPORT_SET_PARAM_FRAME_ID) {
-            uint16_t const valueId = (uint16_t)(sportPushBuf[1] | (sportPushBuf[2] << 8));
-            uint32_t const data = (uint32_t)sportPushBuf[3] | ((uint32_t)sportPushBuf[4] << 8) |
-                                   ((uint32_t)sportPushBuf[5] << 16) | ((uint32_t)sportPushBuf[6] << 24);
-            sport_apply_push(valueId, data);
+#if HELM_FEATURE_RADIO_CFG
+        /* A chunk for the radio config task. Any other frame ID is
+           ignored: the old trim push (0x50, #42) is retired. */
+        if (sportPushBuf[0] == SPORT_RADIO_CFG_REQUEST_FRAME_ID &&
+            radio_cfg_queue_chunk(&radio_cfg_link_sport, &sportPushBuf[1], SPORT_RADIO_CFG_CHUNK)) {
+            sportCfgInCount++;
         }
 #endif
         return false;
@@ -328,10 +320,27 @@ void sport_get_counters(uint32_t *pollMarkers, uint32_t *pollMatches) {
     *pollMatches = sportPollMatchCount;
 }
 
-void sport_get_push_counters(uint32_t *applied, uint32_t *rejected) {
-    *applied = sportPushAppliedCount;
-    *rejected = sportPushRejectedCount;
+void sport_get_cfg_counters(uint32_t *chunksIn, uint32_t *chunksOut) {
+    *chunksIn = sportCfgInCount;
+    *chunksOut = sportCfgOutCount;
 }
+
+#if HELM_FEATURE_RADIO_CFG
+/* A reply chunk of the radio config protocol in place of a telemetry
+   value, if one is waiting. Short chunks are padded: a frame is always 6
+   bytes, and the core ignores what follows the message. */
+static bool sport_send_radio_cfg_reply(void) {
+    uint8_t chunk[SPORT_RADIO_CFG_CHUNK] = {0};
+    if (radio_cfg_take_chunk(&radio_cfg_link_sport, chunk) == 0U) {
+        return false;
+    }
+    uint8_t frame[SPORT_MAX_STUFFED_BYTES];
+    uint8_t const length = sport_build_frame(frame, SPORT_RADIO_CFG_REPLY_FRAME_ID, chunk);
+    board_sport_uart_write(frame, length);
+    sportCfgOutCount++;
+    return true;
+}
+#endif
 
 /* Round-robin index into sport_fields[]. A FAILED field is passed over for
    the next valid one within the same poll: the poll addresses the whole
@@ -348,6 +357,11 @@ static void sport_task(void *arg) {
         while (board_sport_uart_available()) {
             uint8_t const b = board_sport_uart_read_byte();
             if (sport_receive_byte(b)) {
+#if HELM_FEATURE_RADIO_CFG
+                if (sport_send_radio_cfg_reply()) {
+                    continue;
+                }
+#endif
                 TelemetryEntry entry;
                 uint8_t fieldIndex;
                 uint8_t tried = 0;
@@ -383,8 +397,7 @@ void sport_start(void) {
     }
 
     TaskHandle_t task;
-    /* Twice the minimum: a pushed setting is saved from this task, and
-       erasing the flash goes deep (#91). */
+    /* Twice the minimum: the telemetry table and a frame on the stack. */
     xTaskCreate(sport_task, "sport", configMINIMAL_STACK_SIZE * 2, NULL, TASK_PRIO_LINK, &task);
 
     /* Before the UART is enabled, so the first byte has a task to wake. */

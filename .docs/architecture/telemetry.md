@@ -127,21 +127,15 @@ S.Port's round-trip budget. Precomputing into the table (rather than
 reading a live driver queue inside the poll-response path) is what keeps
 that response bounded.
 
-**Write direction, added by
-[#42](https://github.com/heimdall-suite/heimdall-helm/issues/42)
-(pending bench-verify):** a Lua script's `sportTelemetryPush()` call on
-the radio rides the bus's own reserved push physical ID
+**Write direction: the radio config protocol
+([#76](https://github.com/heimdall-suite/heimdall-helm/issues/76),
+[radio-config.md](radio-config.md)).** A Lua script's
+`sportTelemetryPush()` rides the bus's push physical ID 0x0D
 (`SPORT_PUSH_PHYSICAL_ID`, `lib/telemetry/sport.c`), decoded by the same
-byte-at-a-time receive state machine as the poll marker. This project
-defines its own single-frame `SPORT_SET_PARAM_FRAME_ID` for "set one
-`params.h` `ParamId` to one u32 value" rather than implementing generic
-MSP-over-telemetry request/response reassembly -- deliberately narrow,
-only ever writing `output.c`'s own params-backed trim block
-(issue #39's `PARAM_OUTPUT_SLOT_BASE..PARAM_COUNT-1` range), never
-`input_mode`/`servo_rate` or anything else, regardless of what a
-malformed or unexpected frame claims. `matek_h743`-only so far; `param
-set` over the CLI is the confirmed fallback if a board doesn't have this
-wired (see [.docs/cli.md](../cli.md)).
+byte-at-a-time receive state machine as the poll marker: frame ID 0x60,
+its 6 data bytes one chunk of a request. The reply goes back in place of
+a telemetry value when the receiver polls Helm's own ID, as frame 0x32.
+The single-frame trim push of #42 (frame ID 0x50) is retired.
 
 ## CRSF: scheduled push, wiring varies per board
 

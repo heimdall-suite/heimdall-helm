@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "fake_radio_cfg.h"
 #include "fake_rtos.h"
 #include "params.h"
 
@@ -301,6 +302,32 @@ static void test_send_frame(void) {
     check("back to port A", param_set_u32(PARAM_INPUT_PORT, 0));
 }
 
+/* Radio config requests (#76): extended frames 0x7A and 0x7C, addressed
+   to Helm (0xC8) from the radio (0xEA). The chunk is what follows the
+   two addresses. */
+static void test_radio_cfg(void) {
+    start();
+    uint8_t f[64];
+    fake_cfg_queued_count = 0;
+
+    put(f, build(f, 0xC8, 0x7A, (uint8_t const[]){0xC8, 0xEA, 0x80, 0x01, 0x01, 0x07, 0x00}, 7));
+    poll_once();
+    check("0x7A: chunk queued on the CRSF link",
+          fake_cfg_queued_count == 1 && fake_cfg_queued_link == &radio_cfg_link_crsf && fake_cfg_queued_len == 5 &&
+              memcmp(fake_cfg_queued, (uint8_t const[]){0x80, 0x01, 0x01, 0x07, 0x00}, 5) == 0);
+
+    put(f, build(f, 0xC8, 0x7C, (uint8_t const[]){0xC8, 0xEA, 0x80, 0x01, 0x05, 0x08, 0x00}, 7));
+    poll_once();
+    check("0x7C: queued too", fake_cfg_queued_count == 2 && fake_cfg_queued[2] == 0x05);
+
+    put(f, build(f, 0xC8, 0x7A, (uint8_t const[]){0xC8, 0xEE, 0x80, 0x01, 0x01, 0x07, 0x00}, 7));
+    put(f, build(f, 0xC8, 0x7A, (uint8_t const[]){0xEA, 0xC8, 0x80, 0x01, 0x01, 0x07, 0x00}, 7));
+    put(f, build(f, 0xC8, 0x7A, (uint8_t const[]){0xC8, 0xEA}, 2));
+    poll_once();
+    check_eq("not from the radio, not to Helm, or no chunk: dropped", fake_cfg_queued_count, 2);
+    check_eq("diag rx's cfg_in counts the two queued", (long)rx_crsf_cfg_chunks_in(), 2);
+}
+
 static void test_timeout(void) {
     start();
     send_rc(kCenter);
@@ -333,6 +360,7 @@ int main(void) {
     test_timeout();
     test_binding();
     test_send_frame();
+    test_radio_cfg();
     printf("%s\n", failures ? "FAILED" : "passed");
     return failures ? 1 : 0;
 }

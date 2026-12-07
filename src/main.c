@@ -22,6 +22,9 @@
 #if HELM_FEATURE_PARAMS_PERSIST
 #include "params.h"
 #endif
+#if HELM_FEATURE_RADIO_CFG
+#include "radio_cfg.h"
+#endif
 #if HELM_FEATURE_TELEMETRY_SPORT && HELM_HAS_SPORT_UART
 #include "sport.h"
 #endif
@@ -184,6 +187,11 @@ int main(void) {
 
 #if HELM_FEATURE_TELEMETRY
     telemetry_start();
+#endif
+
+#if HELM_FEATURE_RADIO_CFG
+    // Settings from the radio (#76): the links below queue its requests.
+    radio_cfg_start(HELM_BOARD_NAME, HELM_FW_REV);
 #endif
 
 #if HELM_FEATURE_TELEMETRY_SPORT && HELM_HAS_SPORT_UART

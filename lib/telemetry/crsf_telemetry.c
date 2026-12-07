@@ -124,6 +124,14 @@ void crsf_telemetry_attitude_payload(float pitch_deg, float roll_deg, unsigned c
     out[5] = 0;
 }
 
+/* Radio config reply chunks sent (#76), for `diag rx`. Written by the
+   sending task only; stays 0 without it. */
+static uint32_t cfgChunksOut;
+
+uint32_t crsf_telemetry_cfg_chunks_out(void) {
+    return cfgChunksOut;
+}
+
 #if HELM_FEATURE_TELEMETRY_CRSF && HELM_HAS_CRSF_TX
 
 #include "FreeRTOS.h"
@@ -131,6 +139,9 @@ void crsf_telemetry_attitude_payload(float pitch_deg, float roll_deg, unsigned c
 #include "task_priorities.h"
 #include "rx.h"
 #include "telemetry.h"
+#if HELM_FEATURE_RADIO_CFG
+#include "radio_cfg.h"
+#endif
 
 #define CRSF_TYPE_BATTERY 0x08U
 #define CRSF_TYPE_ATTITUDE 0x1EU
@@ -188,11 +199,40 @@ static void send_attitude(void) {
     (void)rx_crsf_send_frame(CRSF_TYPE_ATTITUDE, payload, (uint8_t)sizeof(payload));
 }
 
+#if HELM_FEATURE_RADIO_CFG
+/* A reply chunk of the radio config protocol (#76), if one is waiting:
+   extended frame 0x7B, from Helm (0xC8) to the radio (0xEA). */
+#define CRSF_TYPE_RADIO_CFG_REPLY 0x7BU
+#define CRSF_ADDR_RADIO 0xEAU
+#define CRSF_ADDR_FLIGHT_CONTROLLER 0xC8U
+
+static bool send_radio_cfg_reply(void) {
+    uint8_t payload[2U + 58U];
+    uint8_t const n = radio_cfg_take_chunk(&radio_cfg_link_crsf, &payload[2]);
+    if (n == 0U) {
+        return false;
+    }
+    payload[0] = CRSF_ADDR_RADIO;
+    payload[1] = CRSF_ADDR_FLIGHT_CONTROLLER;
+    if (rx_crsf_send_frame(CRSF_TYPE_RADIO_CFG_REPLY, payload, (uint8_t)(n + 2U))) {
+        cfgChunksOut++;
+    }
+    return true;
+}
+#endif
+
 static void crsf_telemetry_task(void *arg) {
     (void)arg;
     uint8_t slot = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(CRSF_TELEMETRY_PERIOD_MS));
+#if HELM_FEATURE_RADIO_CFG
+        /* A reply takes the slot: the radio is waiting for it, and the
+           telemetry rotation picks up where it was afterwards. */
+        if (send_radio_cfg_reply()) {
+            continue;
+        }
+#endif
         switch (slot) {
         case 1:
             send_flight_mode();
@@ -209,7 +249,9 @@ static void crsf_telemetry_task(void *arg) {
 }
 
 void crsf_telemetry_start(void) {
-    xTaskCreate(crsf_telemetry_task, "crsf_tlm", configMINIMAL_STACK_SIZE, NULL, TASK_PRIO_SENSORS, NULL);
+    /* Twice the minimum: a radio config reply puts a 60-byte frame on the
+       stack (#76); with the minimum, 108 bytes were left on nexus_xr. */
+    xTaskCreate(crsf_telemetry_task, "crsf_tlm", configMINIMAL_STACK_SIZE * 2, NULL, TASK_PRIO_SENSORS, NULL);
 }
 
 #endif /* HELM_FEATURE_TELEMETRY_CRSF && HELM_HAS_CRSF_TX */

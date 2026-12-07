@@ -1,12 +1,15 @@
 # Radio config protocol
 
-Status: **core built, links not yet** ([#76](https://github.com/heimdall-suite/heimdall-helm/issues/76)).
-Set then save is in `lib/params` (#149). The protocol core is
-`lib/radio_cfg/`, PC-tested (`tests/test_radio_cfg.c`) but not run on a
-board: no link feeds it yet. The CRSF and S.Port adapters and the
-radio config task come next, with a radio on the bench. On the bench
-(2026-12-06), CRSF frames 0x7A/0x7B crossed ExpressLRS 3.6.0 in both
-directions.
+Status: **built, bench-tested on both links** ([#76](https://github.com/heimdall-suite/heimdall-helm/issues/76)).
+Set then save is in `lib/params` (#149). The protocol core, the radio
+config task and the link adapters are in `lib/radio_cfg/`,
+`lib/rx/crsf.c`, `lib/telemetry/crsf_telemetry.c` and
+`lib/telemetry/sport.c`, on matek_h743 (S.Port) and nexus_xr (CRSF)
+(`HELM_FEATURE_RADIO_CFG`). On the bench (2026-12-07), a test script
+(`tools/radio-test/hcfgtest.lua`) ran every v1 message from a GX15 over
+ExpressLRS to nexus_xr and from an X9D over S.Port to matek_h743
+([timings below](#measured)). The radio's settings screens are still to
+write.
 
 Goal: change Helm's settings from the radio, with no computer. The
 firmware speaks **one protocol**, whatever the radio and whatever the
@@ -85,13 +88,19 @@ void radio_cfg_handle_chunk(radio_link_t const *link, uint8_t const *data, uint8
 
 /* The next reply chunk for this link, or 0 when there is none. */
 uint8_t radio_cfg_take_chunk(radio_link_t const *link, uint8_t *out);
+
+/* What a link's own task calls instead of radio_cfg_handle_chunk():
+   copies the chunk into the radio config task's queue and returns. */
+bool radio_cfg_queue_chunk(radio_link_t const *link, uint8_t const *data, uint8_t len);
 ```
 
 ### Rules every link and the core follow
 
 - **The radio asks, Helm answers.** One request at a time. Helm never
   sends anything unasked. If no answer arrives, the radio retries
-  after a timeout, so a lost chunk costs one retry.
+  after a timeout, so a lost chunk costs one retry. The timeout runs
+  from the last chunk the radio heard, not from the request: a long
+  reply over S.Port takes about 2 s and is still arriving.
 - **A retry never does the work twice.** A retry resends the same
   request id and body; a new request takes the next id. Helm keeps the
   last request's id and its reply. The same id again gets that reply
@@ -150,8 +159,8 @@ uint8_t radio_cfg_take_chunk(radio_link_t const *link, uint8_t *out);
 - **This replaces the S.Port trim push** (#42, decided 2026-12-07).
   That push set and saved one trim setting per frame, with no reply,
   and no radio script ever sent it. Trimming from the radio becomes
-  `SetValue` then `Save`, on CRSF and S.Port alike, and the push's
-  frame ID 0x50 and its trim-only rule go when this is built.
+  `SetValue` then `Save`, on CRSF and S.Port alike. The push's frame
+  ID 0x50 and its trim-only rule are gone (#76).
 - **Little-endian**, as the trim push was.
 
 ## Message format
@@ -242,29 +251,54 @@ length" rather than cut short.
   extended header with addresses 0xEA to 0xC8 and back. These types are
   CRSF protocol, and they're what ExpressLRS was seen to carry. Helm's
   chunk is the payload after the two address bytes.
-- `MaxChunk`: a CRSF frame holds 64 bytes, which leaves up to 58 for
-  us. How much ExpressLRS passes in one go is still to measure; until
-  then, assume less.
-- Replies go out through the CRSF telemetry task, which owns the TX
-  line: one frame per 50 ms slot, in place of a telemetry frame.
-- Lua: `crossfireTelemetryPush` / `crossfireTelemetryPop`.
+- `MaxChunk`: 58. A CRSF frame holds 64 bytes, which leaves 58 after
+  the two addresses, and ExpressLRS 3.x passed whole 58-byte chunks on
+  the bench (GX15, 333 Hz Full, telemetry ratio 1:8). Requests are at
+  most 11 bytes.
+- `crsf.c` queues a request chunk from the RX task. Replies go out
+  through the CRSF telemetry task, which owns the TX line: one chunk
+  per 50 ms slot, in place of a telemetry frame.
+- Lua: `crossfireTelemetryPush(0x7A, {0xC8, 0xEA, chunk...})` /
+  `crossfireTelemetryPop()`, whose data starts 0xEA, 0xC8.
 
 ### S.Port
 
-- Requests from the radio ride `sportTelemetryPush` on physical ID 0x0D,
-  as the trim push (#42) did. Replies go out when the receiver
-  polls that ID. One frame has a frame ID plus 6 bytes, so `MaxChunk`
-  is 6.
+- Requests from the radio ride `sportTelemetryPush` on physical ID 0x0D
+  with frame ID 0x60, Helm's own. One frame has a frame ID plus 6
+  bytes, so `MaxChunk` is 6: in Lua, the data ID is chunk bytes 1-2 and
+  the value bytes 3-6, little-endian.
+- Replies go out when the receiver polls Helm's own ID, 0x1B, in place
+  of a telemetry value, as Betaflight answers MSP. A short last chunk is
+  padded with zeros. That ID already gets about half of all polls.
 - Replies use frame ID 0x32: EdgeTX hands `sportTelemetryPop` only
   frames with that ID (and DIY-stream data), and drops any other ID
   before Lua sees it
   ([frsky_sport.cpp](https://github.com/EdgeTX/edgetx/blob/bba5f762bf05b948d2f44b110eba100763b19b59/radio/src/telemetry/frsky_sport.cpp#L427-L433)).
-  The 6 bytes after it are Helm's own chunk, as on CRSF. Requests use a
-  frame ID of Helm's own; the trim push's 0x50 is retired.
+  The 6 bytes after it are Helm's own chunk, as on CRSF. The trim
+  push's 0x50 is retired.
 - Lua: `sportTelemetryPush` / `sportTelemetryPop`.
+- `diag sport` counts chunks in and out (`cfg_in`, `cfg_out`).
 
-Small chunks make S.Port slow (an Info reply is several polls of about
-12 ms each), but it stays usable for a settings screen.
+### Measured
+
+2026-12-07, `tools/radio-test/hcfgtest.lua`, the time from request to
+whole reply:
+
+| | GX15, ExpressLRS, nexus_xr | X9D, S.Port, matek_h743 |
+|---|---|---|
+| Info (about 35 bytes) | 40-170 ms | 950 ms |
+| ParamMeta `out0.src` (160 bytes) | 250 ms | 1.5 s |
+| GetValues, 62 values (256 bytes) | 330 ms | 2.0 s |
+| SetValue, Revert, Save | 100-140 ms | 160-830 ms |
+
+S.Port moves a 6-byte chunk about every 40 ms: slow, but usable for a
+settings screen that caches what it read. The first run on the GX15,
+right after the radio came off USB storage mode, got no Info reply in
+three tries: the radio had lost its telemetry downlink while the
+receiver still got channels (no failsafe), and only a reboot of the
+radio brought it back. Every run after that was clean. A radio script
+should check for telemetry before it asks, and say so when there is
+none, rather than retry into a dead downlink.
 
 ## Per radio
 
@@ -280,9 +314,9 @@ new firmware, or the other way round, can tell.
 
 ## Open questions
 
-1. **CRSF chunk size** through ExpressLRS (above).
-2. **Does the S.Port reply ride the push ID's polls** with every FrSky
-   receiver in use? Test with the X9D.
+None for v1. Settled on the bench (2026-12-07): CRSF chunks of 58 bytes
+pass ExpressLRS, and S.Port replies go on Helm's own poll ID (0x1B),
+not the push ID's.
 
 Decided, all under the rules above: no armed state and no firmware
 check against edits while driving, a rule for the user; one set of

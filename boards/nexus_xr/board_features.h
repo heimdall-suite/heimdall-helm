@@ -37,6 +37,7 @@
 #define HELM_FEATURE_TELEMETRY_CRSF 1 /* to the built-in receiver, #19 */
 #define HELM_FEATURE_ATTITUDE 1 /* the estimator (#49), lib/control/attitude_task.c */
 #define HELM_FEATURE_PARAMS_PERSIST 1 /* lib/params/stm32f7.c, sector 7 */
+#define HELM_FEATURE_RADIO_CFG 1 /* settings from the radio over CRSF (#76) */
 
 #define HELM_HAS_ROM_BOOTLOADER_JUMP 1 /* `dfu`; the FC button is the fallback */
 #define HELM_FEATURE_CLI 1             /* USB CDC */

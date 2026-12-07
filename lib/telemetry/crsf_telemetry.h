@@ -2,6 +2,7 @@
 #define HELM_CRSF_TELEMETRY_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 /* CRSF telemetry (#19): frames to the receiver, which ExpressLRS carries
    to the radio. Reads only the telemetry table (telemetry.h). */
@@ -10,6 +11,12 @@
    HELM_HAS_CRSF_TX). Sends nothing unless CRSF is the receiver this
    boot. */
 void crsf_telemetry_start(void);
+
+/* Radio config reply chunks (#76) sent as frame 0x7B. Requests in
+   (rx_crsf_cfg_chunks_in()) growing but not this: the radio config task
+   isn't answering; both growing but the radio hears nothing: the
+   downlink. */
+uint32_t crsf_telemetry_cfg_chunks_out(void);
 
 /* Pitch mode and target as the flight mode text: "OFF 45%", "LIMIT 7.0",
    "ACTIVE 7.0". The values are TELEM_FIELD_PITCH_MODE and _TARGET.

@@ -36,6 +36,7 @@
 #define HELM_FEATURE_TELEMETRY_CRSF 1 /* wanted; needs HELM_HAS_CRSF_TX */
 #define HELM_FEATURE_ATTITUDE 1 /* the estimator (#49), lib/control/attitude_task.c */
 #define HELM_FEATURE_PARAMS_PERSIST 1
+#define HELM_FEATURE_RADIO_CFG 1 /* settings from the radio over S.Port (#76) */
 
 /* `dfu` jumps into the chip's USB DFU ROM bootloader
    (lib/bootloader/stm32h7.c). */
