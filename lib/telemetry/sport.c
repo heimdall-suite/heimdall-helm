@@ -243,7 +243,8 @@ static uint32_t sportPushRejectedCount;
 /* Applies a valid "set one setting" push. Only output trim (#39): a stray
    or malicious push must never change the receiver protocol or the servo
    rate mid-race. No reply to the radio yet; the servo moving is the
-   confirmation. */
+   confirmation. Sets RAM only since #149, like every writer: nothing on
+   the radio can save yet. The radio protocol (#76) retires this push. */
 static void sport_apply_push(uint16_t valueId, uint32_t data) {
     if (!param_id_is_output_field((ParamId)valueId)) {
         sportPushRejectedCount++;

@@ -33,7 +33,7 @@ typedef enum {
     IMU_CALIBRATE_TILTED, /* more than 30 deg from upright */
     IMU_CALIBRATE_NO_DATA,
     IMU_CALIBRATE_BAD_READING, /* a bias or gravity no working chip has */
-    IMU_CALIBRATE_NOT_SAVED,
+    IMU_CALIBRATE_NOT_SAVED, /* measured, but a save was running: nothing set (#149) */
 } ImuCalibrateResult;
 
 /* Measures gyro bias and level together, saves and applies them. Blocks

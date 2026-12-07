@@ -158,6 +158,9 @@ static void cmd_param(const char *args) {
         for (uint16_t i = 0; i < PARAM_COUNT; i++) {
             param_print_value((ParamId)i);
         }
+        if (param_unsaved()) {
+            shell_print("(unsaved changes: param save keeps them, param revert drops them)\r\n");
+        }
         return;
     }
 
@@ -196,13 +199,37 @@ static void cmd_param(const char *args) {
             return;
         }
         param_print_value((ParamId)id);
-        if (g_paramDefs[id].flags & PARAM_FLAG_REBOOT) {
-            shell_print("(takes effect after reboot)\r\n");
-        }
+        shell_print((g_paramDefs[id].flags & PARAM_FLAG_REBOOT) ? "(not saved yet: param save, then reboot)\r\n"
+                                                                : "(live now, not saved yet: param save)\r\n");
         return;
     }
 
-    shell_print("usage: param list | param show <name> | param set <name> <value>\r\n");
+    /* Set then save (#149): every pending change, whoever made it. */
+    if (verb != NULL && strcmp(verb, "save") == 0 && name == NULL) {
+        ParamResult const result = param_save();
+        shell_print(result == PARAM_OK ? "saved" : "FAILED -- ");
+        if (result != PARAM_OK) {
+            shell_print(param_result_text(result));
+        }
+        shell_print("\r\n");
+        return;
+    }
+    if (verb != NULL && strcmp(verb, "revert") == 0 && name == NULL) {
+        ParamResult const result = param_revert();
+        shell_print(result == PARAM_OK ? "reverted to the saved values" : "FAILED -- ");
+        if (result != PARAM_OK) {
+            shell_print(param_result_text(result));
+        }
+        shell_print("\r\n");
+        return;
+    }
+    if (verb != NULL && strcmp(verb, "status") == 0 && name == NULL) {
+        shell_print(param_unsaved() ? "unsaved changes: param save keeps them, param revert drops them\r\n"
+                                    : "no unsaved changes\r\n");
+        return;
+    }
+
+    shell_print("usage: param list | show <name> | set <name> <value> | save | revert | status\r\n");
 }
 
 /* ---- `cfg`: the interface for clients (#69) ----
@@ -210,8 +237,10 @@ static void cmd_param(const char *args) {
    .docs/cli.md; bump CFG_PROTO_VERSION on any change a client must know
    about. Clients skip lines not starting with '{' (the shell echoes
    input). Every string printed is a fixed name without characters JSON
-   would escape. */
-#define CFG_PROTO_VERSION 1
+   would escape.
+   2 (#149): `cfg set` no longer saves; `cfg save`/`cfg revert`, and
+   "unsaved" in info, set, save, revert and calibrate. */
+#define CFG_PROTO_VERSION 2
 
 static void json_kv_str(char const *key, char const *value) {
     shell_print(",\"");
@@ -226,6 +255,11 @@ static void json_kv_raw(char const *key, char const *num) {
     shell_print(key);
     shell_print("\":");
     shell_print(num);
+}
+
+/* "unsaved": param_unsaved() (#149). */
+static void json_kv_unsaved(void) {
+    json_kv_raw("unsaved", param_unsaved() ? "true" : "false");
 }
 
 static void json_kv_u32(char const *key, uint32_t value) {
@@ -348,6 +382,7 @@ static void cfg_info(void) {
        button only for these. */
     shell_print(",\"actions\":[\"imu.calibrate\"]");
 #endif
+    json_kv_unsaved();
     shell_print("}\r\n");
 }
 
@@ -404,9 +439,23 @@ static void cfg_imu_calibrate(void) {
     if (result != IMU_CALIBRATE_OK) {
         json_kv_str("code", imu_calibrate_code(result));
     }
+    json_kv_unsaved(); /* the new imu.* values are set, not saved (#149) */
     shell_print("}\r\n");
 }
 #endif
+
+/* `cfg save` / `cfg revert` (#149): {"t":"save"|"revert", status, code
+   when not ok, unsaved}. A save blocks about a second on matek_h743, so
+   the keepalive restarts afterwards, as for calibrate. */
+static void cfg_save_or_revert(char const *type, ParamResult result) {
+    cfg_live_touch();
+    shell_print("{\"t\":\"");
+    shell_print(type);
+    shell_print("\"");
+    json_kv_result(result);
+    json_kv_unsaved();
+    shell_print("}\r\n");
+}
 
 static void cmd_cfg(const char *args) {
     cfg_live_touch(); /* any cfg command keeps a client's stream alive (#71) */
@@ -421,6 +470,14 @@ static void cmd_cfg(const char *args) {
 #endif
     if (strcmp(args, "info") == 0) {
         cfg_info();
+        return;
+    }
+    if (strcmp(args, "save") == 0) {
+        cfg_save_or_revert("save", param_save());
+        return;
+    }
+    if (strcmp(args, "revert") == 0) {
+        cfg_save_or_revert("revert", param_revert());
         return;
     }
     if (strcmp(args, "params") == 0) {
@@ -459,8 +516,9 @@ static void cmd_cfg(const char *args) {
         }
         uint32_t value = 0;
         param_get_u32((ParamId)id, &value);
-        /* The value now stored: the old one after a failure. */
+        /* The value now set: the old one after a failure. */
         json_kv_param_value("value", (ParamId)id, value);
+        json_kv_unsaved();
         shell_print("}\r\n");
         return;
     }
@@ -469,10 +527,17 @@ static void cmd_cfg(const char *args) {
 }
 #endif
 
-/* `reboot` (#69). Every write is already in flash when `param
-   set`/`cfg set` answers, so there's nothing to save. */
+/* `reboot` (#69). Refused while there are unsaved changes (#149): a
+   reboot would drop them, and the reboot-only setting just set is
+   likely one of them. Save or revert first. */
 static void cmd_reboot(const char *args) {
     (void)args;
+#if HELM_FEATURE_PARAMS_PERSIST
+    if (param_unsaved()) {
+        shell_print("unsaved changes: param save keeps them, param revert drops them; then reboot\r\n");
+        return;
+    }
+#endif
     shell_print("rebooting...\r\n");
     vTaskDelay(pdMS_TO_TICKS(100));
     NVIC_SystemReset();
