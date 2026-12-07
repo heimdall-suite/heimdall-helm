@@ -245,6 +245,10 @@ local function poll()
   end
   local c = pop_chunk()
   while c ~= nil do
+    -- The timeout runs from the last chunk heard, not from the request:
+    -- a long reply over S.Port takes longer than TIMEOUT, and is still
+    -- arriving.
+    cur.sentAt = getTime()
     local m = take_reply(c)
     if m ~= nil then
       if m[2] == bit32.bor(cur.type, 0x80) and m[3] == reqId then
