@@ -28,6 +28,7 @@
 #define HELM_FEATURE_TELEMETRY_SPORT 1
 #define HELM_FEATURE_TELEMETRY_CRSF 1
 #define HELM_FEATURE_ATTITUDE 0
+#define HELM_FEATURE_RADIO_CFG 1 /* the links queue chunks: tests/stubs/fake_radio_cfg.c */
 
 #define HELM_RX_DEFAULT_PROTOCOL_SBUS 1
 #define HELM_RX_DEFAULT_PROTOCOL_CRSF 0

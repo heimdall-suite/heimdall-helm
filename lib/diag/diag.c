@@ -278,18 +278,17 @@ static void diag_telemetry(void) {
 }
 
 #if HELM_HAS_SPORT_UART
-/* `sport`: polls seen, polls for Helm, pushes applied and rejected.
+/* `sport`: polls seen, polls for Helm, radio config chunks in and out.
    Tells "receiver not polling" from "polling, but never Helm's ID" from
-   working (#18). */
+   working (#18), and whether radio config requests arrive (#76). */
 static void diag_sport(void) {
-    uint32_t markers, matches, pushApplied, pushRejected;
+    uint32_t markers, matches, cfgIn, cfgOut;
     sport_get_counters(&markers, &matches);
-    sport_get_push_counters(&pushApplied, &pushRejected);
+    sport_get_cfg_counters(&cfgIn, &cfgOut);
 
     char line[112];
-    snprintf(line, sizeof(line), "sport: poll_markers=%lu poll_matches=%lu push_applied=%lu push_rejected=%lu\r\n",
-             (unsigned long)markers, (unsigned long)matches, (unsigned long)pushApplied,
-             (unsigned long)pushRejected);
+    snprintf(line, sizeof(line), "sport: poll_markers=%lu poll_matches=%lu cfg_in=%lu cfg_out=%lu\r\n",
+             (unsigned long)markers, (unsigned long)matches, (unsigned long)cfgIn, (unsigned long)cfgOut);
     shell_print(line);
 }
 #endif

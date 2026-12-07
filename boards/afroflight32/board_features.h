@@ -28,6 +28,7 @@
 /* Not yet: RAM, and the IMU axes here are a guess until #85. */
 #define HELM_FEATURE_ATTITUDE 0
 #define HELM_FEATURE_PARAMS_PERSIST 1  /* lib/params/stm32f1.c, a 1 KB flash page (#32) */
+#define HELM_FEATURE_RADIO_CFG 0       /* no receiver link yet (#29), and RAM */
 
 /* CLI over USART1, which the board's onboard USB-serial converter is
    wired to: not native USB (#12, #13). */

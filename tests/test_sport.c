@@ -1,8 +1,8 @@
 /* PC tests for lib/telemetry/sport.c (#107): data frames (stuffing and
-   checksum), value encodings, poll detection, trim pushes from the radio,
-   and the task answering polls in turn. The expected bytes are worked out
-   by hand, not by the same code. sport.c is included whole, with the real
-   settings store over a RAM flash. */
+   checksum), value encodings, poll detection, radio config chunks both
+   ways (#76), and the task answering polls in turn. The expected bytes are
+   worked out by hand, not by the same code. sport.c is included whole,
+   with the real settings store over a RAM flash. */
 #include "sport.c"
 
 #include <math.h>
@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "fake_radio_cfg.h"
 #include "fake_rtos.h"
 
 static int failures;
@@ -176,46 +177,38 @@ static void test_polls(void) {
     check_eq("polls for Helm counted", matches - matches0, 1);
 }
 
-static void test_pushes(void) {
-    uint32_t applied0, rejected0, applied, rejected;
+/* Radio config requests (#76): a push on 0x0D with frame ID 0x60, its 6
+   data bytes the chunk. */
+static void test_cfg_requests(void) {
+    uint32_t in0, out0, in, out;
+    sport_get_cfg_counters(&in0, &out0);
+
+    /* 60 | 80 01 01 07 00 00: first chunk, Info, request id 7. Sum
+       0x60+0x80+0x01+0x01+0x07 = 0xE9, checksum 0x16. */
+    fake_cfg_queued_count = 0;
+    feed((uint8_t const[]){0x7E, 0x0D, 0x60, 0x80, 0x01, 0x01, 0x07, 0x00, 0x00, 0x16}, 10);
+    sport_get_cfg_counters(&in, &out);
+    check("request push: queued as one 6-byte chunk on the S.Port link",
+          fake_cfg_queued_count == 1 && fake_cfg_queued_link == &radio_cfg_link_sport && fake_cfg_queued_len == 6 &&
+              memcmp(fake_cfg_queued, (uint8_t const[]){0x80, 0x01, 0x01, 0x07, 0x00, 0x00}, 6) == 0 &&
+              in == in0 + 1);
+
+    /* Wrong checksum: dropped. */
+    feed((uint8_t const[]){0x7E, 0x0D, 0x60, 0x80, 0x01, 0x01, 0x07, 0x00, 0x00, 0x17}, 10);
+    check_eq("bad checksum: not queued", fake_cfg_queued_count, 1);
+
+    /* The retired trim push (0x50, #42), valid checksum: ignored, and
+       out1.center keeps its default. Sum 0xAA, checksum 0x55. */
     uint32_t v = 0;
-    ParamId const center1 = param_output_slot_id(1, PARAM_OUTPUT_FIELD_CENTER);
-    /* The hand-built frames below carry this id. */
-    check_eq("out1.center is setting 20", center1, 20);
-
-    /* 50 | 14 00 | 40 06 00 00: out1.center = 1600. Sum 0xAA, checksum 0x55. */
-    sport_get_push_counters(&applied0, &rejected0);
     feed((uint8_t const[]){0x7E, 0x0D, 0x50, 0x14, 0x00, 0x40, 0x06, 0x00, 0x00, 0x55}, 10);
-    sport_get_push_counters(&applied, &rejected);
-    param_get_u32(center1, &v);
-    check("push out1.center = 1600: applied", applied == applied0 + 1 && v == 1600U);
+    param_get_u32(param_output_slot_id(1, PARAM_OUTPUT_FIELD_CENTER), &v);
+    check("old trim push 0x50: ignored", fake_cfg_queued_count == 1 && v == 1500U);
 
-    /* Wrong checksum: nothing happens. */
-    feed((uint8_t const[]){0x7E, 0x0D, 0x50, 0x14, 0x00, 0x44, 0x06, 0x00, 0x00, 0x55}, 10);
-    sport_get_push_counters(&applied, &rejected);
-    param_get_u32(center1, &v);
-    check("bad checksum: ignored", applied == applied0 + 1 && rejected == rejected0 && v == 1600U);
-
-    /* 1662 = 0x067E: the 7E is stuffed as 7D 5E. Sum 0x50+0x14+0x7E+0x06 = 0xE8,
-       checksum 0x17. */
-    feed((uint8_t const[]){0x7E, 0x0D, 0x50, 0x14, 0x00, 0x7D, 0x5E, 0x06, 0x00, 0x00, 0x17}, 11);
-    param_get_u32(center1, &v);
-    check_eq("stuffed push: out1.center = 1662", v, 1662);
-
-    /* servo_rate (2) is not trim: refused (#42). Value 1 (250 Hz) would
-       pass param_set_output()'s own checks, so only the trim-only guard
-       stops it. Sum 0x50+0x02+0x01 = 0x53, checksum 0xAC. */
-    feed((uint8_t const[]){0x7E, 0x0D, 0x50, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0xAC}, 10);
-    sport_get_push_counters(&applied, &rejected);
-    param_get_u32(PARAM_SERVO_RATE, &v);
-    check("push to servo_rate: rejected, unchanged", rejected == rejected0 + 1 && v == 0U);
-
-    /* center 2100 is above max 2000: the same check as the CLI (#65).
-       0x0834: sum 0x50+0x14+0x34+0x08 = 0xA0, checksum 0x5F. */
-    feed((uint8_t const[]){0x7E, 0x0D, 0x50, 0x14, 0x00, 0x34, 0x08, 0x00, 0x00, 0x5F}, 10);
-    sport_get_push_counters(&applied, &rejected);
-    param_get_u32(center1, &v);
-    check("center above max: rejected, unchanged", rejected == rejected0 + 2 && v == 1662U);
+    /* A 7E in the chunk arrives stuffed as 7D 5E. Sum 0x60+0x80+0x01+0x04
+       +0x7E+0x06 = 0x169, folded 0x6A, checksum 0x95. */
+    feed((uint8_t const[]){0x7E, 0x0D, 0x60, 0x80, 0x01, 0x04, 0x7D, 0x5E, 0x06, 0x00, 0x95}, 11);
+    check("stuffed request: unstuffed in the queue",
+          fake_cfg_queued_count == 2 && memcmp(fake_cfg_queued, (uint8_t const[]){0x80, 0x01, 0x04, 0x7E, 0x06, 0x00}, 6) == 0);
 
     /* A poll right after a push is still seen. */
     check("poll after a push", !sport_receive_byte(0x7E) && sport_receive_byte(0x1B));
@@ -266,6 +259,33 @@ static void test_task(void) {
     receive((uint8_t const[]){0x7E, 0x22, 0x7E, 0x1B, 0x7E, 0x1B}, 6);
     fake_run_task(task, 1);
     check_eq("two polls for Helm among others: two answers", writes, 2);
+
+    /* A radio config reply chunk takes the next poll in place of a value:
+       32 | 80 01 81 07 05 00. Sum 0x32+0x80+0x01+0x81+0x07+0x05 = 0x140,
+       folded 0x41, checksum 0xBE. */
+    uint32_t in0, out0, in, out;
+    sport_get_cfg_counters(&in0, &out0);
+    fake_cfg_stage_reply(&radio_cfg_link_sport, (uint8_t const[]){0x80, 0x01, 0x81, 0x07, 0x05, 0x00}, 6);
+    receive(poll, 2);
+    fake_run_task(task, 1);
+    sport_get_cfg_counters(&in, &out);
+    check_bytes("reply chunk: frame 0x32 instead of a value", txBytes, (uint8_t)txLen,
+                (uint8_t const[]){0x32, 0x80, 0x01, 0x81, 0x07, 0x05, 0x00, 0xBE}, 8);
+    check_eq("reply chunk counted", out - out0, 1);
+
+    /* A short last chunk is padded to 6 bytes. Sum 0x32+0x41+0xAA+0xBB =
+       0x1D8, folded 0xD9, checksum 0x26. */
+    fake_cfg_stage_reply(&radio_cfg_link_sport, (uint8_t const[]){0x41, 0xAA, 0xBB}, 3);
+    receive(poll, 2);
+    fake_run_task(task, 1);
+    check_bytes("short chunk: padded with zeros", txBytes, (uint8_t)txLen,
+                (uint8_t const[]){0x32, 0x41, 0xAA, 0xBB, 0x00, 0x00, 0x00, 0x26}, 8);
+
+    /* A reply for the CRSF link isn't S.Port's to send. */
+    fake_cfg_stage_reply(&radio_cfg_link_crsf, (uint8_t const[]){0x80, 0x01}, 2);
+    receive(poll, 2);
+    fake_run_task(task, 1);
+    check("another link's reply: telemetry as usual", writes == 1 && txBytes[0] == 0x10);
 }
 
 int main(void) {
@@ -273,7 +293,7 @@ int main(void) {
     test_frames();
     test_encoding();
     test_polls();
-    test_pushes();
+    test_cfg_requests();
     test_task();
     printf("%s\n", failures ? "FAILED" : "passed");
     return failures ? 1 : 0;

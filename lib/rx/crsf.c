@@ -16,6 +16,13 @@
 #endif
 #endif
 
+/* Radio config requests (#76) only where Helm can answer them: a
+   receiver it sends CRSF to. */
+#define CRSF_RADIO_CFG (HELM_HAS_CRSF_UART && HELM_HAS_CRSF_TX && HELM_FEATURE_TELEMETRY_CRSF && HELM_FEATURE_RADIO_CFG)
+#if CRSF_RADIO_CFG
+#include "radio_cfg.h"
+#endif
+
 /* CRSF driver (#9): the protocol an ExpressLRS or Crossfire receiver
    speaks to the flight controller, 420000 baud 8N1, not inverted.
    board.c owns the UART and hands over bytes (board_crsf_uart_*()) from
@@ -48,6 +55,12 @@
 #define CRSF_TYPE_RC_CHANNELS_PACKED 0x16U
 #define CRSF_RC_PAYLOAD_LEN 22U /* 16 channels of 11 bits */
 #define CRSF_LINK_PAYLOAD_LEN 10U
+
+/* Extended frames from the radio's Lua (crossfireTelemetryPush): payload
+   starts with destination and origin. 0x7A request, 0x7C write: the
+   radio config protocol takes both (.docs/architecture/radio-config.md). */
+#define CRSF_TYPE_RADIO_CFG_REQUEST 0x7AU
+#define CRSF_TYPE_RADIO_CFG_WRITE 0x7CU
 
 /* ELRS sends channels at its packet rate, 25 to 1000 Hz depending on the
    mode, so 100 ms is at least two missed frames at the slowest. */
@@ -120,6 +133,14 @@ static void handle_frame(uint8_t const *f) {
             latest.status = RX_STATUS_FAILSAFE;
         }
     }
+#if CRSF_RADIO_CFG
+    else if ((type == CRSF_TYPE_RADIO_CFG_REQUEST || type == CRSF_TYPE_RADIO_CFG_WRITE) && payloadLen > 2U &&
+             payload[0] == CRSF_ADDR_FLIGHT_CONTROLLER && payload[1] == CRSF_ADDR_RADIO) {
+        /* Queued for the radio config task; a full queue drops it and the
+           radio retries. */
+        (void)radio_cfg_queue_chunk(&radio_cfg_link_crsf, &payload[2], (uint8_t)(payloadLen - 2U));
+    }
+#endif
     /* Other types (telemetry from other devices, commands) aren't for us. */
 }
 

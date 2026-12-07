@@ -62,4 +62,25 @@ void radio_cfg_handle_chunk(radio_link_t const *link, uint8_t const *data, uint8
    this link. Safe from another task than radio_cfg_handle_chunk(). */
 uint8_t radio_cfg_take_chunk(radio_link_t const *link, uint8_t *out);
 
+/* ---- The radio config task (radio_cfg_task.c): firmware only ---- */
+
+/* The links, one instance each. A link's adapter passes its own. */
+extern radio_link_t const radio_cfg_link_crsf;  /* 58: a CRSF frame less the two addresses */
+extern radio_link_t const radio_cfg_link_sport; /* 6: one S.Port frame's data */
+
+/* The longest chunk the task's queue keeps. A request is at most 10
+   bytes; a longer chunk is cut here, and the core answers "bad length"
+   from the header in its first bytes. */
+#define RADIO_CFG_QUEUE_CHUNK_MAX 16U
+
+/* Starts the task that runs the core. Board name and firmware version
+   for Info. Before the links start. */
+void radio_cfg_start(char const *boardName, char const *fwVersion);
+
+/* What a link adapter calls for every chunk it receives, from its own
+   task: copies it into the queue and returns at once. False when the
+   queue is full or the task isn't running: the chunk is dropped and the
+   radio retries. */
+bool radio_cfg_queue_chunk(radio_link_t const *link, uint8_t const *data, uint8_t len);
+
 #endif /* HELM_RADIO_CFG_H */
