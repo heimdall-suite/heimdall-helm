@@ -71,7 +71,7 @@
 ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_NUM("test_counter", 0U, 0U, UINT32_MAX, PARAM_UNIT_NONE, PARAM_FLAG_HIDDEN),
     P_ENUM("input_mode", HELM_RX_DEFAULT_PROTOCOL_CRSF ? 1U : 0U, CHOICES_INPUT_PROTOCOL,
-           PARAM_FLAG_REBOOT | PARAM_FLAG_HIDDEN), /* vestigial since #55, see params.h */
+           PARAM_FLAG_REBOOT | PARAM_FLAG_HIDDEN | PARAM_FLAG_NO_RADIO), /* vestigial since #55, see params.h */
     /* 50 Hz on every board: it works with any servo. */
     P_ENUM("servo_rate", 0U, "0=50 Hz,1=250 Hz,3=333 Hz", PARAM_FLAG_REBOOT),
 
@@ -87,13 +87,14 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     /* Receiver and telemetry ports (#55) default to where they're wired, so a
        fresh board claims the right ports. SBUS and CRSF bind input.port
        unless input.source is none, S.Port telemetry.port likewise (#9,
-       #103); the board says which ports each protocol can use. */
-    P_PORT("input.port", HELM_INPUT_DEFAULT_PORT, PARAM_FLAG_REBOOT),
-    P_ENUM("input.protocol", HELM_RX_DEFAULT_PROTOCOL_CRSF ? 1U : 0U, CHOICES_INPUT_PROTOCOL, PARAM_FLAG_REBOOT), /* successor of input_mode (#55) */
-    P_ENUM("input.source", HELM_INPUT_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
-    P_PORT("telemetry.port", HELM_TELEMETRY_DEFAULT_PORT, PARAM_FLAG_REBOOT),
-    P_ENUM("telemetry.protocol", 0U, "0=S.Port", PARAM_FLAG_REBOOT),
-    P_ENUM("telemetry.source", HELM_TELEMETRY_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT),
+       #103); the board says which ports each protocol can use. The radio's
+       own link rides these, so the radio can't change them (#76). */
+    P_PORT("input.port", HELM_INPUT_DEFAULT_PORT, PARAM_FLAG_REBOOT | PARAM_FLAG_NO_RADIO),
+    P_ENUM("input.protocol", HELM_RX_DEFAULT_PROTOCOL_CRSF ? 1U : 0U, CHOICES_INPUT_PROTOCOL, PARAM_FLAG_REBOOT | PARAM_FLAG_NO_RADIO), /* successor of input_mode (#55) */
+    P_ENUM("input.source", HELM_INPUT_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT | PARAM_FLAG_NO_RADIO),
+    P_PORT("telemetry.port", HELM_TELEMETRY_DEFAULT_PORT, PARAM_FLAG_REBOOT | PARAM_FLAG_NO_RADIO),
+    P_ENUM("telemetry.protocol", 0U, "0=S.Port", PARAM_FLAG_REBOOT | PARAM_FLAG_NO_RADIO),
+    P_ENUM("telemetry.source", HELM_TELEMETRY_DEFAULT_SOURCE, CHOICES_SOURCE, PARAM_FLAG_REBOOT | PARAM_FLAG_NO_RADIO),
 
     /* Trim per output (#39), for HELM_PARAMS_MAX_OUTPUT_SLOTS on every board.
        N is output.c's 0-based slot index, not the silkscreen label. */
@@ -479,6 +480,10 @@ int16_t param_find_by_name(char const *name) {
         }
     }
     return -1;
+}
+
+ParamPortTransport param_port_transport(ParamId id) {
+    return id == PARAM_MAG_PORT ? PARAM_PORT_TRANSPORT_I2C : PARAM_PORT_TRANSPORT_UART;
 }
 
 bool param_id_is_port_field(ParamId id) {

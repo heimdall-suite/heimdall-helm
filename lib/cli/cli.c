@@ -87,12 +87,6 @@ static void param_print_value(ParamId id) {
     shell_print(line);
 }
 
-/* Which transport a .port needs: mag is I2C (matek_h743's port H,
-   afroflight32's port B), the rest are UARTs. */
-static ParamPortTransport param_port_field_transport(ParamId id) {
-    return id == PARAM_MAG_PORT ? PARAM_PORT_TRANSPORT_I2C : PARAM_PORT_TRANSPORT_UART;
-}
-
 /* A .port value: one letter (any case) or "none". False for anything
    else. */
 static bool param_parse_port_value(char const *str, uint32_t *outValue) {
@@ -117,7 +111,7 @@ static ParamResult param_apply(ParamId id, char const *valueStr) {
             return PARAM_ERR_FORMAT;
         }
         /* param_set_port() owns the existence + collision checks (#54). */
-        return param_set_port(id, (uint8_t)portValue, param_port_field_transport(id));
+        return param_set_port(id, (uint8_t)portValue, param_port_transport(id));
     }
 
     /* Strict parse -- strtoul alone silently turned "abc" into 0. */
@@ -326,7 +320,7 @@ static void cfg_print_param(ParamId id) {
     } else if (def->kind == PARAM_KIND_ENUM) {
         json_kv_choices(def->choices);
     } else if (def->kind == PARAM_KIND_PORT) {
-        json_kv_str("transport", param_port_field_transport(id) == PARAM_PORT_TRANSPORT_I2C ? "i2c" : "uart");
+        json_kv_str("transport", param_port_transport(id) == PARAM_PORT_TRANSPORT_I2C ? "i2c" : "uart");
     }
     if (def->unit != PARAM_UNIT_NONE) {
         json_kv_str("unit", kUnitNames[def->unit]);
