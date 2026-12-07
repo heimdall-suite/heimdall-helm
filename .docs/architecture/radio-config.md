@@ -105,8 +105,8 @@ void radio_cfg_on_chunk(radio_link_t const *link, uint8_t const *data, uint8_t l
   `Revert` reads the saved values back from flash, and live settings
   snap back at once. A reboot without `Save` loses the changes too.
 - **One set of pending changes for the whole board, from every
-  writer** (decided 2026-12-06). The radio, `cfg set`, the CLI's `set`
-  and the trim push all set in RAM; none of them saves by itself. A
+  writer** (decided 2026-12-06). The radio, `cfg set` and the CLI's
+  `set` all set in RAM; none of them saves by itself. A
   save from any of them (the radio's `Save`, `cfg save`, the CLI's
   `save`) saves all pending changes, and a revert from any of them
   drops them all. Like one `DbContext` for the board. This replaces
@@ -127,7 +127,24 @@ void radio_cfg_on_chunk(radio_link_t const *link, uint8_t const *data, uint8_t l
   CRSF chunk arrives in the RX task, which drives the servo chain. A
   save takes about a second on matek_h743 and stalls everything on
   afroflight32 (single flash bank), so it must never run in that task.
-- **Little-endian**, like the S.Port trim push today.
+- **The radio may change every setting except those that can cut it
+  off** (decided 2026-12-07). A setting that the radio's own link
+  depends on carries a "not from the radio" flag in `lib/params`:
+  `input.source`, `input.port`, `input.protocol`, and the telemetry
+  port settings S.Port replies travel on. Set wrongly from the radio,
+  they'd lose the link needed to fix them; the CLI and the configurator
+  can still change them. `SetValue` on one is refused. `ParamMeta`
+  carries the flag, so a script shows the setting read-only. A deny
+  flag rather than an allow flag: a new setting is writable from the
+  radio unless it joins this short list. A stray message isn't the
+  worry: the chunk header, protocol version and request id keep
+  garbage out.
+- **This replaces the S.Port trim push** (#42, decided 2026-12-07).
+  That push set and saved one trim setting per frame, with no reply,
+  and no radio script ever sent it. Trimming from the radio becomes
+  `SetValue` then `Save`, on CRSF and S.Port alike, and the push's
+  frame ID 0x50 and its trim-only rule go when this is built.
+- **Little-endian**, as the trim push was.
 
 ## Message format
 
@@ -194,11 +211,10 @@ length" rather than cut short.
 ### S.Port
 
 - Requests from the radio ride `sportTelemetryPush` on physical ID 0x0D,
-  as the trim push (#42) does today. Replies go out when the receiver
+  as the trim push (#42) did. Replies go out when the receiver
   polls that ID. One frame has a frame ID plus 6 bytes, so `MaxChunk`
   is 6.
-- A Helm frame ID, separate from the trim push's 0x50, so both work
-  side by side until the radio scripts move over.
+- A frame ID of Helm's own; the trim push's 0x50 is retired.
 - Lua: `sportTelemetryPush` / `sportTelemetryPop`.
 
 Small chunks make S.Port slow (an Info reply is several polls of about
@@ -218,20 +234,14 @@ new firmware, or the other way round, can tell.
 
 ## Open questions
 
-1. **Which settings the radio may change.** All of them, as the CLI
-   can? Or a flag per setting (`radio-writable`), so a stray message
-   can't change the receiver protocol? The current trim-only rule is
-   the narrow end.
-2. **The trim push's save.** Under set-then-save the trim push only
-   changes RAM. Its script either sends a save of its own (a second
-   frame ID) or moves to this protocol.
-3. **CRSF chunk size** through ExpressLRS (above).
-4. **Does the S.Port reply ride the push ID's polls** with every FrSky
+1. **CRSF chunk size** through ExpressLRS (above).
+2. **Does the S.Port reply ride the push ID's polls** with every FrSky
    receiver in use? Test with the X9D.
 
-Decided (2026-12-06): no armed state and no firmware check against
-edits while driving, a rule for the user; and one set of pending
-changes for every writer, set then save (both under the rules above).
-Two copies of the record (about 0.5 KB more RAM, too much for
-afroflight32) and documenting save-on-set as it is were the options
-not taken.
+Decided, all under the rules above: no armed state and no firmware
+check against edits while driving, a rule for the user; one set of
+pending changes for every writer, set then save (2026-12-06); every
+setting writable from the radio except those that can cut it off, and
+the trim push retired (2026-12-07). Options not taken: two copies of
+the record (about 0.5 KB more RAM, too much for afroflight32), and
+keeping save-on-set as it is.
