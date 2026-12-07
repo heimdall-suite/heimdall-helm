@@ -106,7 +106,8 @@ static void test_load(void) {
     params_init();
     check("erased flash: every setting at its default", all_defaults());
 
-    check("a set is saved", param_set_u32(PARAM_SERVO_RATE, 3U) && flashWrites == 1);
+    check("a set and a save write flash once",
+          param_set_u32(PARAM_SERVO_RATE, 3U) && param_save() == PARAM_OK && flashWrites == 1);
     params_init();
     check("after a restart the value is still there", get(PARAM_SERVO_RATE) == 3U);
     check("the record is as long as PARAM_COUNT says",
@@ -117,6 +118,7 @@ static void test_load(void) {
     check("one flipped bit: CRC fails, every setting at its default", all_defaults());
 
     param_set_u32(PARAM_SERVO_RATE, 3U);
+    param_save();
     flash[0] = 0x00U;
     params_init();
     check("wrong magic: defaults", all_defaults());
@@ -166,15 +168,62 @@ static void test_migration(void) {
 static void test_failed_write(void) {
     erase();
     params_init();
+    param_set_u32(PARAM_SERVO_RATE, 3U);
     flashFails = true;
-    check("a failed flash write returns false", !param_set_u32(PARAM_SERVO_RATE, 3U));
-    check("... and RAM keeps the old value", get(PARAM_SERVO_RATE) == 0U);
-    check("checked set reports FLASH_WRITE", param_set_checked(PARAM_SERVO_RATE, 3U) == PARAM_ERR_FLASH_WRITE);
+    check("a failed save reports FLASH_WRITE", param_save() == PARAM_ERR_FLASH_WRITE);
+    check("... RAM keeps the change", get(PARAM_SERVO_RATE) == 3U);
+    check("... still unsaved", param_unsaved());
     flashFails = false;
+    check("the next save writes it", param_save() == PARAM_OK && !param_unsaved() && flashWrites == 1);
     check("range write: more than 8 refused", !param_set_range(PARAM_IMU_GYRO_X, (uint32_t[9]){0}, 9U));
     check("range write: past the end refused",
           !param_set_range((ParamId)(PARAM_COUNT - 1), (uint32_t[2]){0}, 2U));
     check("unknown id refused", !param_set_u32(PARAM_COUNT, 1U) && get(PARAM_COUNT) == 0xDEADBEEFU);
+}
+
+/* ---- Set then save (#149) ---- */
+
+static void test_set_then_save(void) {
+    erase();
+    params_init();
+    check("after start: nothing unsaved", !param_unsaved());
+
+    check("a set changes RAM at once", param_set_u32(PARAM_SERVO_RATE, 3U) && get(PARAM_SERVO_RATE) == 3U);
+    check("... writes no flash", flashWrites == 0);
+    check("... and is unsaved", param_unsaved());
+    params_init();
+    check("a restart without a save drops it", get(PARAM_SERVO_RATE) == 0U && !param_unsaved());
+
+    check("setting the value it already has: nothing unsaved",
+          param_set_u32(PARAM_SERVO_RATE, 0U) && !param_unsaved());
+    check("save with nothing unsaved: OK, no flash write", param_save() == PARAM_OK && flashWrites == 0);
+
+    param_set_u32(PARAM_SERVO_RATE, 3U);
+    param_save();
+    check("a save clears unsaved", !param_unsaved() && flashWrites == 1);
+
+    param_set_u32(PARAM_SERVO_RATE, 4U);
+    param_set_u32(PARAM_IMU_GYRO_X, (uint32_t)-5);
+    check("revert drops every pending change",
+          param_revert() == PARAM_OK && get(PARAM_SERVO_RATE) == 3U && get(PARAM_IMU_GYRO_X) == 0U);
+    check("... and clears unsaved, without a flash write", !param_unsaved() && flashWrites == 1);
+
+    erase();
+    params_init();
+    param_set_u32(PARAM_SERVO_RATE, 3U);
+    check("revert with no record: defaults", param_revert() == PARAM_OK && all_defaults());
+
+    /* A save or revert in another task: what a set, save or revert sees
+       while it runs. */
+    param_set_u32(PARAM_SERVO_RATE, 3U);
+    s_writing = true;
+    check("a set during a save: refused, value unchanged",
+          !param_set_u32(PARAM_SERVO_RATE, 4U) && get(PARAM_SERVO_RATE) == 3U);
+    check("a checked set during a save: BUSY", param_set_checked(PARAM_SERVO_RATE, 0U) == PARAM_ERR_BUSY);
+    check("a second save: BUSY", param_save() == PARAM_ERR_BUSY);
+    check("a revert: BUSY", param_revert() == PARAM_ERR_BUSY);
+    s_writing = false;
+    check("afterwards a set works again", param_set_u32(PARAM_SERVO_RATE, 4U));
 }
 
 /* ---- The checks ---- */
@@ -270,6 +319,7 @@ int main(void) {
     test_load();
     test_migration();
     test_failed_write();
+    test_set_then_save();
     test_values();
     test_outputs();
     test_ports();

@@ -229,7 +229,8 @@ typedef enum {
     PARAM_ERR_PORT_MISSING = 6,  /* no such port letter/transport on this board */
     PARAM_ERR_PORT_CLAIMED = 7,  /* port already claimed by another subsystem */
     PARAM_ERR_UNKNOWN_PARAM = 8, /* no param by that name/id */
-    PARAM_ERR_FLASH_WRITE = 9,   /* value was valid, but persisting it failed */
+    PARAM_ERR_FLASH_WRITE = 9,   /* param_save(): the flash write failed; changes stay unsaved */
+    PARAM_ERR_BUSY = 10,         /* a save or revert is running; try again (#149) */
     PARAM_RESULT_COUNT
 } ParamResult;
 
@@ -237,7 +238,7 @@ typedef enum {
     PARAM_STATUS_OK = 0,
     PARAM_STATUS_REJECTED,  /* the request was understood, the value isn't allowed */
     PARAM_STATUS_NOT_FOUND, /* no such param (client/firmware version mismatch?) */
-    PARAM_STATUS_FAILED,    /* the board couldn't do it -- nothing saved */
+    PARAM_STATUS_FAILED,    /* the board couldn't do it -- nothing changed */
 } ParamStatus;
 
 ParamStatus param_result_status(ParamResult result);
@@ -256,9 +257,9 @@ ParamResult param_value_allowed(ParamId id, uint32_t value);
 
 /* Checked write for every setting but ports: metadata, then for
    out<N>.* the order check, and for a `.source` turned to direct the same
-   port collision check as param_set_port() (#102), then flash. Nothing is
-   written unless the result is OK. A port gives PARAM_ERR_FORMAT: use
-   param_set_port(). */
+   port collision check as param_set_port() (#102), then the value in RAM.
+   Nothing changes unless the result is OK. A port gives PARAM_ERR_FORMAT:
+   use param_set_port(). */
 ParamResult param_set_checked(ParamId id, uint32_t value);
 
 /* Reads the record from flash into RAM; call once, before any get or set.
@@ -269,16 +270,38 @@ void params_init(void);
 /* False, and *outValue unchanged, for an unknown id. */
 bool param_get_u32(ParamId id, uint32_t *outValue);
 
-/* Writes several consecutive params in one flash write (#75). Values
-   aren't checked: for a caller that has just measured them. */
+/* Set then save (#149, .docs/architecture/radio-config.md): a set changes
+   RAM only, and live settings take effect at once. One set of pending
+   changes for the whole board, whoever made them (CLI, `cfg`, a radio):
+   param_save() writes them all, param_revert() drops them all. A reboot
+   without a save drops them too. */
+
+/* Sets several consecutive params in RAM, all or none (#75). Values
+   aren't checked: for a caller that has just measured them. False for an
+   unknown or too long range, or while a save or revert runs. */
 bool param_set_range(ParamId first, uint32_t const *values, uint16_t count);
 
-/* Sets the value in RAM and writes the whole record to flash at once.
-   Unchecked: use param_set_checked() for values from outside. False for
-   an unknown id or a failed flash write, and then RAM keeps the old
-   value. Callers must check it (params_backend.h). On matek_h743 a write
-   erases a 128 KB sector and takes about a second (#97). */
+/* Sets one value in RAM. Unchecked: use param_set_checked() for values
+   from outside. False for an unknown id, or while a save or revert runs
+   (PARAM_ERR_BUSY to a checked caller). */
 bool param_set_u32(ParamId id, uint32_t value);
+
+/* Writes every value to flash as one record. OK without a write when
+   nothing is unsaved. PARAM_ERR_FLASH_WRITE if the write failed: RAM keeps
+   the changes, still unsaved, and the previous record may be gone (#96).
+   PARAM_ERR_BUSY if another save or revert runs. Blocks: on matek_h743 it
+   erases a 128 KB sector and takes about a second (#97). */
+ParamResult param_save(void);
+
+/* Reads the saved record back into RAM, dropping every unsaved change.
+   Live settings follow at their next read; reboot-only ones were never
+   applied. PARAM_ERR_BUSY if a save runs. */
+ParamResult param_revert(void);
+
+/* True when RAM holds a change that param_save() hasn't written: set by
+   a set that changed a value, cleared by a save or revert. One flag; no
+   list of what changed. */
+bool param_unsaved(void);
 
 /* The id of the setting with this exact name, or -1. */
 int16_t param_find_by_name(char const *name);

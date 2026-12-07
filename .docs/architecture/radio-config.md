@@ -109,9 +109,10 @@ void radio_cfg_on_chunk(radio_link_t const *link, uint8_t const *data, uint8_t l
   `set` all set in RAM; none of them saves by itself. A
   save from any of them (the radio's `Save`, `cfg save`, the CLI's
   `save`) saves all pending changes, and a revert from any of them
-  drops them all. Like one `DbContext` for the board. This replaces
-  today's save-on-set in `lib/params`; the configurator gets a Save
-  button for it.
+  drops them all. Like one `DbContext` for the board. Built in #149:
+  `param_save()`, `param_revert()` and `param_unsaved()` in
+  `lib/params`, and `param save`/`revert`, `cfg save`/`revert` on the
+  CLI; the configurator gets a Save button for it.
 - **Helm says when there are unsaved changes.** `Info`'s reply has an
   unsaved flag: set by any write that changed a value, from any writer,
   cleared by a save or revert. `cfg` reports the same flag, so the

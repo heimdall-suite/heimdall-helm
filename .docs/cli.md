@@ -104,10 +104,10 @@ Open either in any serial terminal once connected.
 | `help` | Lists every registered command and its help text (built in, registered by `shell_init()`) |
 | `status` | Prints the board name, uptime and why it last restarted (`watchdog`, `software`, `power-on`, `brownout`, `reset pin`, ...; #101), with the raw reset flags |
 | `dfu` | Only on boards with `HELM_HAS_ROM_BOOTLOADER_JUMP` set (`matek_h743`, `afroflight32`) — reboots into the chip's ROM bootloader (USB DFU on matek_h743, plain UART/AN3155 on afroflight32), ready for `pio run -t upload` with no manual BOOT0-strap needed |
-| `reboot` | Plain system reset ([#69](https://github.com/heimdall-suite/heimdall-helm/issues/69)). Applies params marked reboot-only (`servo_rate`, `input.*`, `gps.*`, ...) — `param set` prints `(takes effect after reboot)` for those. The USB port disappears during the reset; reconnect afterwards |
+| `reboot` | Plain system reset ([#69](https://github.com/heimdall-suite/heimdall-helm/issues/69)). Applies params marked reboot-only (`servo_rate`, `input.*`, `gps.*`, ...) once saved — `param set` prints `(not saved yet: param save, then reboot)` for those. Refused while there are unsaved changes (#149): `param save` or `param revert` first. The USB port disappears during the reset; reconnect afterwards |
 | `gps setup` | On boards with a GPS port (`matek_h743`). Configures a u-blox M9/M10 for Helm over UBX `CFG-VALSET`: GGA and RMC at 10 Hz, GSV/GSA/GLL/VTG off (a 10 Hz four-system M9N otherwise overflows 115200 baud: `txbuf alloc` in `diag gps`), and the sea motion model. Saves in the module: flash, else battery-backed RAM, and says which. First asks the module what it is (`MON-VER`) and prints it. Needs the module's RX wired to the port's TX (PD8 on port C); the TX pin is only driven while sending |
-| `imu calibrate` | Measures gyro bias and level and saves them (#75). The boat must be still and level; takes about 2 s and says why if it refuses. See [sensors.md](architecture/sensors.md#imu-axes-and-calibration) |
-| `cfg info` / `cfg params` / `cfg set <name> <value>` | Only with `HELM_FEATURE_PARAMS_PERSIST` — the machine-readable interface for the [web configurator](https://github.com/heimdall-suite/heimdall-configurator) (#69). JSON lines, see [Machine interface](#machine-interface-cfg) below |
+| `imu calibrate` | Measures gyro bias and level and sets them (#75); `param save` keeps them (#149). The boat must be still and level; takes about 2 s and says why if it refuses. See [sensors.md](architecture/sensors.md#imu-axes-and-calibration) |
+| `cfg info` / `cfg params` / `cfg set <name> <value>` / `cfg save` / `cfg revert` | Only with `HELM_FEATURE_PARAMS_PERSIST` — the machine-readable interface for the [web configurator](https://github.com/heimdall-suite/heimdall-configurator) (#69). JSON lines, see [Machine interface](#machine-interface-cfg) below |
 | `diag pipeline` | Shows the RX→Mapping→Control→Output→Servo chain's final stage output (status + channel values) |
 | `diag rx` | Dumps the Input stage's own frame -- status, `last_frame_age_ms`, `frame_loss_count`, all 16 raw channels. Tells "receiver sending frames with its own failsafe bit set" (age stays ~0) apart from "no frames at all" (age keeps growing), which `pipeline`/`mapping` can't: both show the same FAILSAFE fallback either way. With CRSF, a second line once the receiver has sent link statistics (#9): `rssi` per antenna in dBm, `lq` (% of packets heard), `snr` in dB, `ant`, `mode` (ELRS packet-rate index), `pwr` (the radio's power index), then the same for the telemetry link back (`down_*`). `frame_loss_count` counts CRSF frames with a bad CRC |
 | `diag mapping` | Dumps the mapping stage's own output directly (issue #34) — status, `pitch_mode` (`OFF`/`LIMIT`/`ACTIVE`, from the channel `pitch.mode.ch` names, CH9 by default), `pitch_target` (raw, from `pitch.target.ch`, CH12 by default; #72). With `pitch.mode.ch` = 0 (none) the mode is OFF and the target passes through; with `pitch.target.ch` = 0 Pitch has no value and its output uses its own failsafe (#99) |
@@ -125,7 +125,7 @@ Open either in any serial terminal once connected.
 | `diag gps` | Only on boards with `HELM_HAS_GPS_UART_TRANSPORT` set (`matek_h743`) — bytes received vs. valid (checksum-passing) NMEA sentences, the UTC date and time once RMC is valid, then each sentence ID (talker and type, e.g. `GNGGA`, `GPGSV`) with its count and average rate (GGA's rate is the module's update rate; GP/GL/GA/GB are GPS/GLONASS/Galileo/BeiDou), and the module's last `TXT` texts (make and firmware at power-on; u-blox's `txbuf alloc` means its output overflows the baud rate), for telling "module not talking" apart from "talking but no fix" on a bench with no sky view. `dropped` counts bytes lost to a full receive ring and should stay 0. The fix itself shows up in `diag telemetry`'s `gps_*` fields (`FAILED` until there is one) |
 | `diag i2c` | Only on boards with `HELM_HAS_EXT_I2C` set (`matek_h743`) — every 7-bit address that answers on `mag.port`'s I2C bus (port H by default), with its register 0x00, which is many chips' ID. For identifying a module before a driver claims it: the Holybro M9N's compass shows as `i2c ext: 0x0E answers, reg 0x00 = 0x10`, an IST8310 (#57). Takes turns on the bus with the mag task, so it's safe while the compass runs |
 | `diag mag` | Only on boards with `HELM_HAS_EXT_I2C` set (`matek_h743`) — the compass field in µT, in the chip's own axes, and its total; then `bound` (`mag.source` is direct, on a port and chip this board runs), the chip's address, `reads_ok` (about 50 a second), `misses`, and `found` (1 normally, more after a module was unplugged and found again). The total should be the Earth's field, about 50 µT here, but reads higher until the compass is calibrated: magnets and steel near it add to every axis (#57) |
-| `param list` / `param show <name>` / `param set <name> <value>` | Only on boards with `HELM_FEATURE_PARAMS_PERSIST` set (every board: `matek_h743`, `afroflight32`, `nexus_xr` — see `lib/params/`, issue #32) — generic get/set/enumerate over the persisted-param store. `test_counter` (throwaway proof, issue #32), `input_mode` (real: `lib/rx/rx.c`'s runtime SBUS/CRSF pick, `0`/`1`, issue #10), and `servo_rate` (real: `lib/servo/servo.c`'s PWM frame rate, `0`=50Hz/`1`=250Hz/`3`=333Hz (`2` deliberately unassigned), issue #31 — one setting for every output slot, since period is a per-timer property shared across every channel on it; put servos with different rate ceilings on different timer groups if they need to run at different rates) all take effect on next boot only, not live. `input_mode`/`servo_rate` are read once at their module's own container-start; the 32 `out<N>.min`/`.center`/`.max`/`.reversed` params ([![done #39](https://img.shields.io/badge/done-%2339-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/39), `N` = the output's 0-based slot index, not the physical silkscreen label; their defaults, 1000/1500/2000 µs and not reversed, are in `params.c`'s table only, #106) are the exception: `output.c` reloads them from the param store every 20ms tick, so a `param set` here takes effect immediately, no reboot needed. They're validated before anything is written (#65, `param_set_output()`): `min`/`center`/`max` must be 500–2500 µs (the AGFRC B24CLM's electrical range; standard Futaba fits inside, Futaba SR/UR modes are unsupported) and keep `min ≤ center ≤ max` for that slot, and `reversed` must be 0/1 — otherwise the CLI prints `REJECTED -- <reason>` and nothing changes. Moving a whole range past its old values takes the right order (e.g. raise `max` before `center`). These limits protect the electronics only; set each slot's own `min`/`max` to the linkage's real mechanical travel. They only affect **function-fed** slots (e.g. Pitch): a passthrough slot ignores `min`/`center`/`max`/`reversed` entirely, and its endpoints/reverse belong in the transmitter (see [receiver-to-servo.md](architecture/receiver-to-servo.md)). `servo_rate` above 50 Hz is for digital servos only — analog servos (e.g. older Futaba) can overheat or misbehave at 250/333 Hz, and the rate is shared by every slot on a timer. On `matek_h743`, the same 32 params can also be set live over S.Port by a radio's Lua script ([![pending verify #42](https://img.shields.io/badge/pending_verify-%2342-yellow)](https://github.com/heimdall-suite/heimdall-helm/issues/42) `sportTelemetryPush()`) — `param set` remains the confirmed fallback if that doesn't land in time. Routing is params too since #72: `out<N>.src` (`0`=off, `1`-`16`=CH1-CH16, `32`=Pitch) and `pitch.mode.ch`/`pitch.target.ch` (`0`=none, `1`-`16`), all reboot-only. Failsafe per output since #66, live: `out<N>.fs` (`0`=hold (default), `1`=no pulses, `2`=value) and `out<N>.fs_value` (µs). A throttle must be `2`, at its idle position. Adding a param keeps saved settings (the flash record stores its own count, #72); remaining consumers (PID gains) build on this same interface |
+| `param list` / `param show <name>` / `param set <name> <value>` / `param save` / `param revert` / `param status` | Only on boards with `HELM_FEATURE_PARAMS_PERSIST` set (every board: `matek_h743`, `afroflight32`, `nexus_xr` — see `lib/params/`, issue #32) — generic get/set/enumerate over the persisted-param store. **Set then save** ([#149](https://github.com/heimdall-suite/heimdall-helm/issues/149)): `param set` changes the value in RAM, and a live setting takes effect at once; `param save` writes every pending change to flash, whoever made it (`param`, `cfg`, `imu calibrate`, a radio); `param revert` drops them all and reads the saved values back; `param status` says whether there are any, as does the end of `param list`. A reboot without a save loses them, so `reboot` refuses until you save or revert. `test_counter` (throwaway proof, issue #32), `input_mode` (real: `lib/rx/rx.c`'s runtime SBUS/CRSF pick, `0`/`1`, issue #10), and `servo_rate` (real: `lib/servo/servo.c`'s PWM frame rate, `0`=50Hz/`1`=250Hz/`3`=333Hz (`2` deliberately unassigned), issue #31 — one setting for every output slot, since period is a per-timer property shared across every channel on it; put servos with different rate ceilings on different timer groups if they need to run at different rates) all take effect on next boot only, not live. `input_mode`/`servo_rate` are read once at their module's own container-start; the 32 `out<N>.min`/`.center`/`.max`/`.reversed` params ([![done #39](https://img.shields.io/badge/done-%2339-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/39), `N` = the output's 0-based slot index, not the physical silkscreen label; their defaults, 1000/1500/2000 µs and not reversed, are in `params.c`'s table only, #106) are the exception: `output.c` reloads them from the param store every 20ms tick, so a `param set` here takes effect immediately, no reboot needed. They're validated before anything is written (#65, `param_set_output()`): `min`/`center`/`max` must be 500–2500 µs (the AGFRC B24CLM's electrical range; standard Futaba fits inside, Futaba SR/UR modes are unsupported) and keep `min ≤ center ≤ max` for that slot, and `reversed` must be 0/1 — otherwise the CLI prints `REJECTED -- <reason>` and nothing changes. Moving a whole range past its old values takes the right order (e.g. raise `max` before `center`). These limits protect the electronics only; set each slot's own `min`/`max` to the linkage's real mechanical travel. They only affect **function-fed** slots (e.g. Pitch): a passthrough slot ignores `min`/`center`/`max`/`reversed` entirely, and its endpoints/reverse belong in the transmitter (see [receiver-to-servo.md](architecture/receiver-to-servo.md)). `servo_rate` above 50 Hz is for digital servos only — analog servos (e.g. older Futaba) can overheat or misbehave at 250/333 Hz, and the rate is shared by every slot on a timer. On `matek_h743`, the same 32 params can also be set live over S.Port by a radio's Lua script ([![pending verify #42](https://img.shields.io/badge/pending_verify-%2342-yellow)](https://github.com/heimdall-suite/heimdall-helm/issues/42) `sportTelemetryPush()`) — `param set` remains the confirmed fallback if that doesn't land in time. Routing is params too since #72: `out<N>.src` (`0`=off, `1`-`16`=CH1-CH16, `32`=Pitch) and `pitch.mode.ch`/`pitch.target.ch` (`0`=none, `1`-`16`), all reboot-only. Failsafe per output since #66, live: `out<N>.fs` (`0`=hold (default), `1`=no pulses, `2`=value) and `out<N>.fs_value` (µs). A throttle must be `2`, at its idle position. Adding a param keeps saved settings (the flash record stores its own count, #72); remaining consumers (PID gains) build on this same interface |
 
 ## Machine interface (`cfg`)
 
@@ -143,12 +143,17 @@ bumping `proto`.
   `cfg set` and the S.Port trim push all end up in the same validated
   setters in `lib/params`, which return one shared `ParamResult`, so they
   accept and reject exactly the same values.
+- **Set then save** (proto 2, [#149](https://github.com/heimdall-suite/heimdall-helm/issues/149)):
+  `cfg set` changes RAM only. `cfg save` writes every pending change, also
+  those made over the CLI or a radio; `cfg revert` drops them. Replies
+  carry `unsaved`, so a client can show it. `reboot` is refused while
+  anything is unsaved.
 
 **`cfg info`** → one line:
 
 ```json
-{"t":"info","proto":1,"board":"matek_h743","fw":"3a61cd7","reset":"software","servos":8,"uart":"abcdefg","i2c":"hi",
- "slots":[{"i":0,"label":"S3","src":"ch1"},{"i":1,"label":"S4","src":"pitch"}, ...],"stream":["rc","out","telem"]}
+{"t":"info","proto":2,"board":"matek_h743","fw":"3a61cd7","reset":"software","servos":8,"uart":"abcdefg","i2c":"hi",
+ "slots":[{"i":0,"label":"S3","src":"ch1"},{"i":1,"label":"S4","src":"pitch"}, ...],"stream":["rc","out","telem"],"unsaved":false}
 ```
 
 | Field | Meaning |
@@ -160,6 +165,7 @@ bumping `proto`.
 | `slots` | Per output slot: silkscreen `label` and `src` — `chN` (1-based passthrough channel) or a function name (`pitch`). Trim/reverse only affect function-fed slots |
 | `actions` | `<target>.<action>` this board can run as `cfg <target> <action>` ([Actions](#actions), below): `imu.calibrate` on boards with an IMU. Missing when there are none, and on older firmware |
 | `stream` | Groups `cfg stream` can send (#71, below). Missing on older firmware: no live values there |
+| `unsaved` | `true` while some setting has been set but not saved, by any writer (#149) |
 
 **`cfg params`** → one `param` line per param, then `{"t":"end","n":47}`:
 
@@ -173,17 +179,29 @@ bumping `proto`.
 |---|---|
 | `kind` | `number` (has `min`/`max`; may be negative when `min` is, #75), `bool` (0/1), `enum` (has `choices`: `[value, label]` pairs), `port` (value is a letter or `"none"`; has `transport`, matching `info`'s `uart`/`i2c`) |
 | `unit` | Present only when there is one: `us`, `mdps` (m°/s), `cdeg` (1/100°) |
-| `apply` | `live` (takes effect immediately) or `reboot` (send `reboot`) |
+| `apply` | `live` (takes effect immediately) or `reboot` (`cfg save`, then `reboot`) |
 | `hidden` | `true` for legacy/test/not-yet-consumed params (`test_counter`, `input_mode`, `mag.*`) — don't show by default |
 
-**`cfg set <name> <value>`** → one line. `value` is always what is stored *now* (unchanged on failure):
+**`cfg set <name> <value>`** → one line. `value` is always what is set *now* (unchanged on failure); `unsaved` as in `info`:
 
 ```json
-{"t":"set","name":"out1.center","status":"ok","value":1520}
-{"t":"set","name":"out1.center","status":"rejected","code":"range","min":500,"max":2500,"value":1520}
-{"t":"set","name":"servo_rate","status":"rejected","code":"choice","value":0}
+{"t":"set","name":"out1.center","status":"ok","value":1520,"unsaved":true}
+{"t":"set","name":"out1.center","status":"rejected","code":"range","min":500,"max":2500,"value":1520,"unsaved":true}
+{"t":"set","name":"servo_rate","status":"rejected","code":"choice","value":0,"unsaved":false}
 {"t":"set","name":"nosuch","status":"not_found","code":"unknown_param"}
 ```
+
+**`cfg save`** → `{"t":"save","status":"ok","unsaved":false}`. Writes
+every pending change to flash in one write; with nothing pending it
+writes nothing and answers ok. Blocks the CLI for about a second on
+matek_h743 (#97), like calibrate. On `flash_write` the changes stay in
+RAM, `unsaved` stays `true`, and a later save can try again.
+
+**`cfg revert`** → `{"t":"revert","status":"ok","unsaved":false}`. Reads
+the saved values back, dropping every pending change. Live settings
+follow at once; reboot-only ones were never applied.
+
+Either can answer `busy` while another save or revert runs.
 
 Anything else → `{"t":"error","status":"not_found","code":"unknown_command"}`.
 
@@ -259,9 +277,10 @@ Things a client can ask the board to do, other than setting a param.
 `cfg info`'s `actions` lists the ones this board has.
 
 **`cfg imu calibrate`** → `{"t":"calibrate","target":"imu","status":"ok"}`.
-`imu calibrate` for a client: measures gyro bias and level and saves them
+`imu calibrate` for a client: measures gyro bias and level and sets them
 (the six `imu.gyro.*`/`imu.level.*` params and `imu.calibrated`, which take
-effect at once; read them again with `cfg params`). The boat must be still
+effect at once; read them again with `cfg params`). Like any set, they
+need `cfg save` to survive a reboot; the reply carries `unsaved`. The boat must be still
 and level. It blocks the CLI for about 2 s, so stream lines pause and
 other commands wait; the keepalive restarts when it answers. When it
 doesn't succeed, `code` says why:
@@ -272,7 +291,7 @@ doesn't succeed, `code` says why:
 | `tilted` | rejected | More than 30° from upright |
 | `no_data` | failed | No IMU samples (chip failed, or another calibration running) |
 | `bad_reading` | failed | A gyro bias or gravity no working chip has |
-| `not_saved` | failed | Measured, but not written to flash |
+| `not_saved` | failed | Measured, but a save was running: nothing set, try again |
 
 ### Status and codes
 
@@ -287,7 +306,7 @@ localizes the code. The human `param set` prints the same result as text.
 | `ok` | Done | Show success |
 | `rejected` | Understood, but the value isn't allowed — nothing written | Show the reason at the field |
 | `not_found` | No such param/command | Suspect a client/firmware version mismatch |
-| `failed` | Valid, but the board couldn't persist it — nothing saved | Show a board-level error |
+| `failed` | The board couldn't do it: a save was running (`busy`), or a save's flash write failed | Show a board-level error |
 
 | `code` | # | `status` | Extra fields |
 |---|---|---|---|
@@ -299,7 +318,8 @@ localizes the code. The human `param set` prints the same result as text.
 | `port_missing` | 6 | rejected | — (compare `cfg info`'s `uart`/`i2c`) |
 | `port_claimed` | 7 | rejected | — |
 | `unknown_param` | 8 | not_found | — |
-| `flash_write` | 9 | failed | — |
+| `flash_write` | 9 | failed | — (`cfg save` only: changes stay unsaved) |
+| `busy` | 10 | failed | — (a save or revert is running: try again) |
 | `unknown_command` | — | not_found | — (`cfg` only, not a param result) |
 | `unknown_group` | — | rejected | `group` (`cfg stream` only) |
 | `moving` / `tilted` / `no_data` / `bad_reading` / `not_saved` | — | see [Actions](#actions) | — (`cfg imu calibrate` only) |

@@ -190,9 +190,15 @@ _Static_assert(PARAMS_RECORD_LEN(PARAM_COUNT) <= PARAMS_REGION_SIZE,
 static uint32_t s_record[PARAMS_RECORD_WORDS];
 static uint32_t *const s_cache = &s_record[PARAMS_HEADER_LEN / 4U];
 
-/* Two tasks can write (CLI, S.Port). A write that starts during another is
-   refused: it would change the record while it's being programmed. */
+/* Several tasks can write (CLI, S.Port, later the radio's config task).
+   A set takes a critical section, so it's whole when another task reads.
+   A save or revert holds s_writing for its whole run, and a set or a
+   second save meanwhile is refused (PARAM_ERR_BUSY): a set during a save
+   would change the record while it's being programmed. */
 static bool s_writing;
+
+/* param_unsaved() (#149). */
+static bool s_unsaved;
 
 static bool write_begin(void) {
     taskENTER_CRITICAL();
@@ -215,21 +221,13 @@ static uint8_t crc8_update(uint8_t crc, uint8_t const *data, uint32_t len) {
     return crc;
 }
 
-static void load_defaults(void) {
-    for (uint16_t i = 0; i < PARAM_COUNT; i++) {
-        s_cache[i] = g_paramDefs[i].defaultValue;
-    }
-}
-
-void params_init(void) {
-    /* Start from defaults: params the saved record doesn't have (added
-       since it was written) keep them. */
-    load_defaults();
-
+/* Whether flash holds a valid record (magic, a known version, its length
+   inside the region, CRC), and how many values it has. Reads flash only. */
+static bool record_valid(uint32_t *outCount) {
     uint8_t header[PARAMS_HEADER_LEN];
     params_backend_read(0, header, sizeof(header));
     if (header[0] != PARAMS_MAGIC) {
-        return; /* also the honest outcome on a never-written/erased region */
+        return false; /* also the honest outcome on a never-written/erased region */
     }
 
     uint32_t count;
@@ -238,10 +236,10 @@ void params_init(void) {
     } else if (header[1] == 7U) {
         count = PARAMS_V7_COUNT;
     } else {
-        return; /* older layouts, or a meaning change: defaults */
+        return false; /* older layouts, or a meaning change: defaults */
     }
     if (PARAMS_RECORD_LEN(count) > PARAMS_REGION_SIZE) {
-        return;
+        return false;
     }
 
     uint8_t crc = crc8_update(0U, header, sizeof(header));
@@ -249,15 +247,35 @@ void params_init(void) {
         uint32_t value;
         params_backend_read(PARAMS_HEADER_LEN + (4U * i), &value, sizeof(value));
         crc = crc8_update(crc, (uint8_t const *)&value, sizeof(value));
-        if (i < PARAM_COUNT) {
-            s_cache[i] = value;
-        }
     }
     uint8_t storedCrc;
     params_backend_read(PARAMS_RECORD_LEN(count) - 1U, &storedCrc, 1U);
-    if (storedCrc != crc) {
-        load_defaults(); /* corrupt: drop whatever was copied in */
+    *outCount = count;
+    return storedCrc == crc;
+}
+
+/* RAM from flash: the record's values, and the default for a setting it
+   doesn't have (added since it was written); every default if it isn't
+   valid, all or nothing. In one critical section, so a task reading
+   meanwhile (output trim, during a revert) never sees half old, half new.
+   Flash is memory-mapped, so that's a few microseconds. */
+static void load_from_flash(void) {
+    uint32_t count = 0U;
+    bool const valid = record_valid(&count);
+    taskENTER_CRITICAL();
+    for (uint32_t i = 0; i < PARAM_COUNT; i++) {
+        if (valid && i < count) {
+            params_backend_read(PARAMS_HEADER_LEN + (4U * i), &s_cache[i], sizeof(s_cache[i]));
+        } else {
+            s_cache[i] = g_paramDefs[i].defaultValue;
+        }
     }
+    s_unsaved = false;
+    taskEXIT_CRITICAL();
+}
+
+void params_init(void) {
+    load_from_flash();
 }
 
 bool param_get_u32(ParamId id, uint32_t *outValue) {
@@ -268,28 +286,40 @@ bool param_get_u32(ParamId id, uint32_t *outValue) {
     return true;
 }
 
-static void swap_values(ParamId first, uint32_t *values, uint16_t count) {
-    for (uint16_t i = 0; i < count; i++) {
-        uint32_t const previous = s_cache[first + i];
-        s_cache[first + i] = values[i];
-        values[i] = previous;
-    }
-}
-
 #define PARAM_SET_RANGE_MAX 8U
 
 bool param_set_range(ParamId first, uint32_t const *values, uint16_t count) {
-    uint32_t swap[PARAM_SET_RANGE_MAX];
     if (count > PARAM_SET_RANGE_MAX || (uint32_t)first + count > PARAM_COUNT) {
         return false;
     }
-    if (!write_begin()) {
-        return false;
+    taskENTER_CRITICAL();
+    bool const ok = !s_writing;
+    if (ok) {
+        for (uint16_t i = 0; i < count; i++) {
+            if (s_cache[first + i] != values[i]) {
+                s_cache[first + i] = values[i];
+                s_unsaved = true;
+            }
+        }
     }
-    memcpy(swap, values, count * sizeof(swap[0]));
-    swap_values(first, swap, count);
+    taskEXIT_CRITICAL();
+    return ok;
+}
 
-    /* Whole record, every write (params.c's layout comment above). */
+bool param_set_u32(ParamId id, uint32_t value) {
+    return param_set_range(id, &value, 1U);
+}
+
+ParamResult param_save(void) {
+    if (!write_begin()) {
+        return PARAM_ERR_BUSY;
+    }
+    if (!s_unsaved) {
+        s_writing = false;
+        return PARAM_OK; /* nothing to write: spare the flash */
+    }
+
+    /* Whole record, every save (params.c's layout comment above). */
     uint8_t *const record = (uint8_t *)s_record;
     uint32_t const len = PARAMS_RECORD_LEN(PARAM_COUNT);
     record[0] = PARAMS_MAGIC;
@@ -299,17 +329,24 @@ bool param_set_range(ParamId first, uint32_t const *values, uint16_t count) {
     record[len - 1U] = crc8_update(0U, record, len - 1U);
 
     bool const ok = params_backend_write(s_record, len);
-    if (!ok) {
-        /* Roll back: a failed write must not leave the RAM copy claiming
-           success (#32). */
-        swap_values(first, swap, count);
+    if (ok) {
+        s_unsaved = false; /* no set ran meanwhile: s_writing refused it */
     }
     s_writing = false;
-    return ok;
+    return ok ? PARAM_OK : PARAM_ERR_FLASH_WRITE;
 }
 
-bool param_set_u32(ParamId id, uint32_t value) {
-    return param_set_range(id, &value, 1U);
+ParamResult param_revert(void) {
+    if (!write_begin()) {
+        return PARAM_ERR_BUSY;
+    }
+    load_from_flash();
+    s_writing = false;
+    return PARAM_OK;
+}
+
+bool param_unsaved(void) {
+    return s_unsaved;
 }
 
 /* Walks a "0=SBUS,1=CRSF" choices string for `value` -- only the
@@ -377,7 +414,7 @@ ParamResult param_set_checked(ParamId id, uint32_t value) {
     if (claim != PARAM_OK) {
         return claim;
     }
-    return param_set_u32(id, value) ? PARAM_OK : PARAM_ERR_FLASH_WRITE;
+    return param_set_u32(id, value) ? PARAM_OK : PARAM_ERR_BUSY;
 }
 
 /* One row per ParamResult (#69). `code` is part of the stable `cfg`
@@ -401,7 +438,8 @@ static ParamResultInfo const kResultInfo[PARAM_RESULT_COUNT] = {
     [PARAM_ERR_PORT_CLAIMED] = {"port_claimed", "port already claimed by another subsystem",
                                 PARAM_STATUS_REJECTED},
     [PARAM_ERR_UNKNOWN_PARAM] = {"unknown_param", "no such param", PARAM_STATUS_NOT_FOUND},
-    [PARAM_ERR_FLASH_WRITE] = {"flash_write", "flash write error, value NOT saved", PARAM_STATUS_FAILED},
+    [PARAM_ERR_FLASH_WRITE] = {"flash_write", "flash write error, changes NOT saved", PARAM_STATUS_FAILED},
+    [PARAM_ERR_BUSY] = {"busy", "a save is running, try again", PARAM_STATUS_FAILED},
 };
 
 static ParamResultInfo const *result_info(ParamResult result) {
@@ -625,7 +663,7 @@ ParamResult param_set_port(ParamId portId, uint8_t portIndex, ParamPortTransport
     if (port_claimed_by_other(portId, portIndex)) {
         return PARAM_ERR_PORT_CLAIMED;
     }
-    return param_set_u32(portId, portIndex) ? PARAM_OK : PARAM_ERR_FLASH_WRITE;
+    return param_set_u32(portId, portIndex) ? PARAM_OK : PARAM_ERR_BUSY;
 }
 
 bool param_id_is_output_field(ParamId id) {
@@ -667,5 +705,5 @@ ParamResult param_set_output(ParamId id, uint32_t value) {
         }
     }
 
-    return param_set_u32(id, value) ? PARAM_OK : PARAM_ERR_FLASH_WRITE;
+    return param_set_u32(id, value) ? PARAM_OK : PARAM_ERR_BUSY;
 }

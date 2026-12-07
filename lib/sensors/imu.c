@@ -317,7 +317,7 @@ ImuCalibrateResult imu_calibrate(void) {
 char const *imu_calibrate_result_name(ImuCalibrateResult result) {
     switch (result) {
     case IMU_CALIBRATE_OK:
-        return "ok";
+        return "ok (set, not saved yet: param save)";
     case IMU_CALIBRATE_MOVING:
         return "REJECTED -- moving";
     case IMU_CALIBRATE_TILTED:
@@ -327,7 +327,7 @@ char const *imu_calibrate_result_name(ImuCalibrateResult result) {
     case IMU_CALIBRATE_BAD_READING:
         return "FAILED -- implausible reading";
     case IMU_CALIBRATE_NOT_SAVED:
-        return "FAILED -- not saved";
+        return "FAILED -- a save is running, try again";
     }
     return "FAILED";
 }
