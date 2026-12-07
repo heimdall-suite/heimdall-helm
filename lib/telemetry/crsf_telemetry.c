@@ -239,7 +239,9 @@ static void crsf_telemetry_task(void *arg) {
 }
 
 void crsf_telemetry_start(void) {
-    xTaskCreate(crsf_telemetry_task, "crsf_tlm", configMINIMAL_STACK_SIZE, NULL, TASK_PRIO_SENSORS, NULL);
+    /* Twice the minimum: a radio config reply puts a 60-byte frame on the
+       stack (#76); with the minimum, 108 bytes were left on nexus_xr. */
+    xTaskCreate(crsf_telemetry_task, "crsf_tlm", configMINIMAL_STACK_SIZE * 2, NULL, TASK_PRIO_SENSORS, NULL);
 }
 
 #endif /* HELM_FEATURE_TELEMETRY_CRSF && HELM_HAS_CRSF_TX */

@@ -5,7 +5,8 @@
 -- EdgeTX tool script: copy to /SCRIPTS/TOOLS/ on the radio's SD card,
 -- then SYS (or Model) > Tools > "Helm cfg test". ENTER runs the list
 -- again, EXIT leaves. Talks CRSF when the radio has a CRSF module,
--- S.Port otherwise. Spec: .docs/architecture/radio-config.md.
+-- S.Port otherwise. Every line is also appended to /LOGS/hcfgtest.txt.
+-- Spec: .docs/architecture/radio-config.md.
 local toolName = "TNS|Helm cfg test|TNE"
 
 -- Setting ids this test uses (lib/params' ParamId).
@@ -27,8 +28,16 @@ local testValue
 local TIMEOUT = 200 -- 10 ms ticks: 2 s
 local RETRIES = 3
 
+-- Every line also goes to the SD card, so a run can be read on a PC.
+local LOG_FILE = "/LOGS/hcfgtest.txt"
+
 local function log(s)
   lines[#lines + 1] = s
+  local f = io.open(LOG_FILE, "a")
+  if f ~= nil then
+    io.write(f, s, "\n")
+    io.close(f)
+  end
 end
 
 local function band(a, b) return bit32.band(a, b) end
@@ -108,6 +117,7 @@ local function send(type, body, onReply)
 end
 
 local function resend()
+  log(string.format("  retry type %d after %dms", cur.type, (getTime() - cur.sentAt) * 10))
   cur.next = 1
   cur.sentAt = getTime()
   cur.tries = cur.tries + 1
@@ -207,6 +217,8 @@ end
 
 local function start()
   lines = {}
+  local d = getDateTime()
+  log(string.format("== %04d-%02d-%02d %02d:%02d:%02d", d.year, d.mon, d.day, d.hour, d.min, d.sec))
   log("Helm cfg test over " .. link)
   steps = build_steps()
   stepIdx = 1
