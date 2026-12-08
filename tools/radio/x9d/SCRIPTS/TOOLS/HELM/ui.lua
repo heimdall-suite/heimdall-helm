@@ -143,10 +143,11 @@ end
 local function send_edit()
   local e = H.edit
   H.edit = nil
-  local raw = e.v % 4294967296
-  if raw == e.old then return end
-  P.request(P.SET, P.cat(P.u16(e.id), P.u32(raw)), function()
-    H.vals[e.id] = raw
+  -- e.v stays signed: bit32 sends a negative as its two's complement.
+  -- Never `% 2^32`: the X9D's integers are 32 bits, so that's a float.
+  if e.v == H.D.signed(e.m, e.old) then return end
+  P.request(P.SET, P.cat(P.u16(e.id), P.u32(e.v)), function()
+    H.vals[e.id] = e.v
     H.unsaved = true
     if band(e.m[5], F_REBOOT) ~= 0 then
       H.show_toast("Set: save, then reboot")

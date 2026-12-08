@@ -13,7 +13,9 @@ local UNITS = { [0] = "", " us", " mdps", "", " ms", " Hz", " mg", " dps" }
 
 local ROWS = 6
 
--- An i32 setting's raw u32 as a signed number.
+-- An i32 setting's raw u32 as a signed number. On the X9D a u32 at 2^31
+-- or above already reads negative (EdgeTX's integers are 32 bits); on a
+-- PC it doesn't, so both are handled.
 function D.signed(m, v)
   if m[2] == 1 and v >= 2147483648 then return v - 4294967296 end
   return v
@@ -89,7 +91,7 @@ local function draw_group()
     local y = 9 + (i - H.top) * 8
     local editing = edit and i == H.sel
     lcd.drawText(1, y, H.group.labels[i], (i == H.sel and not editing) and INVERS or 0)
-    local v = editing and (edit.v % 4294967296) or H.vals[ids[i]]
+    local v = editing and edit.v or H.vals[ids[i]]
     lcd.drawText(H.W - 1, y, fmt_value(H.meta[ids[i]], v), RIGHT + (editing and (INVERS + BLINK) or 0))
   end
   footer(hint(H.meta[ids[H.sel]]))
