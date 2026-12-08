@@ -8,8 +8,10 @@ config task and the link adapters are in `lib/radio_cfg/`,
 (`HELM_FEATURE_RADIO_CFG`). On the bench (2026-12-07), a test script
 (`tools/radio-test/hcfgtest.lua`) ran every v1 message from a GX15 over
 ExpressLRS to nexus_xr and from an X9D over S.Port to matek_h743
-([timings below](#measured)). The radio's settings screens are still to
-write.
+([timings below](#measured)). The radio's settings screens: the X9D's
+is tested on the PC and on the bench (`tools/radio/x9d/`,
+[below](#per-radio); X9D, EdgeTX 2.11.6, matek_h743, 2026-12-08); the
+GX15's is still to write.
 
 Goal: change Helm's settings from the radio, with no computer. The
 firmware speaks **one protocol**, whatever the radio and whatever the
@@ -37,7 +39,7 @@ flowchart LR
 | **Config service** | What a radio can ask: info, settings, values, set, save. The contract every link supports | One, in `lib/` |
 | **Protocol core** | Message layout, chunking, request ids, errors. Nothing about CRSF or S.Port | One, in `lib/` |
 | **Link adapter** | How a chunk rides in its link's frames, and how big a chunk can be | One per link: CRSF, S.Port |
-| **Radio scripts** | Screen, buttons, Lua memory, which link the radio has | One set per radio: X9D, GX15, maybe Zorro. Not in this repo |
+| **Radio scripts** | Screen, buttons, Lua memory, which link the radio has | One set per radio: X9D, GX15, maybe Zorro. In `tools/radio/<radio>/` |
 
 ## The contract
 
@@ -311,6 +313,40 @@ The firmware has no per-radio code. Each radio's scripts decide:
 
 `Info` tells a script what this firmware supports, so an old script on a
 new firmware, or the other way round, can tell.
+
+The scripts live in this repo, in `tools/radio/<radio>/`, laid out as on
+the radio's SD card: a protocol change and its screens go in one PR.
+`tests/radio/run_lua.py` runs them on the PC in a fake EdgeTX, against
+the real core and settings store (`tests/radio/helm_sim.c`), over both
+links ([CI](../ci.md)).
+
+**X9D** (`tools/radio/x9d/SCRIPTS/TOOLS/helm.lua`, a tool script, and
+its parts in `HELM/`): generic, driven by `ParamMeta`, so a new setting
+needs no script change.
+- In parts, loaded by a small `helm.lua`: as one 22 KB file the X9D
+  ran out of memory compiling it, and with every part loaded it ran out
+  reading the settings (about 48 KB in use). So the parts load in two
+  phases: reading (link, SD card list, loading) and menu (link, SD card
+  list, screens, editing). The PC test checks each part's compile memory
+  against `hcfgtest.lua`'s, which the X9D compiles, and prints the peak
+  memory. EdgeTX's integers are 32 bits there: a u32 at 2^31 or above
+  reads negative.
+- Settings are grouped by the first part of their name (`out0.min`,
+  `out0.fs` under `out0`); hidden ones aren't shown, "not from the
+  radio" ones are shown read-only.
+- The settings list is read once per firmware version and kept on the
+  SD card (`HELM/helm_<board>.dat`): 87 `ParamMeta` requests take about a
+  minute over S.Port. Memory never holds the whole list (the X9D ran out
+  doing that): each description goes straight to the file, and opening a
+  group reads only that group's back. Values are read at every start, 16 at a time over
+  S.Port (a lost chunk costs the whole reply), 62 over CRSF.
+- A change is a `SetValue` on ENTER; "Save changes" and "Drop changes"
+  are on the main menu, each asked first; leaving with unsaved changes
+  asks too. Nothing waits for the telemetry it needs: no telemetry, no
+  request.
+- Not yet: purpose-built screens (trim, mapping) and output labels from
+  the board (`out0` rather than the silkscreen's `S1`; the protocol
+  doesn't carry them).
 
 ## Open questions
 

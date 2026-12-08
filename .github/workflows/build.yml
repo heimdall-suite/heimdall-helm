@@ -38,6 +38,12 @@ jobs:
       - name: Run unit tests
         run: python3 scripts/run_tests.py
 
+      - name: Run the radio script tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lua"
+          "$RUNNER_TEMP/lua/bin/pip" install --quiet lupa==2.8
+          "$RUNNER_TEMP/lua/bin/python" tests/radio/run_lua.py
+
       - name: Install PlatformIO
         run: pipx install platformio==6.2.0
 
