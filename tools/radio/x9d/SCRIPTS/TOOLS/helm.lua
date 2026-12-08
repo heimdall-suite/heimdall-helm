@@ -40,9 +40,25 @@ local LOADING = { wait = true, load = true, error = true }
 -- Runs HELM/<name>.lua with H; returns what it returns.
 function H.use(name)
   collectgarbage()
-  local part = loadScript(DIR .. name .. ".lua")(H)
+  local chunk, err = loadScript(DIR .. name .. ".lua")
+  if chunk == nil then error(name .. ".lua: " .. tostring(err)) end
+  local part = chunk(H)
   collectgarbage()
   return part
+end
+
+-- Compiles every part once, while memory is emptiest: EdgeTX keeps the
+-- .luac, and loading that later costs far less than compiling. Compiling
+-- ui.lua at the switch to the menu, with the settings in memory, failed
+-- on the X9D.
+local function compile_all()
+  local names = { "proto", "cache", "load", "draw", "ui" }
+  for i = 1, #names do
+    collectgarbage()
+    local chunk, err = loadScript(DIR .. names[i] .. ".lua")
+    if chunk == nil then error(names[i] .. ".lua: " .. tostring(err)) end
+  end
+  collectgarbage()
 end
 
 function H.loader()
@@ -86,6 +102,7 @@ local function init()
   else
     H.link = "sport"
   end
+  compile_all()
   H.P = H.use("proto")
   H.C = H.use("cache")
 end
