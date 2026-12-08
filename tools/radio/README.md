@@ -1,0 +1,22 @@
+# Radio scripts
+
+EdgeTX Lua scripts that change Helm's settings from the radio (#76). One
+set per radio, laid out as on the radio's SD card, so installing is a
+copy into the same folders there.
+
+| Radio | Script | Link | Status |
+|---|---|---|---|
+| Taranis X9D | `x9d/SCRIPTS/TOOLS/helm.lua` | S.Port (CRSF if it has a CRSF module) | tested on the PC, not yet on the radio |
+| RadioMaster GX15 | not yet | CRSF | |
+
+`radio-test/hcfgtest.lua` is the protocol's bench test, not a settings
+screen.
+
+Install: copy `SCRIPTS/TOOLS/helm.lua` to `/SCRIPTS/TOOLS/` on the SD
+card, then SYS > Tools > "Helm". The first start reads every setting's
+description and keeps it next to the script (`helm_<board>.dat`); that
+takes about a minute over S.Port, and happens again only after a
+firmware update.
+
+Test on the PC: `pip install lupa`, then `python tests/radio/run_lua.py`.
+Protocol and design: `.docs/architecture/radio-config.md`.
