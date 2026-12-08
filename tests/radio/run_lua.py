@@ -487,6 +487,27 @@ def touch_scenario(lua_mod, helm, link, sd, radio):
     check("touch: < leaves", r.left)
 
 
+def check_blocks_copy():
+    """The GX15's blocks.lua is heimdall-radio's at the commit BLOCKS.md
+    names. Needs heimdall-radio checked out: next to this repo, or where
+    HEIMDALL_RADIO points (CI)."""
+    import os
+    import re
+    radio = pathlib.Path(os.environ.get("HEIMDALL_RADIO", ROOT.parent / "heimdall-radio"))
+    helm = ROOT / "tools/radio/gx15/SCRIPTS/TOOLS/HELM"
+    commit = re.search(r"commit\s+([0-9a-f]{7,40})", (helm / "BLOCKS.md").read_text(encoding="utf-8")).group(1)
+    if not (radio / ".git").exists():
+        print("  --   blocks.lua copy not checked: no heimdall-radio at %s" % radio)
+        return
+    r = subprocess.run(["git", "-C", str(radio), "show", commit + ":blocks/blocks.lua"], capture_output=True)
+    if r.returncode != 0:
+        check("blocks.lua: heimdall-radio has commit " + commit, False)
+        return
+    norm = lambda b: b.replace(b"\r\n", b"\n")
+    check("blocks.lua is heimdall-radio's at " + commit,
+          norm(r.stdout) == norm((helm / "blocks.lua").read_bytes()))
+
+
 def compile_peak(lua_mod, path):
     """Bytes Lua needs to compile a file, found with a memory limit."""
     src = path.read_text(encoding="utf-8")
@@ -525,6 +546,7 @@ def main():
     random.seed(1)
     with tempfile.TemporaryDirectory() as out:
         exe = build_sim(out)
+        check_blocks_copy()
         for rname, radio in RADIOS.items():
             if radio["compile_check"]:
                 check_compile_sizes(lua53, radio["scripts"])

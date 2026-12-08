@@ -7,10 +7,10 @@
 -- .docs/architecture/radio-config.md.
 --
 -- The parts in HELM/, all loaded at start (the GX15 has the memory):
---   proto.lua  bytes, chunks, CRSF, requests and retries
---   data.lua   Info, the settings list (kept on the SD card), the values
---   draw.lua   formatting and every screen; records where to tap
---   ui.lua     keys and taps, editing, save, drop
+--   blocks.lua   the heimdall-radio UI blocks: a copy, see BLOCKS.md
+--   proto.lua    bytes, chunks, CRSF, requests and retries
+--   data.lua     Info, the settings list (kept on the SD card), the values
+--   screens.lua  every screen, and what its rows and buttons do
 --
 -- Roller or keys: move, ENTER edits or sends, EXIT cancels or backs out.
 -- Touch: tap a row to open or edit it, drag to scroll, "<" backs out.
@@ -22,13 +22,11 @@ local DIR = "/SCRIPTS/TOOLS/HELM/"
 
 -- Everything the parts share.
 local H = {
-  screen = "wait", -- wait, load, error, menu, group, dialog
+  screen = "wait", -- wait, load, error, menu, group
   status = "",     -- the load or error screen's text
-  sel = 1, top = 1, menuSel = 1,
   meta = {},       -- [id] = { name, type, kind, unit, flags, min, max, choices }
   vals = {},       -- [id] = raw u32
   unsaved = false,
-  hits = {},       -- this frame's tap targets: { x, y, w, h, fn }
 }
 
 local function use(name)
@@ -37,30 +35,25 @@ local function use(name)
   return chunk(H)
 end
 
-function H.show_toast(text)
-  H.toast = text
-  H.toastAt = getTime()
-end
-
 local function init()
   H.crsf = crossfireTelemetryPush ~= nil and crossfireTelemetryPush() == true
+  H.k = use("blocks").new()
   H.P = use("proto")
   H.A = use("data")
-  H.D = use("draw")
-  H.U = use("ui")
+  H.S = use("screens")
 end
 
-local function run(event, touchState)
-  if not H.crsf then
-    H.D.draw()
-    if event == EVT_VIRTUAL_EXIT or event == EVT_VIRTUAL_ENTER then return 1 end
-    return 0
-  end
-  H.U.input(event or 0, touchState)
+local function run(event, touch)
+  -- While a request is in flight, draw only: nothing to press.
+  local busy = H.P.busy()
+  H.k:frame(busy and 0 or event, touch)
+  H.S.draw()
+  H.k:done()
   if H.leave then return 1 end
-  if H.screen == "wait" and getRSSI() > 0 then H.A.start() end
-  H.P.poll()
-  H.D.draw()
+  if H.crsf then
+    if H.screen == "wait" and getRSSI() > 0 then H.A.start() end
+    H.P.poll()
+  end
   return 0
 end
 

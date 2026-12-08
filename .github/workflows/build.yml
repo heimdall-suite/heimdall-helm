@@ -38,7 +38,12 @@ jobs:
       - name: Run unit tests
         run: python3 scripts/run_tests.py
 
+      - name: Check out heimdall-radio (the GX15's blocks.lua is a copy)
+        run: git clone --quiet https://github.com/heimdall-suite/heimdall-radio.git "$RUNNER_TEMP/heimdall-radio"
+
       - name: Run the radio script tests
+        env:
+          HEIMDALL_RADIO: ${{ runner.temp }}/heimdall-radio
         run: |
           python3 -m venv "$RUNNER_TEMP/lua"
           "$RUNNER_TEMP/lua/bin/pip" install --quiet lupa==2.8

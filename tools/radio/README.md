@@ -12,6 +12,12 @@ copy into the same folders there.
 `radio-test/hcfgtest.lua` is the protocol's bench test, not a settings
 screen.
 
+The GX15's screens are built from the UI blocks of
+[heimdall-radio](https://github.com/heimdall-suite/heimdall-radio):
+`gx15/SCRIPTS/TOOLS/HELM/blocks.lua` is a copy, pinned to the commit
+`BLOCKS.md` next to it names. Change the blocks there, then copy them
+here.
+
 Install: copy `SCRIPTS/TOOLS/helm.lua` and the folder
 `SCRIPTS/TOOLS/HELM/` to `/SCRIPTS/TOOLS/` on the SD card, then SYS >
 Tools > "Helm". The first start reads every setting's description and
