@@ -13,9 +13,10 @@ path:
   PlatformIO is installed, and Linux adds the address and
   undefined-behavior sanitizers. A failing test fails `build`, so blocks
   the merge.
-- **Radio scripts** (#76): `tests/radio/run_lua.py` runs the radio's Lua
-  settings script in a fake EdgeTX against the real protocol core, over
-  S.Port and CRSF, in Lua 5.2 and 5.3. It needs `pip install lupa`, so
+- **Radio scripts** (#76): `tests/radio/run_lua.py` runs each radio's
+  Lua settings script (X9D, GX15) in a fake EdgeTX against the real
+  protocol core, over each link the radio speaks, in Lua 5.2 and 5.3;
+  the GX15's also by touch. It needs `pip install lupa`, so
   `ci_check.py` doesn't run it; CI does, in a step of its own.
 - **Build:** `matek_h743`, `matek_h743_test`, `afroflight32` and
   `nexus_xr`.

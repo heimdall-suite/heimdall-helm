@@ -11,7 +11,7 @@ ExpressLRS to nexus_xr and from an X9D over S.Port to matek_h743
 ([timings below](#measured)). The radio's settings screens: the X9D's
 is tested on the PC and on the bench (`tools/radio/x9d/`,
 [below](#per-radio); X9D, EdgeTX 2.11.6, matek_h743, 2026-12-08); the
-GX15's is still to write.
+GX15's is tested on the PC (`tools/radio/gx15/`), not yet on the radio.
 
 Goal: change Helm's settings from the radio, with no computer. The
 firmware speaks **one protocol**, whatever the radio and whatever the
@@ -347,6 +347,22 @@ needs no script change.
 - Not yet: purpose-built screens (trim, mapping) and output labels from
   the board (`out0` rather than the silkscreen's `S1`; the protocol
   doesn't carry them).
+
+**GX15** (`tools/radio/gx15/SCRIPTS/TOOLS/helm.lua` and `HELM/`; 480x320
+colour touchscreen, internal ExpressLRS, EdgeTX 2.12 or later): the same
+menu, groups and rules as the X9D's, drawn for its screen.
+- CRSF only. Without the internal module on it says so and asks nothing.
+- No memory tricks: every part loads at start, and the whole settings
+  list stays in memory. The SD card list is the X9D's format, written in
+  one go once complete, so a list cut short never lands there.
+- Drawn by the script (`lcd.*`) in the radio theme's colours, not
+  EdgeTX's LVGL widgets, so the PC test covers it. Rows are 36 px, big
+  enough to tap. Each frame records where to tap; a tap on a row is the
+  roller moving there and ENTER, "<" in the title is EXIT, dragging
+  scrolls.
+- Numbers are edited in place with the roller or the step buttons
+  (-100 to +100, Cancel, Set) in the footer; choices (on/off, lists,
+  ports) open a list to tap or roll through.
 
 ## Open questions
 
