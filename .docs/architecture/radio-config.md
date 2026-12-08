@@ -355,11 +355,14 @@ menu, groups and rules as the X9D's, drawn for its screen.
 - No memory tricks: every part loads at start, and the whole settings
   list stays in memory. The SD card list is the X9D's format, written in
   one go once complete, so a list cut short never lands there.
-- Drawn by the script (`lcd.*`) in the radio theme's colours, not
-  EdgeTX's LVGL widgets, so the PC test covers it. Rows are 36 px, big
-  enough to tap. Each frame records where to tap; a tap on a row is the
-  roller moving there and ENTER, "<" in the title is EXIT, dragging
-  scrolls.
+- Drawn with the UI blocks of
+  [heimdall-radio](https://github.com/heimdall-suite/heimdall-radio),
+  shared with the suite's other colour-radio scripts: `HELM/blocks.lua`
+  is a copy pinned to the commit `HELM/BLOCKS.md` names, and the PC test
+  checks it matches. The blocks draw with `lcd.*` in the radio theme's
+  colours, not EdgeTX's LVGL widgets, so the PC test covers them. Rows
+  are 36 px, big enough to tap; a tap on a row is the roller moving there
+  and ENTER, "<" in the title is EXIT, dragging scrolls.
 - Numbers are edited in place with the roller or the step buttons
   (-100 to +100, Cancel, Set) in the footer; choices (on/off, lists,
   ports) open a list to tap or roll through.

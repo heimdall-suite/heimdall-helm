@@ -132,7 +132,6 @@ end
 local function show_menu()
   H.progress = nil
   H.screen = "menu"
-  H.sel, H.top = H.menuSel, 1
 end
 
 -- Asks Helm for every setting's description.
