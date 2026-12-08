@@ -90,7 +90,8 @@ local function draw_group()
   for i = H.top, math.min(#ids, H.top + ROWS - 1) do
     local y = 9 + (i - H.top) * 8
     local editing = edit and i == H.sel
-    lcd.drawText(1, y, H.group.labels[i], (i == H.sel and not editing) and INVERS or 0)
+    local name = H.meta[ids[i]][1]
+    lcd.drawText(1, y, string.match(name, "^[^.]+%.(.+)$") or name, (i == H.sel and not editing) and INVERS or 0)
     local v = editing and edit.v or H.vals[ids[i]]
     lcd.drawText(H.W - 1, y, fmt_value(H.meta[ids[i]], v), RIGHT + (editing and (INVERS + BLINK) or 0))
   end
@@ -100,36 +101,15 @@ end
 function D.draw()
   lcd.clear()
   local screen = H.screen
-  if screen == "wait" then
-    title("Helm")
-    lcd.drawText(1, 20, "No telemetry from the receiver.")
-    lcd.drawText(1, 30, "Is the boat on and bound?")
-    footer("EXIT: leave")
-  elseif screen == "load" then
-    title(head())
-    lcd.drawText(1, 20, H.status)
-    local p = H.progress
-    if p then
-      lcd.drawRectangle(1, 32, H.W - 2, 7)
-      if p[2] > 0 then lcd.drawFilledRectangle(1, 32, math.floor((H.W - 2) * p[1] / p[2]), 7) end
-      lcd.drawText(1, 42, p[1] .. " / " .. p[2] .. (H.P.tries() > 1 and ("  retry " .. H.P.tries()) or ""), SMLSIZE)
-    end
-    -- Lua memory in use: the X9D has little, this shows how close it gets.
-    -- Not in the footer: "Sending..." covers that while loading.
-    lcd.drawText(H.W - 1, 42, string.format("mem %dk", math.floor(collectgarbage("count"))), SMLSIZE + RIGHT)
-    footer()
-  elseif screen == "error" then
-    title(head())
-    lcd.drawText(1, 20, H.status)
-    footer("ENTER: try again  EXIT: leave")
-  elseif screen == "menu" then
+  if screen == "menu" then
     local rows = H.U.menu_rows()
     scroll(#rows)
     title(head())
     for i = H.top, math.min(#rows, H.top + ROWS - 1) do
       lcd.drawText(1, 9 + (i - H.top) * 8, rows[i], i == H.sel and INVERS or 0)
     end
-    footer(H.unsaved and "* unsaved changes" or nil)
+    -- Lua memory in use, as on the loading screen.
+    footer(H.unsaved and "* unsaved changes" or string.format("mem %dk", math.floor(collectgarbage("count"))))
   elseif screen == "group" then
     draw_group()
   elseif screen == "dialog" then

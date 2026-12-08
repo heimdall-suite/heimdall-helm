@@ -27,9 +27,21 @@ Reader.__index = Reader
 function Reader:u8() local v = self.m[self.p] or 0; self.p = self.p + 1; return v end
 function Reader:u16() return self:u8() + self:u8() * 256 end
 function Reader:u32() return self:u16() + self:u16() * 65536 end
+-- 8 characters at a time: one at a time leaves a new string per byte for
+-- the garbage collector, about 10 KB for a 140-byte choice list.
 function Reader:str()
-  local n, s = self:u8(), ""
-  for _ = 1, n do s = s .. string.char(self:u8()) end
+  local n, s, m = self:u8(), "", self.m
+  local p = self.p
+  local e = p + n - 1
+  while p + 7 <= e do
+    s = s .. string.char(m[p], m[p + 1], m[p + 2], m[p + 3], m[p + 4], m[p + 5], m[p + 6], m[p + 7])
+    p = p + 8
+  end
+  while p <= e do
+    s = s .. string.char(m[p])
+    p = p + 1
+  end
+  self.p = e + 1
   return s
 end
 

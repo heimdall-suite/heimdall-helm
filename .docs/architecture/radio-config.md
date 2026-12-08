@@ -324,8 +324,13 @@ links ([CI](../ci.md)).
 its parts in `HELM/`): generic, driven by `ParamMeta`, so a new setting
 needs no script change.
 - In parts, loaded by a small `helm.lua`: as one 22 KB file the X9D
-  ran out of memory compiling it. The PC test checks each part's
-  compile memory against `hcfgtest.lua`'s, which the X9D compiles.
+  ran out of memory compiling it, and with every part loaded it ran out
+  reading the settings (about 48 KB in use). So the parts load in two
+  phases: reading (link, SD card list, loading) and menu (link, SD card
+  list, screens, editing). The PC test checks each part's compile memory
+  against `hcfgtest.lua`'s, which the X9D compiles, and prints the peak
+  memory. EdgeTX's integers are 32 bits there: a u32 at 2^31 or above
+  reads negative.
 - Settings are grouped by the first part of their name (`out0.min`,
   `out0.fs` under `out0`); hidden ones aren't shown, "not from the
   radio" ones are shown read-only.

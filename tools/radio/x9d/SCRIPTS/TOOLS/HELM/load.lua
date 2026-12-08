@@ -1,13 +1,13 @@
 -- Helm settings, X9D: Info, the settings list, the values (#76). Run by
--- ../helm.lua with the shared table; dropped from memory between uses.
+-- ../helm.lua with the shared table, only while loading: the screens and
+-- editing aren't in memory then.
 --
 -- The settings list is read once per firmware version and kept on the
--- SD card (helm_<board>.dat, one line per setting): 87 ParamMeta
--- requests take about a minute over S.Port. It never sits in memory as
--- a whole: the X9D ran out holding it. Memory keeps the group names, and
--- the descriptions of the one group open (H.meta).
+-- SD card (cache.lua): 87 ParamMeta requests take about a minute over
+-- S.Port. Each description goes straight to the file; memory keeps only
+-- the groups, as setting ids.
 local H = ...
-local P = H.P
+local P, C = H.P, H.C
 local band = bit32.band
 
 local L = {}
@@ -20,92 +20,25 @@ local function fail(text)
   H.status = text
 end
 
-local function cache_path()
-  return "/SCRIPTS/TOOLS/HELM/helm_" .. string.gsub(H.info.board, "[^%w_%-]", "_") .. ".dat"
-end
-
-local function cache_key()
-  return "v1|" .. H.info.fw .. "|" .. H.info.count
-end
-
 local function write(mode, line)
-  local f = io.open(cache_path(), mode)
+  local f = io.open(C.path(), mode)
   if f == nil then return end
   io.write(f, line, "\n")
   io.close(f)
-end
-
-local function split(line)
-  local out, pos = {}, 1
-  while true do
-    local e = string.find(line, "|", pos, true)
-    if e == nil then
-      out[#out + 1] = string.sub(line, pos)
-      return out
-    end
-    out[#out + 1] = string.sub(line, pos, e - 1)
-    pos = e + 1
-  end
-end
-
--- Calls fn(id, fields) for every setting in the SD card's list, a line
--- at a time. False if there's no list, or it's for another firmware.
-local function read_cache(fn)
-  local f = io.open(cache_path(), "r")
-  if f == nil then return false end
-  local id, rest, ok = -1, "", true
-  while ok do
-    local s = io.read(f, 128)
-    if s == nil or #s == 0 then break end
-    rest = rest .. s
-    while ok do
-      local e = string.find(rest, "\n", 1, true)
-      if e == nil then break end
-      local line = string.sub(rest, 1, e - 1)
-      rest = string.sub(rest, e + 1)
-      if id < 0 then
-        ok = line == cache_key()
-      else
-        local p = split(line)
-        ok = #p == 8
-        if ok then fn(id, p) end
-      end
-      id = id + 1
-    end
-  end
-  io.close(f)
-  return ok and id == H.info.count
 end
 
 -- Groups by the name's first part: out0.min and out0.fs under "out0".
 local groups, byName
 local function add(id, name, flags)
   if band(flags, F_HIDDEN) ~= 0 then return end
-  local dot = string.find(name, ".", 1, true)
-  local g = dot and string.sub(name, 1, dot - 1) or "general"
+  local g = string.match(name, "^([^.]+)%.") or "general"
   local grp = byName[g]
   if grp == nil then
-    grp = { name = g, ids = {}, labels = {} }
+    grp = { name = g, ids = {} }
     byName[g] = grp
     groups[#groups + 1] = grp
   end
   grp.ids[#grp.ids + 1] = id
-  grp.labels[#grp.labels + 1] = dot and string.sub(name, dot + 1) or name
-end
-
--- The descriptions of one group's settings into H.meta, from the SD card.
-function L.open_group(grp)
-  local want = {}
-  for i = 1, #grp.ids do want[grp.ids[i]] = true end
-  H.meta = {}
-  local ok = read_cache(function(id, p)
-    if want[id] then
-      H.meta[id] = { p[1], tonumber(p[2]), tonumber(p[3]), tonumber(p[4]), tonumber(p[5]),
-        tonumber(p[6]), tonumber(p[7]), p[8] }
-    end
-  end)
-  if not ok then fail("Settings list unreadable: Read settings again") end
-  return ok
 end
 
 -- Every value, then done(). A lost chunk costs the whole reply, so S.Port
@@ -180,13 +113,13 @@ function L.start()
     end
     H.unsaved = band(flags, 1) ~= 0
     groups, byName = {}, {}
-    if not H.noCache and read_cache(function(id, p) add(id, p[1], tonumber(p[5])) end) then
+    if not H.noCache and C.read(function(id, p) add(id, p[1], tonumber(p[5])) end) then
       L.load_values(show_menu)
     else
       H.noCache = false
       groups, byName = {}, {}
       H.status = "Reading settings (once)"
-      write("w", cache_key())
+      write("w", C.key())
       load_meta(0)
     end
   end, function(s) fail("Helm: " .. P.status_text(s)) end)

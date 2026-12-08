@@ -18,8 +18,9 @@ Tools > "Helm". The first start reads every setting's description and
 keeps it in that folder (`helm_<board>.dat`); that takes about a minute
 over S.Port, and happens again only after a firmware update.
 
-`helm.lua` only loads the parts in `HELM/`: the X9D ran out of memory
-compiling the script as one 22 KB file. Keep each part small: the PC
+`helm.lua` only loads the parts in `HELM/`, in two phases (reading, then
+the menu): the X9D ran out of memory compiling the script as one 22 KB
+file, and again reading the settings with every part loaded. Keep each part small: the PC
 test checks that each compiles in under 3/4 of the memory
 `hcfgtest.lua` needs, which is known to compile on the X9D.
 

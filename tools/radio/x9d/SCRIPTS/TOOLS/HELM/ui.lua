@@ -26,12 +26,17 @@ end
 local function do_revert()
   P.request(P.REVERT, {}, function()
     H.unsaved = false
+    -- Read the values back in the loading phase: helm.lua drops this
+    -- part and the screens first, then runs `pending`.
     H.screen = "load"
-    H.loader().load_values(function()
-      H.screen = "menu"
-      H.progress = nil
-      H.show_toast("Changes dropped")
-    end)
+    H.status = "Reading values"
+    H.pending = function()
+      H.loader().load_values(function()
+        H.screen = "menu"
+        H.progress = nil
+        H.show_toast("Changes dropped")
+      end)
+    end
   end, function(s) H.show_toast("Drop: " .. P.status_text(s)) end)
 end
 
@@ -49,10 +54,13 @@ local function menu_enter()
   local sel = H.sel
   if sel <= n then
     H.menuSel = sel
-    if H.loader().open_group(H.groups[sel]) then
+    if H.C.open_group(H.groups[sel]) then
       H.group = H.groups[sel]
       H.screen = "group"
       H.sel, H.top = 1, 1
+    else
+      H.screen = "error"
+      H.status = "Settings list unreadable"
     end
   elseif sel == n + 1 then
     open_dialog({ "Save all changes?", "Outputs may pause 1-2 s." }, {
@@ -63,7 +71,7 @@ local function menu_enter()
   else
     H.menuSel = sel
     H.noCache = true
-    H.loader().start()
+    H.screen = "wait" -- helm.lua starts over, in the loading phase
   end
 end
 
@@ -167,10 +175,7 @@ function U.keys(event)
   local nextk = event == EVT_VIRTUAL_NEXT or event == EVT_VIRTUAL_NEXT_REPT
   local enter, exit = event == EVT_VIRTUAL_ENTER, event == EVT_VIRTUAL_EXIT
   local screen = H.screen
-  if screen == "wait" or screen == "error" then
-    if exit then H.leave = true
-    elseif enter then H.screen = "wait" end
-  elseif screen == "menu" then
+  if screen == "menu" then
     if prev then move(#U.menu_rows(), -1)
     elseif nextk then move(#U.menu_rows(), 1)
     elseif enter then menu_enter()
