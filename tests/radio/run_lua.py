@@ -18,7 +18,10 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "tools/radio/x9d/SCRIPTS/TOOLS/helm.lua"
+SCRIPTS = ROOT / "tools/radio/x9d/SCRIPTS"
+# Known to compile on the X9D (2026-12-07); helm.lua as one 22 KB file
+# didn't: "not enough memory" before it ran.
+REFERENCE = ROOT / "tools/radio-test/hcfgtest.lua"
 
 failures = 0
 
@@ -122,6 +125,7 @@ io = {
   write = function(f, ...) return f:write(...) end,
   close = function(f) return f:close() end,
 }
+function loadScript(p) return assert(loadfile(root .. p)) end
 """
 
 
@@ -139,7 +143,7 @@ class Radio:
             "sd_root": lambda: sd,
         })
         self.lua.execute(FAKE, py)
-        tool = self.lua.execute(SCRIPT.read_text(encoding="utf-8"))
+        tool = self.lua.eval('loadScript("/SCRIPTS/TOOLS/helm.lua")')()
         self.run_fn = tool["run"]
         tool["init"]()
         self.events = {k: self.lua.globals()["EVT_VIRTUAL_" + k] for k in
@@ -259,7 +263,7 @@ def run_scenario(lua_mod, helm, link, sd):
     r.rssi = 100
     r.settle()
     check(name + ": first run reads every setting", helm.metas >= 87)
-    check(name + ": settings list on the SD card", (pathlib.Path(sd) / "SCRIPTS/TOOLS/helm_sim.dat").exists())
+    check(name + ": settings list on the SD card", (pathlib.Path(sd) / "SCRIPTS/TOOLS/HELM/helm_sim.dat").exists())
     rows = r.lines()
     check(name + ": menu shows groups", "general" in rows and "gps" in rows)
     check(name + ": title has the board", any("Helm sim" in s for s in rows))
@@ -387,6 +391,31 @@ def run_scenario(lua_mod, helm, link, sd):
     check(name + ": read again asks every setting", helm.metas - before >= 87)
 
 
+def compile_peak(lua_mod, path):
+    """Bytes Lua needs to compile a file, found with a memory limit."""
+    src = path.read_text(encoding="utf-8")
+    lo, hi = 0, 1 << 21
+    while hi - lo > 512:
+        mid = (lo + hi) // 2
+        lua = lua_mod.LuaRuntime(max_memory=mid)
+        try:
+            lua.eval("function(s) return assert(load(s)) and 1 end")(src)
+            hi = mid
+        except Exception:
+            lo = mid
+    return hi - lua_mod.LuaRuntime(max_memory=1 << 24).get_memory_used()
+
+
+def check_compile_sizes(lua_mod):
+    """Every file compiles alone on the radio, so each must stay well under
+    what hcfgtest.lua needs: PC numbers, only the ratio means anything."""
+    ref = compile_peak(lua_mod, REFERENCE)
+    for path in sorted(SCRIPTS.rglob("*.lua")):
+        peak = compile_peak(lua_mod, path)
+        check("compiles in %d%% of hcfgtest's memory: %s" % (100 * peak // ref, path.relative_to(SCRIPTS)),
+              peak <= ref * 3 // 4)
+
+
 def main():
     try:
         import lupa
@@ -400,10 +429,11 @@ def main():
     random.seed(1)
     with tempfile.TemporaryDirectory() as out:
         exe = build_sim(out)
+        check_compile_sizes(lua53)
         for mod in (lua52, lua53):
             for link in ("s", "c"):
                 sd = pathlib.Path(out) / ("sd_" + mod.__name__.split(".")[-1] + link)
-                (sd / "SCRIPTS/TOOLS").mkdir(parents=True)
+                shutil.copytree(SCRIPTS, sd / "SCRIPTS")
                 print("==", mod.__name__.split(".")[-1], "S.Port" if link == "s" else "CRSF")
                 scenario(mod, exe, link, str(sd))
     print("FAILED: %d" % failures if failures else "All radio script tests passed.")

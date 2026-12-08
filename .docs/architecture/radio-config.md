@@ -320,13 +320,17 @@ the radio's SD card: a protocol change and its screens go in one PR.
 the real core and settings store (`tests/radio/helm_sim.c`), over both
 links ([CI](../ci.md)).
 
-**X9D** (`tools/radio/x9d/SCRIPTS/TOOLS/helm.lua`, a tool script):
-generic, driven by `ParamMeta`, so a new setting needs no script change.
+**X9D** (`tools/radio/x9d/SCRIPTS/TOOLS/helm.lua`, a tool script, and
+its parts in `HELM/`): generic, driven by `ParamMeta`, so a new setting
+needs no script change.
+- In parts, loaded by a small `helm.lua`: as one 22 KB file the X9D
+  ran out of memory compiling it. The PC test checks each part's
+  compile memory against `hcfgtest.lua`'s, which the X9D compiles.
 - Settings are grouped by the first part of their name (`out0.min`,
   `out0.fs` under `out0`); hidden ones aren't shown, "not from the
   radio" ones are shown read-only.
 - The settings list is read once per firmware version and kept on the
-  SD card (`helm_<board>.dat`): 87 `ParamMeta` requests take about a
+  SD card (`HELM/helm_<board>.dat`): 87 `ParamMeta` requests take about a
   minute over S.Port. Values are read at every start, 16 at a time over
   S.Port (a lost chunk costs the whole reply), 62 over CRSF.
 - A change is a `SetValue` on ENTER; "Save changes" and "Drop changes"
