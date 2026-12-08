@@ -54,7 +54,10 @@ local function menu_enter()
   local sel = H.sel
   if sel <= n then
     H.menuSel = sel
-    if H.C.open_group(H.groups[sel]) then
+    H.log("open " .. H.groups[sel].name)
+    local ok = H.C.open_group(H.groups[sel])
+    H.log("opened " .. tostring(ok))
+    if ok then
       H.group = H.groups[sel]
       H.screen = "group"
       H.sel, H.top = 1, 1

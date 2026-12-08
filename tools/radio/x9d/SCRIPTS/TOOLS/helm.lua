@@ -40,10 +40,12 @@ local LOADING = { wait = true, load = true, error = true }
 -- Runs HELM/<name>.lua with H; returns what it returns.
 function H.use(name)
   collectgarbage()
+  H.log("use " .. name)
   local chunk, err = loadScript(DIR .. name .. ".lua")
   if chunk == nil then error(name .. ".lua: " .. tostring(err)) end
   local part = chunk(H)
   collectgarbage()
+  H.log("used " .. name)
   return part
 end
 
@@ -64,6 +66,15 @@ end
 function H.loader()
   if H.L == nil then H.L = H.use("load") end
   return H.L
+end
+
+-- One line per step that loads or reads something, with the memory in
+-- use, to /LOGS/helm.txt: when the radio hangs, the last line says where.
+function H.log(text)
+  local f = io.open("/LOGS/helm.txt", "a")
+  if f == nil then return end
+  io.write(f, getTime(), " ", math.floor(collectgarbage("count")), "k ", text, "\n")
+  io.close(f)
 end
 
 function H.show_toast(text)
@@ -102,6 +113,7 @@ local function init()
   else
     H.link = "sport"
   end
+  H.log("start")
   compile_all()
   H.P = H.use("proto")
   H.C = H.use("cache")
@@ -112,11 +124,13 @@ local function run(event)
     if H.U ~= nil then
       H.U, H.D = nil, nil
       collectgarbage()
+      H.log("dropped draw, ui")
     end
     -- Work the menu phase left for this one, once its parts are gone.
     if H.pending ~= nil then
       local fn = H.pending
       H.pending = nil
+      H.log("pending")
       fn()
     end
     if event == EVT_VIRTUAL_EXIT and H.screen ~= "load" then return 1 end
@@ -125,6 +139,7 @@ local function run(event)
     if H.L ~= nil and not H.P.busy() then
       H.L = nil
       collectgarbage()
+      H.log("dropped load")
     end
     if H.U == nil then
       H.D = H.use("draw")
@@ -135,6 +150,12 @@ local function run(event)
   end
   if H.screen == "wait" and getRSSI() > 0 then H.loader().start() end
   H.P.poll()
+  -- A full collection every run. Lua's own pace lets garbage grow to
+  -- about as much again as what's live before it collects, and on the
+  -- X9D Lua shares its memory with EdgeTX: the radio hung (not just the
+  -- script) after a Drop changes and a group open. The "mem" figures
+  -- then show what's live.
+  collectgarbage()
   -- The menu parts load next run when poll() just finished loading.
   if LOADING[H.screen] or H.D == nil then draw_loading() else H.D.draw() end
   return 0
