@@ -11,7 +11,7 @@ ExpressLRS to nexus_xr and from an X9D over S.Port to matek_h743
 ([timings below](#measured)). The radio's settings screens: the X9D's
 is tested on the PC and on the bench (`tools/radio/x9d/`,
 [below](#per-radio); X9D, EdgeTX 2.11.6, matek_h743, 2026-12-08); the
-GX15's is tested on the PC (`tools/radio/gx15/`), not yet on the radio.
+GX15's too (`tools/radio/gx15/`; nexus_xr, 2026-12-08).
 
 Goal: change Helm's settings from the radio, with no computer. The
 firmware speaks **one protocol**, whatever the radio and whatever the
