@@ -110,10 +110,12 @@ function D.draw()
     if p then
       lcd.drawRectangle(1, 32, H.W - 2, 7)
       if p[2] > 0 then lcd.drawFilledRectangle(1, 32, math.floor((H.W - 2) * p[1] / p[2]), 7) end
-      lcd.drawText(1, 42, p[1] .. " / " .. p[2], SMLSIZE)
+      lcd.drawText(1, 42, p[1] .. " / " .. p[2] .. (H.P.tries() > 1 and ("  retry " .. H.P.tries()) or ""), SMLSIZE)
     end
     -- Lua memory in use: the X9D has little, this shows how close it gets.
-    footer(string.format("mem %dk", math.floor(collectgarbage("count"))) .. (H.P.tries() > 1 and (", retry " .. H.P.tries()) or ""))
+    -- Not in the footer: "Sending..." covers that while loading.
+    lcd.drawText(H.W - 1, 42, string.format("mem %dk", math.floor(collectgarbage("count"))), SMLSIZE + RIGHT)
+    footer()
   elseif screen == "error" then
     title(head())
     lcd.drawText(1, 20, H.status)
