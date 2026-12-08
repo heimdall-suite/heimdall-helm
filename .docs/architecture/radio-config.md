@@ -9,9 +9,9 @@ config task and the link adapters are in `lib/radio_cfg/`,
 (`tools/radio-test/hcfgtest.lua`) ran every v1 message from a GX15 over
 ExpressLRS to nexus_xr and from an X9D over S.Port to matek_h743
 ([timings below](#measured)). The radio's settings screens: the X9D's
-is written and tested on the PC (`tools/radio/x9d/`,
-[below](#per-radio)), not yet on the radio; the GX15's is still to
-write.
+is tested on the PC and on the bench (`tools/radio/x9d/`,
+[below](#per-radio); X9D, EdgeTX 2.11.6, matek_h743, 2026-12-08); the
+GX15's is still to write.
 
 Goal: change Helm's settings from the radio, with no computer. The
 firmware speaks **one protocol**, whatever the radio and whatever the

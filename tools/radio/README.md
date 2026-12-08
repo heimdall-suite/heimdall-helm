@@ -6,7 +6,7 @@ copy into the same folders there.
 
 | Radio | Script | Link | Status |
 |---|---|---|---|
-| Taranis X9D | `x9d/SCRIPTS/TOOLS/helm.lua` | S.Port (CRSF if it has a CRSF module) | tested on the PC, not yet on the radio |
+| Taranis X9D | `x9d/SCRIPTS/TOOLS/helm.lua` | S.Port (CRSF if it has a CRSF module) | bench-tested (EdgeTX 2.11.6, matek_h743) |
 | RadioMaster GX15 | not yet | CRSF | |
 
 `radio-test/hcfgtest.lua` is the protocol's bench test, not a settings
