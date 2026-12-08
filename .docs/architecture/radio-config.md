@@ -331,7 +331,9 @@ needs no script change.
   radio" ones are shown read-only.
 - The settings list is read once per firmware version and kept on the
   SD card (`HELM/helm_<board>.dat`): 87 `ParamMeta` requests take about a
-  minute over S.Port. Values are read at every start, 16 at a time over
+  minute over S.Port. Memory never holds the whole list (the X9D ran out
+  doing that): each description goes straight to the file, and opening a
+  group reads only that group's back. Values are read at every start, 16 at a time over
   S.Port (a lost chunk costs the whole reply), 62 over CRSF.
 - A change is a `SetValue` on ENTER; "Save changes" and "Drop changes"
   are on the main menu, each asked first; leaving with unsaved changes

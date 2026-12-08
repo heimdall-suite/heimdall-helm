@@ -143,6 +143,7 @@ class Radio:
             "sd_root": lambda: sd,
         })
         self.lua.execute(FAKE, py)
+        self.base = self.live()
         tool = self.lua.eval('loadScript("/SCRIPTS/TOOLS/helm.lua")')()
         self.run_fn = tool["run"]
         tool["init"]()
@@ -150,6 +151,8 @@ class Radio:
                        ["ENTER", "EXIT", "PREV", "NEXT", "INC", "DEC", "INC_REPT", "DEC_REPT"]}
         self.frame = []
         self.left = False
+        self.steps = 0
+        self.peak = 0  # KB of live Lua memory the script adds (64-bit PC: about twice the radio's)
 
     # S.Port: a frame's data ID is chunk bytes 1-2, the value bytes 3-6.
     def sport_push(self, phys, prim, app, value):
@@ -181,9 +184,15 @@ class Radio:
     def step(self, event=0):
         self.lua.globals()["tick"](5)
         r = self.run_fn(event)
+        self.steps += 1
+        if self.steps % 10 == 0:
+            self.peak = max(self.peak, self.live() - self.base)
         self.frame = sorted((t[2], t[1], t[3], t[4]) for t in self.lua.globals()["frame_take"]().values())
         if r == 1:
             self.left = True
+
+    def live(self):
+        return self.lua.eval("(function() collectgarbage() return (collectgarbage('count')) end)()")
 
     def key(self, name, settle=True):
         self.step(self.events[name])
@@ -263,6 +272,7 @@ def run_scenario(lua_mod, helm, link, sd):
     r.rssi = 100
     r.settle()
     check(name + ": first run reads every setting", helm.metas >= 87)
+    print("       the script's peak live memory in the first load: %.0f KB (PC)" % r.peak)
     check(name + ": settings list on the SD card", (pathlib.Path(sd) / "SCRIPTS/TOOLS/HELM/helm_sim.dat").exists())
     rows = r.lines()
     check(name + ": menu shows groups", "general" in rows and "gps" in rows)

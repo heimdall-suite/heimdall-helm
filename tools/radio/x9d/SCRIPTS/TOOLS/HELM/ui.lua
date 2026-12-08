@@ -49,9 +49,11 @@ local function menu_enter()
   local sel = H.sel
   if sel <= n then
     H.menuSel = sel
-    H.group = H.groups[sel]
-    H.screen = "group"
-    H.sel, H.top = 1, 1
+    if H.loader().open_group(H.groups[sel]) then
+      H.group = H.groups[sel]
+      H.screen = "group"
+      H.sel, H.top = 1, 1
+    end
   elseif sel == n + 1 then
     open_dialog({ "Save all changes?", "Outputs may pause 1-2 s." }, {
       { "Save", function() do_save() end }, { "Cancel" } })
@@ -97,14 +99,14 @@ local function port_values(m)
   return out
 end
 
-local function start_edit(row)
-  local m = H.meta[row.id]
+local function start_edit(id)
+  local m = H.meta[id]
   if band(m[5], F_NO_RADIO) ~= 0 then
     H.show_toast("Set from the CLI only")
     return
   end
-  local v = H.vals[row.id]
-  local e = { id = row.id, m = m, old = v, reps = 0 }
+  local v = H.vals[id]
+  local e = { id = id, m = m, old = v, reps = 0 }
   if m[3] == K_BOOL then
     e.list = { 0, 1 }
   elseif m[3] == K_ENUM then
@@ -180,9 +182,9 @@ function U.keys(event)
         step_edit(-1, event == EVT_VIRTUAL_DEC_REPT)
       elseif enter then send_edit()
       elseif exit then H.edit = nil end
-    elseif prev then move(#H.group.rows, -1)
-    elseif nextk then move(#H.group.rows, 1)
-    elseif enter then start_edit(H.group.rows[H.sel])
+    elseif prev then move(#H.group.ids, -1)
+    elseif nextk then move(#H.group.ids, 1)
+    elseif enter then start_edit(H.group.ids[H.sel])
     elseif exit then
       H.screen = "menu"
       H.sel, H.top = H.menuSel, 1

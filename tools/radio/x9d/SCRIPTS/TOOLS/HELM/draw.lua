@@ -82,18 +82,17 @@ local function hint(m)
 end
 
 local function draw_group()
-  local rows, edit = H.group.rows, H.edit
-  scroll(#rows)
+  local ids, edit = H.group.ids, H.edit
+  scroll(#ids)
   title(H.group.name .. (H.unsaved and " *" or ""))
-  for i = H.top, math.min(#rows, H.top + ROWS - 1) do
-    local m = H.meta[rows[i].id]
+  for i = H.top, math.min(#ids, H.top + ROWS - 1) do
     local y = 9 + (i - H.top) * 8
     local editing = edit and i == H.sel
-    lcd.drawText(1, y, rows[i].label, (i == H.sel and not editing) and INVERS or 0)
-    local v = editing and (edit.v % 4294967296) or H.vals[rows[i].id]
-    lcd.drawText(H.W - 1, y, fmt_value(m, v), RIGHT + (editing and (INVERS + BLINK) or 0))
+    lcd.drawText(1, y, H.group.labels[i], (i == H.sel and not editing) and INVERS or 0)
+    local v = editing and (edit.v % 4294967296) or H.vals[ids[i]]
+    lcd.drawText(H.W - 1, y, fmt_value(H.meta[ids[i]], v), RIGHT + (editing and (INVERS + BLINK) or 0))
   end
-  footer(hint(H.meta[rows[H.sel].id]))
+  footer(hint(H.meta[ids[H.sel]]))
 end
 
 function D.draw()
@@ -113,7 +112,8 @@ function D.draw()
       if p[2] > 0 then lcd.drawFilledRectangle(1, 32, math.floor((H.W - 2) * p[1] / p[2]), 7) end
       lcd.drawText(1, 42, p[1] .. " / " .. p[2], SMLSIZE)
     end
-    footer(H.P.tries() > 1 and ("retry " .. H.P.tries()) or nil)
+    -- Lua memory in use: the X9D has little, this shows how close it gets.
+    footer(string.format("mem %dk", math.floor(collectgarbage("count"))) .. (H.P.tries() > 1 and (", retry " .. H.P.tries()) or ""))
   elseif screen == "error" then
     title(head())
     lcd.drawText(1, 20, H.status)
