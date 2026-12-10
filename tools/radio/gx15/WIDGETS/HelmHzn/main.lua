@@ -4,7 +4,8 @@
 --
 -- Install: copy WIDGETS/HelmHzn/ to the SD card, discover sensors once
 -- (MODEL > Telemetry > Discover) so Ptch and Roll exist, then add the
--- widget to a screen. Helm sends attitude only while the estimate is
+-- widget to a screen. Ptch and Roll can stay in radians (EdgeTX's
+-- default) or be set to degrees. Helm sends attitude only while the estimate is
 -- good (status OK or UNCALIBRATED), ten times a second.
 --
 -- Signs, as Helm's: pitch + is bow up, roll + is right side down. So bow
@@ -15,14 +16,22 @@
 -- thing, and a widget can't share the tool script's copy.
 
 local RANGE = 15        -- degrees of pitch from the middle to the top edge
-local STALE = 100       -- 10 ms ticks without a new value: shown as stale
+-- 10 ms ticks without a new value: shown as stale. EdgeTX keeps the last
+-- value when Helm stops sending; a board lying still can repeat one for
+-- a while too, so this is long.
+local STALE = 300
 local LOOKUP = 200      -- retry finding the sensors this often
 
 local DEG = 180 / math.pi
 
+-- A sensor's id and its factor to degrees. EdgeTX gives Ptch and Roll
+-- in radians, but the unit can be changed to degrees on the telemetry
+-- page; getValue then gives degrees. Anything else is taken as radians.
 local function sensor(name)
   local f = getFieldInfo(name)
-  return f and f.id or nil
+  if f == nil then return nil, nil end
+  if UNIT_DEGREE ~= nil and f.unit == UNIT_DEGREE then return f.id, 1 end
+  return f.id, DEG
 end
 
 local function create(zone, options)
@@ -127,8 +136,10 @@ end
 local function refresh(w, event, touch)
   local z = w.zone
   local now = getTime()
-  if (w.pid == nil or w.rid == nil) and now - w.at >= LOOKUP then
-    w.pid, w.rid, w.at = sensor("Ptch"), sensor("Roll"), now
+  if now - w.at >= LOOKUP then -- again and again: a unit can be changed
+    w.pid, w.pk = sensor("Ptch")
+    w.rid, w.rk = sensor("Roll")
+    w.at = now
   end
   local small = z.h < 100 or z.w < 200
   local font = small and SMLSIZE or 0
@@ -141,7 +152,7 @@ local function refresh(w, event, touch)
   local p, r = getValue(w.pid), getValue(w.rid)
   if type(p) ~= "number" or type(r) ~= "number" then p, r = 0, 0 end
   if p ~= w.p or r ~= w.r then w.p, w.r, w.last = p, r, now end
-  local pitch, roll = p * DEG, r * DEG
+  local pitch, roll = p * w.pk, r * w.rk
   local link = getRSSI() > 0
   local stale = not link or now - w.last > STALE
 
