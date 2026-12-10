@@ -15,8 +15,22 @@ screen.
 The GX15's screens are built from the UI blocks of
 [heimdall-radio](https://github.com/heimdall-suite/heimdall-radio):
 `gx15/SCRIPTS/TOOLS/HELM/blocks.lua` is a copy, pinned to the commit
-`BLOCKS.md` next to it names. Change the blocks there, then copy them
-here.
+`BLOCKS.md` next to it names (blocks v2). Change the blocks there, then
+copy them here.
+
+To see the GX15 script without a radio, run it in heimdall-radio's
+workbench (a fake EdgeTX in the browser) against a fake Helm:
+`bench/bench.json` puts the script on its SD card and runs
+`bench/fake_helm.lua` first, which answers the protocol over a fake CRSF
+link with a dozen settings. With heimdall-radio next to this repo:
+
+    cd ../heimdall-radio/workbench
+    npm install
+    node server.js --config ../../heimdall-helm/tools/radio/bench/bench.json
+
+then open http://localhost:5480 and pick `/SCRIPTS/TOOLS/helm.lua`.
+The fake is for looking; `run_lua.py` tests the script against Helm's
+own protocol code.
 
 Install: copy `SCRIPTS/TOOLS/helm.lua` and the folder
 `SCRIPTS/TOOLS/HELM/` to `/SCRIPTS/TOOLS/` on the SD card, then SYS >

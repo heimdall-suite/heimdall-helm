@@ -1,8 +1,10 @@
 -- Helm settings, GX15: every screen, and what its rows and buttons do
 -- (#76). Run by ../helm.lua with the shared table; drawn with the
--- heimdall-radio blocks (blocks.lua, H.k), which also take the input.
+-- heimdall-radio blocks v2 (blocks.lua: H.B, the kit H.k), which also
+-- take the input.
 local H = ...
-local P, A, k = H.P, H.A, H.k
+local P, A, B, k = H.P, H.A, H.B, H.k
+local L = B.layout
 local band = bit32.band
 
 local S = {}
@@ -13,10 +15,10 @@ local K_NUMBER, K_BOOL, K_ENUM, K_PORT = 0, 1, 2, 3
 local U_CDEG = 3
 local UNITS = { [0] = "", " us", " mdps", "", " ms", " Hz", " mg", " dps" }
 
-local menuList = { sel = 1 }
-local groupList = { sel = 1 }
-local dialog -- { sel, lines, buttons } while a question is open
-local edit   -- the setting being changed: { id, m, old, v } or, for a list, { ..., list, labels, pick }
+local menuList = B.list(0)
+local groupList = B.list(0)
+local dialog -- { lines, buttons } while a question is open
+local edit   -- the setting being changed: { id, m, old, num } or, for a list, { ..., list, ch }
 
 ---------------------------------------------------------------- formatting
 
@@ -77,12 +79,14 @@ local function head()
   return "Helm " .. (H.info and H.info.board or "") .. (H.unsaved and " *" or "")
 end
 
+local function busy() return P.busy() and "Sending..." or nil end
+
 local function leave() H.leave = true end
 
 ---------------------------------------------------------------- actions
 
 local function ask(lines, buttons)
-  dialog = { sel = 1, lines = lines, buttons = buttons }
+  dialog = { lines = lines, buttons = buttons }
 end
 
 local function close(fn)
@@ -95,9 +99,9 @@ end
 local function do_save(after)
   P.request(P.SAVE, {}, function()
     H.unsaved = false
-    k:toast("Saved")
+    k:toast("Saved", "ok")
     if after then after() end
-  end, function(s) k:toast("Save: " .. P.status_text(s)) end)
+  end, function(s) k:toast("Save: " .. P.status_text(s), "warn") end)
 end
 
 local function do_revert()
@@ -106,9 +110,9 @@ local function do_revert()
     A.load_values(function()
       H.screen = "menu"
       H.progress = nil
-      k:toast("Changes dropped")
+      k:toast("Changes dropped", "ok")
     end)
-  end, function(s) k:toast("Drop: " .. P.status_text(s)) end)
+  end, function(s) k:toast("Drop: " .. P.status_text(s), "warn") end)
 end
 
 local function menu_back()
@@ -154,17 +158,17 @@ local function send(v)
     H.vals[e.id] = v
     H.unsaved = true
     if band(e.m.flags, F_REBOOT) ~= 0 then
-      k:toast("Set: save, then reboot to apply")
+      k:toast("Set: save, then reboot to apply", "ok")
     else
-      k:toast("Set, not saved yet")
+      k:toast("Set, not saved yet", "ok")
     end
-  end, function(s) k:toast(P.status_text(s)) end)
+  end, function(s) k:toast(P.status_text(s), "warn") end)
 end
 
 local function start_edit(id)
   local m = H.meta[id]
   if band(m.flags, F_NO_RADIO) ~= 0 then
-    k:toast("Set from the CLI only")
+    k:toast("Set from the CLI only", "warn")
     return
   end
   local v = H.vals[id]
@@ -177,63 +181,79 @@ local function start_edit(id)
     e.list = port_values(m)
   end
   if e.list then
-    e.labels, e.pick = {}, { idx = 1 }
+    local labels, current = {}, nil
     for i = 1, #e.list do
-      e.labels[i] = fmt_value(m, e.list[i])
-      if e.list[i] == v then e.pick.idx, e.current = i, i end
+      labels[i] = fmt_value(m, e.list[i])
+      if e.list[i] == v then current = i end
     end
+    e.ch = B.choice(labels, current)
   else
-    e.v = signed(m, v)
+    e.num = B.number({ value = signed(m, v), min = signed(m, m.min), max = signed(m, m.max),
+      fmt = function(x) return number(m, x) end })
   end
   edit = e
 end
 
 ---------------------------------------------------------------- screens
 
-local function progress_screen()
-  local b = k:body()
-  if H.screen == "wait" then
-    k:title(head(), { back = leave, right = "CRSF" })
-    k:text(b.x + 12, b.y + 24, "No telemetry from the receiver.")
-    k:text(b.x + 12, b.y + 54, "Is the boat on and bound?")
-    k:text(b.x + 12, b.y + 94, "Just came off USB? Restart the radio:", "dim")
-    k:text(b.x + 12, b.y + 118, "its telemetry downlink can stay off until then.", "dim")
-    k:footer("EXIT: leave")
-    return
+-- Lines of text on a card at the top of the body ({ s } is dimmed);
+-- returns the card's inside below them.
+local function message(body, lines)
+  local t = k.t
+  local inner = k:card(L.inset(body, t.gap))
+  local lh = k:lineH(t.font) + 8
+  for i, s in ipairs(lines) do
+    local o
+    if type(s) == "table" then s, o = s[1], { color = t.dim } end
+    k:text({ x = inner.x, y = inner.y + (i - 1) * lh, w = inner.w, h = lh }, s, o)
   end
-  if H.screen == "error" then
-    k:title(head(), { back = leave, right = "CRSF" })
-    k:text(b.x + 12, b.y + 24, H.status)
-    k:button({ x = b.x + 12, y = b.y + 70, w = 180, h = 48 }, "Try again", {
-      primary = true, on = function() H.screen = "wait" end })
-    k:footer("ENTER: try again   EXIT: leave")
-    -- ENTER: the button has no focus of its own.
-    k.keyfn = function(e)
-      if e == EVT_VIRTUAL_ENTER then H.screen = "wait" return true end
-      return false
-    end
-    return
-  end
-  k:title(head(), { right = "CRSF" })
-  k:text(b.x + 12, b.y + 24, H.status)
+  return { x = inner.x, y = inner.y + #lines * lh, w = inner.w, h = inner.h - #lines * lh }
+end
+
+local function wait_screen()
+  local body, foot = k:page(head(), { back = leave, right = "CRSF" })
+  message(body, {
+    "No telemetry from the receiver.",
+    "Is the boat on and bound?",
+    "",
+    { "Just came off USB? Restart the radio:" },
+    { "its telemetry downlink can stay off until then." } })
+  k:footer(foot, "EXIT: leave")
+end
+
+local function error_screen()
+  local body, foot = k:page(head(), { back = leave, right = "CRSF" })
+  local rest = message(body, { H.status })
+  k:button({ x = rest.x + k.t.pad, y = rest.y + k.t.gap, w = 180, h = 48 }, "Try again", {
+    on = function() H.screen = "wait" end })
+  k:footer(foot, "ENTER: try again   EXIT: leave")
+end
+
+local function load_screen()
+  local body, foot = k:page(head(), { right = "CRSF" })
+  local t = k.t
   local p = H.progress
+  local rest = message(body, { H.status })
   if p then
-    k:progress({ x = b.x + 12, y = b.y + 64, w = b.w - 24, h = 24 }, p[1], p[2])
-    k:text(b.x + 12, b.y + 96, p[1] .. " / " .. p[2] .. (P.tries() > 1 and ("   retry " .. P.tries()) or ""), "dim")
+    k:progress({ x = rest.x + t.pad, y = rest.y + t.gap, w = rest.w - 2 * t.pad, h = 24 }, p[1], p[2])
+    k:text({ x = rest.x, y = rest.y + 36, w = rest.w, h = 30 },
+      p[1] .. " / " .. p[2] .. (P.tries() > 1 and ("   retry " .. P.tries()) or ""), { color = t.dim })
   end
-  k:footer(nil, P.busy() and "Sending..." or nil)
+  k:footer(foot, nil, busy())
 end
 
 local function menu_screen()
   local groups = H.groups
   local n = #groups
-  k:title(head(), { back = menu_back, right = "CRSF" })
-  k:list(menuList, n + 3, function(i)
+  local body, foot = k:page(head(), { back = menu_back, right = "CRSF" })
+  menuList.n = n + 3
+  k:list(menuList, body, function(i)
     if i <= n then
       local g = groups[i]
       return { g.name, tostring(#g.ids), nav = true, on = function()
         H.group = g
         H.screen = "group"
+        groupList.n = #g.ids
         groupList.sel, groupList.top = 1, 1
       end }
     elseif i == n + 1 then
@@ -251,73 +271,71 @@ local function menu_screen()
       H.noCache = true
       H.screen = "wait" -- helm.lua starts over
     end }
-  end, { focus = dialog == nil })
-  k:footer(H.unsaved and "* unsaved changes: Save keeps them over a reboot" or nil,
-    P.busy() and "Sending..." or nil)
+  end)
+  k:footer(foot, H.unsaved and "* unsaved: Save keeps them over a reboot" or nil, busy())
 end
 
 local function group_screen()
   local ids = H.group.ids
   local e = edit
-  local numberEdit = e and not e.list
-  k:title(H.group.name .. (H.unsaved and " *" or ""), {
-    back = function()
-      H.screen = "menu"
-    end,
-    right = numberEdit and hint(e.m) or nil,
+  local body, foot = k:page(H.group.name .. (H.unsaved and " *" or ""), {
+    back = function() H.screen = "menu" end,
+    right = (e and e.num) and hint(e.m) or nil,
   })
-  k:list(groupList, #ids, function(i)
+  groupList.n = #ids
+  k:list(groupList, body, function(i)
     local id = ids[i]
     local m = H.meta[id]
     local editing = e and e.id == id
-    local v = (editing and not e.list) and e.v or H.vals[id]
+    local v = (editing and e.num) and e.num:text() or fmt_value(m, H.vals[id])
     local cli = band(m.flags, F_NO_RADIO) ~= 0
-    return { label(m) .. ((cli and not (i == groupList.sel)) and "  (CLI)" or ""), fmt_value(m, v),
+    return { label(m) .. ((cli and i ~= groupList.sel) and "  (CLI)" or ""), v,
       edit = editing, dim = cli,
       on = function()
         if editing then return end
         edit = nil
         start_edit(id)
       end }
-  end, { focus = e == nil })
-  if numberEdit then
-    k:stepper({
-      step = function(s)
-        local lo, hi = signed(e.m, e.m.min), signed(e.m, e.m.max)
-        e.v = math.max(lo, math.min(hi, e.v + s))
-      end,
+  end)
+  if e and e.num then
+    k:stepper(e.num, foot, {
       cancel = function() edit = nil end,
-      set = function() send(e.v) end,
+      set = function() send(e.num.value) end,
     })
   else
-    k:footer(hint(H.meta[ids[groupList.sel]]), P.busy() and "Sending..." or nil)
+    k:footer(foot, hint(H.meta[ids[groupList.sel]]), busy())
   end
-  if e and e.list then
-    k:choices(e.pick, label(e.m), e.labels, {
-      current = e.current,
+  if e and e.ch then
+    k:choices(e.ch, {
+      title = label(e.m),
       pick = function(i) send(e.list[i]) end,
       cancel = function() edit = nil end,
     })
   end
 end
 
+local function no_crsf_screen()
+  local body, foot = k:page("Helm", { back = leave })
+  message(body, { "This script talks CRSF:", "turn on the internal ExpressLRS module." })
+  k:footer(foot, "EXIT: leave")
+end
+
 function S.draw()
-  if not H.crsf then
-    k:title("Helm", { back = leave })
-    local b = k:body()
-    k:text(b.x + 12, b.y + 24, "This script talks CRSF:")
-    k:text(b.x + 12, b.y + 54, "turn on the internal ExpressLRS module.")
-    return
-  end
   local screen = H.screen
-  if screen == "menu" then
+  if not H.crsf then
+    no_crsf_screen()
+  elseif screen == "menu" then
     menu_screen()
   elseif screen == "group" then
     group_screen()
+  elseif screen == "wait" then
+    wait_screen()
+  elseif screen == "error" then
+    error_screen()
   else
-    progress_screen()
+    load_screen()
   end
-  if dialog then k:dialog(dialog, dialog.lines, dialog.buttons, { cancel = close() }) end
+  if dialog then k:dialog(dialog.lines, dialog.buttons, { cancel = close() }) end
 end
 
 return S

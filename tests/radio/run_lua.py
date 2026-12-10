@@ -151,7 +151,7 @@ EVT_TOUCH_FIRST, EVT_TOUCH_BREAK, EVT_TOUCH_SLIDE, EVT_TOUCH_TAP = 201, 202, 203
 RADIOS = {
     "x9d": dict(scripts=ROOT / "tools/radio/x9d/SCRIPTS", lua=X9D_LUA, links="sc", title_h=8, label_x=1,
                 port_d="D", leave="Leave unsaved", compile_check=True),
-    "gx15": dict(scripts=ROOT / "tools/radio/gx15/SCRIPTS", lua=GX15_LUA, links="c", title_h=32, label_x=12,
+    "gx15": dict(scripts=ROOT / "tools/radio/gx15/SCRIPTS", lua=GX15_LUA, links="c", title_h=32, label_x=12, button=512 | 16,
                  port_d="port D", leave="Leave", compile_check=False),
 }
 
@@ -246,10 +246,15 @@ class Radio:
         return " | ".join(self.lines())
 
     def selected(self):
-        """The inverted row text, title bar excluded."""
+        """The inverted row text, title bar excluded; on the GX15, else
+        the focused button (bold in its own colour: a popup's)."""
         for (y, x, s, f) in self.frame:
-            if y > self.radio["title_h"] and f & 1:
+            if y > self.radio["title_h"] and f & 1 and ("button" not in self.radio or x == self.radio["label_x"]):
                 return s
+        if "button" in self.radio:
+            for (y, x, s, f) in self.frame:
+                if f & self.radio["button"] == self.radio["button"]:
+                    return s
         return None
 
     def value_of(self, label):

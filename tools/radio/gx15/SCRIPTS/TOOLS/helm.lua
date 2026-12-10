@@ -7,13 +7,14 @@
 -- .docs/architecture/radio-config.md.
 --
 -- The parts in HELM/, all loaded at start (the GX15 has the memory):
---   blocks.lua   the heimdall-radio UI blocks: a copy, see BLOCKS.md
+--   blocks.lua   the heimdall-radio UI blocks v2: a copy, see BLOCKS.md
 --   proto.lua    bytes, chunks, CRSF, requests and retries
 --   data.lua     Info, the settings list (kept on the SD card), the values
 --   screens.lua  every screen, and what its rows and buttons do
 --
 -- Roller or keys: move, ENTER edits or sends, EXIT cancels or backs out.
--- Touch: tap a row to open or edit it, drag to scroll, "<" backs out.
+-- Touch: tap a row to open or edit it, drag to scroll, "<" backs out;
+-- a tap on a message at the top right dismisses it.
 -- A change is set at once on the board, but kept over a reboot only
 -- after "Save changes". Don't change settings while driving.
 local toolName = "TNS|Helm|TNE"
@@ -37,7 +38,8 @@ end
 
 local function init()
   H.crsf = crossfireTelemetryPush ~= nil and crossfireTelemetryPush() == true
-  H.k = use("blocks").new()
+  H.B = use("blocks")
+  H.k = H.B.new()
   H.P = use("proto")
   H.A = use("data")
   H.S = use("screens")
