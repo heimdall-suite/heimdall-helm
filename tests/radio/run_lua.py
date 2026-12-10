@@ -3,12 +3,13 @@
     pip install lupa
     python tests/radio/run_lua.py
 
-The script runs in a fake EdgeTX: the screen is recorded as text, keys
-are pressed by name, and S.Port and CRSF frames go to helm_sim (the real
-lib/radio_cfg and lib/params, built here with gcc) and back. Every
-scenario runs over both links, in Lua 5.2 and 5.3 (EdgeTX's Lua has been
-both). Not part of CI: it needs lupa. Proves the script's logic and the
-protocol, not EdgeTX's own key mapping or fonts: that takes the radio.
+Each radio's script runs in a fake EdgeTX: the screen is recorded as
+text, keys are pressed (and the GX15's screen tapped) by name, and S.Port
+and CRSF frames go to helm_sim (the real lib/radio_cfg and lib/params,
+built here with gcc) and back. The same scenario runs for every radio,
+over each link it speaks, in Lua 5.2 and 5.3 (EdgeTX's Lua has been
+both). Proves the scripts' logic and the protocol, not EdgeTX's own key
+mapping, fonts or layout: that takes the radio.
 """
 import pathlib
 import random
@@ -18,7 +19,6 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-SCRIPTS = ROOT / "tools/radio/x9d/SCRIPTS"
 # Known to compile on the X9D (2026-12-07); helm.lua as one 22 KB file
 # didn't: "not enough memory" before it ran.
 REFERENCE = ROOT / "tools/radio-test/hcfgtest.lua"
@@ -73,7 +73,8 @@ class Helm:
         self.p.wait()
 
 
-# Lua side of the fake radio. Python fills in the hooks.
+# Lua side of the fake radio. Python fills in the hooks; each radio
+# adds its screen and keys (below).
 FAKE = r"""
 local py = ...
 if bit32 == nil then -- 5.3 without compat; a string, so 5.2 never parses it
@@ -84,14 +85,9 @@ if bit32 == nil then -- 5.3 without compat; a string, so 5.2 never parses it
     rshift = function(a, n) return (a & 0xFFFFFFFF) >> n end,
   }]])()
 end
-LCD_W, LCD_H = 212, 64
-INVERS, BLINK, RIGHT, SMLSIZE = 1, 2, 4, 8
 EVT_VIRTUAL_ENTER, EVT_VIRTUAL_EXIT = 101, 102
--- As on a radio without a wheel: the same keys move and change.
 EVT_VIRTUAL_PREV, EVT_VIRTUAL_NEXT = 103, 104
 EVT_VIRTUAL_PREV_REPT, EVT_VIRTUAL_NEXT_REPT = 105, 106
-EVT_VIRTUAL_INC, EVT_VIRTUAL_DEC = EVT_VIRTUAL_PREV, EVT_VIRTUAL_NEXT
-EVT_VIRTUAL_INC_REPT, EVT_VIRTUAL_DEC_REPT = EVT_VIRTUAL_PREV_REPT, EVT_VIRTUAL_NEXT_REPT
 local now = 0
 function getTime() return now end
 function tick(n) now = now + n end
@@ -103,6 +99,7 @@ lcd = {
   drawText = function(x, y, t, f) frame[#frame + 1] = { x, y, tostring(t), f or 0 } end,
   drawFilledRectangle = function() end,
   drawRectangle = function() end,
+  drawLine = function() end,
 }
 function sportTelemetryPush(phys, prim, app, value)
   if phys == nil then return true end
@@ -128,10 +125,40 @@ io = {
 function loadScript(p) return assert(loadfile(root .. p)) end
 """
 
+# Taranis X9D: 212x64 mono; +/- keys move and change. Selection is
+# INVERS (1), values are RIGHT (4).
+X9D_LUA = r"""
+LCD_W, LCD_H = 212, 64
+INVERS, BLINK, RIGHT, SMLSIZE = 1, 2, 4, 8
+EVT_VIRTUAL_INC, EVT_VIRTUAL_DEC = EVT_VIRTUAL_PREV, EVT_VIRTUAL_NEXT
+EVT_VIRTUAL_INC_REPT, EVT_VIRTUAL_DEC_REPT = EVT_VIRTUAL_PREV_REPT, EVT_VIRTUAL_NEXT_REPT
+"""
+
+# RadioMaster GX15: 480x320 colour touchscreen; the roller moves and
+# changes. Text on a selection is COLOR_THEME_PRIMARY2: 1 here, as INVERS
+# is on the X9D. Each colour is its own bit, so a test can tell them apart.
+GX15_LUA = r"""
+LCD_W, LCD_H = 480, 320
+COLOR_THEME_PRIMARY2, BLINK, RIGHT, SMLSIZE, BOLD, CENTER = 1, 2, 4, 8, 16, 32
+COLOR_THEME_PRIMARY1, COLOR_THEME_SECONDARY1, COLOR_THEME_SECONDARY2 = 256, 512, 1024
+COLOR_THEME_SECONDARY3, COLOR_THEME_FOCUS, COLOR_THEME_EDIT = 2048, 4096, 8192
+COLOR_THEME_DISABLED, SOLID = 16384, 0
+EVT_VIRTUAL_INC, EVT_VIRTUAL_DEC = EVT_VIRTUAL_NEXT, EVT_VIRTUAL_PREV
+EVT_VIRTUAL_INC_REPT, EVT_VIRTUAL_DEC_REPT = EVT_VIRTUAL_NEXT_REPT, EVT_VIRTUAL_PREV_REPT
+EVT_TOUCH_FIRST, EVT_TOUCH_BREAK, EVT_TOUCH_SLIDE, EVT_TOUCH_TAP = 201, 202, 203, 204
+"""
+
+RADIOS = {
+    "x9d": dict(scripts=ROOT / "tools/radio/x9d/SCRIPTS", lua=X9D_LUA, links="sc", title_h=8, label_x=1,
+                port_d="D", leave="Leave unsaved", compile_check=True),
+    "gx15": dict(scripts=ROOT / "tools/radio/gx15/SCRIPTS", lua=GX15_LUA, links="c", title_h=32, label_x=12, button=512 | 16,
+                 port_d="port D", leave="Leave", compile_check=False),
+}
+
 
 class Radio:
-    def __init__(self, lua_mod, helm, link, sd):
-        self.helm, self.link, self.sd = helm, link, sd
+    def __init__(self, lua_mod, helm, link, sd, radio):
+        self.helm, self.link, self.sd, self.radio = helm, link, sd, radio
         self.rssi = 100
         self.inbox = []
         self.lua = lua_mod.LuaRuntime(unpack_returned_tuples=True)
@@ -143,6 +170,7 @@ class Radio:
             "sd_root": lambda: sd,
         })
         self.lua.execute(FAKE, py)
+        self.lua.execute(radio["lua"])
         self.base = self.live()
         tool = self.lua.eval('loadScript("/SCRIPTS/TOOLS/helm.lua")')()
         self.run_fn = tool["run"]
@@ -181,9 +209,9 @@ class Radio:
             return None
         return 0x7B, self.lua.table_from([0xEA, 0xC8] + self.inbox.pop(0))
 
-    def step(self, event=0):
+    def step(self, event=0, touch=None):
         self.lua.globals()["tick"](5)
-        r = self.run_fn(event)
+        r = self.run_fn(event, self.lua.table_from(touch) if touch else None)
         self.steps += 1
         if self.steps % 10 == 0:
             self.peak = max(self.peak, self.live() - self.base)
@@ -218,15 +246,20 @@ class Radio:
         return " | ".join(self.lines())
 
     def selected(self):
-        """The inverted row text, title bar excluded."""
+        """The inverted row text, title bar excluded; on the GX15, else
+        the focused button (bold in its own colour: a popup's)."""
         for (y, x, s, f) in self.frame:
-            if y > 8 and f & 1:
+            if y > self.radio["title_h"] and f & 1 and ("button" not in self.radio or x == self.radio["label_x"]):
                 return s
+        if "button" in self.radio:
+            for (y, x, s, f) in self.frame:
+                if f & self.radio["button"] == self.radio["button"]:
+                    return s
         return None
 
     def value_of(self, label):
         """The right-aligned value on the row with this label."""
-        row = [t for t in self.frame if t[2] == label and t[1] == 1]
+        row = [t for t in self.frame if t[2] == label and t[1] == self.radio["label_x"]]
         if not row:
             return None
         y = row[0][0]
@@ -243,6 +276,26 @@ class Radio:
             self.key("NEXT")
         raise RuntimeError("no row " + label + ": " + self.text())
 
+    def tap(self, label):
+        """Taps the text `label` (GX15)."""
+        at = [t for t in self.frame if t[2] == label]
+        if not at:
+            raise RuntimeError("nothing to tap: " + label + ": " + self.text())
+        y, x = at[0][0], at[0][1]
+        g = self.lua.globals()
+        self.step(g["EVT_TOUCH_FIRST"], {"x": x + 2, "y": y + 4})
+        self.step(g["EVT_TOUCH_TAP"], {"x": x + 2, "y": y + 4})
+        self.settle()
+
+    def drag(self, dy):
+        """Drags a finger dy pixels down the screen, in 12-pixel slides (GX15)."""
+        g = self.lua.globals()
+        self.step(g["EVT_TOUCH_FIRST"], {"x": 200, "y": 150})
+        for _ in range(abs(dy) // 12):
+            self.step(g["EVT_TOUCH_SLIDE"], {"x": 200, "y": 150, "slideX": 0, "slideY": 12 if dy > 0 else -12})
+        self.step(g["EVT_TOUCH_BREAK"], {"x": 200, "y": 150})
+        self.settle()
+
     def top(self):
         for _ in range(120):
             before = self.selected()
@@ -251,18 +304,20 @@ class Radio:
                 return
 
 
-def scenario(lua_mod, exe, link, sd):
+def scenario(lua_mod, exe, link, sd, radio):
     helm = Helm(exe)
     try:
-        run_scenario(lua_mod, helm, link, sd)
+        run_scenario(lua_mod, helm, link, sd, radio)
+        if radio is RADIOS["gx15"]:
+            touch_scenario(lua_mod, helm, link, sd, radio)
     finally:
         helm.p.kill()
         helm.p.wait()
 
 
-def run_scenario(lua_mod, helm, link, sd):
+def run_scenario(lua_mod, helm, link, sd, radio):
     name = "S.Port" if link == "s" else "CRSF"
-    r = Radio(lua_mod, helm, link, sd)
+    r = Radio(lua_mod, helm, link, sd, radio)
 
     r.rssi = 0
     r.step()
@@ -340,7 +395,7 @@ def run_scenario(lua_mod, helm, link, sd):
     r.key("ENTER")
     r.key("INC")
     r.key("ENTER")
-    check(name + ": port letters (" + str(r.value_of("port")) + ")", r.value_of("port") == "D")
+    check(name + ": port letters (" + str(r.value_of("port")) + ")", r.value_of("port") == radio["port_d"])
     r.key("EXIT")
 
     # Drop: every change comes back.
@@ -371,7 +426,7 @@ def run_scenario(lua_mod, helm, link, sd):
 
     before = helm.metas
     helm.drop = 0.03
-    r2 = Radio(lua_mod, helm, link, sd)
+    r2 = Radio(lua_mod, helm, link, sd, radio)
     r2.settle()
     check(name + ": second run uses the SD card", helm.metas == before)
     r2.go("out0")
@@ -387,18 +442,75 @@ def run_scenario(lua_mod, helm, link, sd):
     r2.key("EXIT")
     r2.key("EXIT")
     check(name + ": leaving asks about unsaved", "There are unsaved changes." in r2.text() and not r2.left)
-    r2.go("Leave unsaved")
+    r2.go(radio["leave"])
     r2.key("ENTER")
     check(name + ": leave unsaved", r2.left)
 
     # Read again ignores the SD card.
-    r3 = Radio(lua_mod, helm, link, sd)
+    r3 = Radio(lua_mod, helm, link, sd, radio)
     r3.settle()
     before = helm.metas
     r3.go("Read settings again")
     r3.key("ENTER")
     r3.settle()
     check(name + ": read again asks every setting", helm.metas - before >= 87)
+
+
+def touch_scenario(lua_mod, helm, link, sd, radio):
+    """The GX15 by touch only: open, scroll, edit with the step buttons
+    and a choice list, back out."""
+    r = Radio(lua_mod, helm, link, sd, radio)
+    r.settle()
+    r.drag(-36 * 30)
+    check("touch: dragging up scrolls to the end", "Read settings again" in r.lines())
+    r.drag(36 * 30)
+    check("touch: dragging down scrolls back", "general" in r.lines())
+    r.tap("out0")
+    v0 = r.value_of("min")
+    check("touch: a tap opens a group (" + str(v0) + ")", v0 is not None and v0.endswith(" us"))
+    want = "%d us" % (int(v0.split()[0]) + 9)
+    r.tap("min")
+    r.tap("+10")
+    r.tap("-1")
+    check("touch: step buttons (" + str(r.value_of("min")) + ")", r.value_of("min") == want)
+    r.tap("Set")
+    check("touch: Set sends", r.value_of("min") == want and "not saved" in r.text())
+    r.tap("fs")
+    check("touch: a choice list opens", "now" in r.lines())
+    r.tap("no pulses")
+    check("touch: a tapped choice is set", r.value_of("fs") == "no pulses")
+    r.tap("<")
+    r.tap("<")
+    check("touch: < with unsaved changes asks", "There are unsaved changes." in r.text())
+    r.tap("Stay")
+    check("touch: Stay stays", not r.left and "general" in r.lines())
+    r.go("Drop changes")
+    r.key("ENTER")
+    r.tap("Drop")
+    check("touch: dropped", "Changes dropped" in r.text())
+    r.tap("<")
+    check("touch: < leaves", r.left)
+
+
+def check_blocks_copy():
+    """The GX15's blocks.lua is heimdall-radio's at the commit BLOCKS.md
+    names. Needs heimdall-radio checked out: next to this repo, or where
+    HEIMDALL_RADIO points (CI)."""
+    import os
+    import re
+    radio = pathlib.Path(os.environ.get("HEIMDALL_RADIO", ROOT.parent / "heimdall-radio"))
+    helm = ROOT / "tools/radio/gx15/SCRIPTS/TOOLS/HELM"
+    commit = re.search(r"commit\s+([0-9a-f]{7,40})", (helm / "BLOCKS.md").read_text(encoding="utf-8")).group(1)
+    if not (radio / ".git").exists():
+        print("  --   blocks.lua copy not checked: no heimdall-radio at %s" % radio)
+        return
+    r = subprocess.run(["git", "-C", str(radio), "show", commit + ":blocks/blocks.lua"], capture_output=True)
+    if r.returncode != 0:
+        check("blocks.lua: heimdall-radio has commit " + commit, False)
+        return
+    norm = lambda b: b.replace(b"\r\n", b"\n")
+    check("blocks.lua is heimdall-radio's at " + commit,
+          norm(r.stdout) == norm((helm / "blocks.lua").read_bytes()))
 
 
 def compile_peak(lua_mod, path):
@@ -416,13 +528,13 @@ def compile_peak(lua_mod, path):
     return hi - lua_mod.LuaRuntime(max_memory=1 << 24).get_memory_used()
 
 
-def check_compile_sizes(lua_mod):
-    """Every file compiles alone on the radio, so each must stay well under
+def check_compile_sizes(lua_mod, scripts):
+    """Every file compiles alone on the X9D, so each must stay well under
     what hcfgtest.lua needs: PC numbers, only the ratio means anything."""
     ref = compile_peak(lua_mod, REFERENCE)
-    for path in sorted(SCRIPTS.rglob("*.lua")):
+    for path in sorted(scripts.rglob("*.lua")):
         peak = compile_peak(lua_mod, path)
-        check("compiles in %d%% of hcfgtest's memory: %s" % (100 * peak // ref, path.relative_to(SCRIPTS)),
+        check("compiles in %d%% of hcfgtest's memory: %s" % (100 * peak // ref, path.relative_to(scripts)),
               peak <= ref * 3 // 4)
 
 
@@ -439,13 +551,16 @@ def main():
     random.seed(1)
     with tempfile.TemporaryDirectory() as out:
         exe = build_sim(out)
-        check_compile_sizes(lua53)
-        for mod in (lua52, lua53):
-            for link in ("s", "c"):
-                sd = pathlib.Path(out) / ("sd_" + mod.__name__.split(".")[-1] + link)
-                shutil.copytree(SCRIPTS, sd / "SCRIPTS")
-                print("==", mod.__name__.split(".")[-1], "S.Port" if link == "s" else "CRSF")
-                scenario(mod, exe, link, str(sd))
+        check_blocks_copy()
+        for rname, radio in RADIOS.items():
+            if radio["compile_check"]:
+                check_compile_sizes(lua53, radio["scripts"])
+            for mod in (lua52, lua53):
+                for link in radio["links"]:
+                    sd = pathlib.Path(out) / ("sd_" + rname + mod.__name__.split(".")[-1] + link)
+                    shutil.copytree(radio["scripts"], sd / "SCRIPTS")
+                    print("==", rname, mod.__name__.split(".")[-1], "S.Port" if link == "s" else "CRSF")
+                    scenario(mod, exe, link, str(sd), radio)
     print("FAILED: %d" % failures if failures else "All radio script tests passed.")
     return 1 if failures else 0
 
