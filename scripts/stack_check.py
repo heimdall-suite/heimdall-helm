@@ -148,9 +148,11 @@ def disassemble(elf):
     return functions
 
 
-def tasks(port_config, functions):
+def tasks(port_config, features, functions):
     """[(task function, stack bytes)], from the source, checked against the
-    number of calls to xTaskCreate() in the firmware by check()."""
+    number of calls to xTaskCreate() in the firmware by check(). A stack is
+    configMINIMAL_STACK_SIZE times a number or a macro: the board's own
+    (board_features.h), else the source file's #define."""
     minimal = int(re.search(r"configMINIMAL_STACK_SIZE\s+(\d+)", port_config)[1])
     timer = int(re.search(r"configTIMER_TASK_STACK_DEPTH\s+(\d+)", port_config)[1])
     found = [("prvIdleTask", 4 * minimal), ("prvTimerTask", 4 * timer)]
@@ -158,8 +160,11 @@ def tasks(port_config, functions):
     for path in [*ROOT.glob("lib/**/*.c"), *ROOT.glob("src/**/*.c"), *ROOT.glob("boards/**/*.c")]:
         text = re.sub(r"/\*.*?\*/|//[^\n]*", "", path.read_text(encoding="utf-8"), flags=re.S)
         for name, times in re.findall(
-                r"xTaskCreate\(\s*(\w+)\s*,\s*\"[^\"]*\"\s*,\s*configMINIMAL_STACK_SIZE\s*(?:\*\s*(\d+))?\s*,", text):
+                r"xTaskCreate\(\s*(\w+)\s*,\s*\"[^\"]*\"\s*,\s*configMINIMAL_STACK_SIZE\s*(?:\*\s*(\w+))?\s*,", text):
             if name in present:
+                if times and not times.isdigit():
+                    times = (re.search(rf"#define\s+{times}\s+(\d+)", features)
+                             or re.search(rf"#define\s+{times}\s+(\d+)", text))[1]
                 found.append((name, 4 * minimal * int(times or 1)))
     return found
 
@@ -189,14 +194,14 @@ def address_taken(elf, functions):
 
 
 class Checker:
-    def __init__(self, elf, build_dir, board, port, config):
+    def __init__(self, elf, build_dir, board, port, config, features):
         self.functions = disassemble(elf)
         self.by_name = {}
         for a, f in self.functions.items():
             self.by_name.setdefault(f.name, []).append(a)
         self.board, self.port, self.failures, self.cache = board, port, [], {}
         self.taken = address_taken(elf, self.functions)
-        self.tasks = tasks(config, self.functions)
+        self.tasks = tasks(config, features, self.functions)
         self.compiled = {}
         for su in build_dir.rglob("*.su"):
             for line in su.read_text(encoding="utf-8").splitlines():
@@ -293,7 +298,8 @@ def check(board, build_dir):
     section = re.split(rf"^\[env:{board_dir}\]$", ini, flags=re.M)[1]
     port = re.search(r"^custom_helm_freertos_port = (\S+)", section, re.M)[1]
     config = (ROOT / "boards" / board_dir / "FreeRTOSConfig.h").read_text(encoding="utf-8")
-    c = Checker(build_dir / "firmware.elf", build_dir, board, port, config)
+    features = (ROOT / "boards" / board_dir / "board_features.h").read_text(encoding="utf-8")
+    c = Checker(build_dir / "firmware.elf", build_dir, board, port, config, features)
     return c.check(), c.failures, c
 
 

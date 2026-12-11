@@ -14,6 +14,12 @@
 #include "params.h"
 #endif
 
+/* The IMU task's stack, in minimal stacks; a board whose bus driver goes
+   deeper sets its own (board_features.h). */
+#ifndef HELM_IMU_STACK_MINIMALS
+#define HELM_IMU_STACK_MINIMALS 1
+#endif
+
 /* Built on every board, also one without an IMU (nexus_xr). */
 #ifndef HELM_IMU_CHIP_TO_BOARD
 #define HELM_IMU_CHIP_TO_BOARD {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}
@@ -21,7 +27,9 @@
 
 #define IMU_RAD_PER_DEG 0.017453293f
 
-/* 50 Hz. The chips run at 1 kHz. Not tuned to a control law yet (#50). */
+/* 50 Hz. The chips run at 1 kHz; with a FIFO (icm42688p.c) each sample
+   is the mean of all of them since the last (#49). Not tuned to a control
+   law yet (#50). */
 #define IMU_TASK_PERIOD_MS 20
 
 /* A live chip's noise changes the last bits of every sample. This many
@@ -342,6 +350,44 @@ void imu_get_bias(float bias_dps[3]) {
     }
 }
 
+/* ---- The chip's real rate (#49) ----
+
+   The chip's 1 kHz comes from its own oscillator, which can be a percent
+   or so off: as a gyro scale error, a percent of every turn. Counted
+   against the board's crystal over 10 s, the rate is good to 0.02 %. */
+#define RATE_WINDOW_MS 10000U
+
+static float volatile measuredRate;
+
+float imu_measured_rate_hz(void) {
+    return measuredRate;
+}
+
+/* Called after every read; samples = 0 after a failed one. */
+static void rate_step(uint16_t samples, TickType_t now) {
+    static uint32_t counted;
+    static TickType_t start;
+    static bool running;
+    if (samples == 0U) {
+        running = false; /* lost samples: start over */
+        return;
+    }
+    if (!running) {
+        /* This read's samples are from before now: count from the next. */
+        running = true;
+        counted = 0U;
+        start = now;
+        return;
+    }
+    counted += samples;
+    uint32_t const ms = (uint32_t)(now - start) * portTICK_PERIOD_MS;
+    if (ms >= RATE_WINDOW_MS) {
+        measuredRate = (float)counted * 1000.0f / (float)ms;
+        counted = 0U;
+        start = now;
+    }
+}
+
 /* Notified after every sample (imu_set_listener()). */
 static TaskHandle_t volatile listener;
 
@@ -369,8 +415,10 @@ static void imu_task(void *arg) {
         static float accel[3];
         static float gyro[3];
         static float temp;
+        static uint16_t samples;
         sample = (ImuSample){0};
-        bool readOk = chipReady && imu_chip_read(accel, gyro, &temp);
+        samples = 0U;
+        bool readOk = chipReady && imu_chip_read(accel, gyro, &temp, &samples);
         readOk = readOk && !imu_frozen(accel, gyro);
         if (readOk) {
             failures = 0U;
@@ -379,6 +427,11 @@ static void imu_task(void *arg) {
             chipReady = imu_chip_init();
         }
         calibration_step(readOk, gyro, accel);
+        rate_step(readOk ? samples : 0U, xTaskGetTickCount());
+        if (readOk && samples > 0U) {
+            float const rate = measuredRate > 0.0f ? measuredRate : imu_chip_rate_hz();
+            sample.dt_s = (float)samples / rate;
+        }
         if (readOk) {
             for (int r = 0; r < 3; r++) {
                 for (int c = 0; c < 3; c++) {
@@ -415,7 +468,7 @@ void imu_start(void) {
     initial.status = SENSOR_STATUS_FAILED;
     xQueueOverwrite(imu_queue, &initial);
 
-    xTaskCreate(imu_task, "imu", configMINIMAL_STACK_SIZE, NULL, TASK_PRIO_SENSORS, NULL);
+    xTaskCreate(imu_task, "imu", configMINIMAL_STACK_SIZE * HELM_IMU_STACK_MINIMALS, NULL, TASK_PRIO_SENSORS, NULL);
 }
 
 void imu_get_latest(ImuSample *out) {

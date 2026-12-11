@@ -381,6 +381,14 @@ static void diag_imu(void) {
              (long)(bias[0] * 1000.0f), (long)(bias[1] * 1000.0f), (long)(bias[2] * 1000.0f),
              (long)(sample.temperature_c * 1000.0f));
     shell_print(line);
+
+    /* The chip's sample rate against the board's clock (#49), and how
+       many samples the latest one is the mean of: 0 until 10 s are in,
+       and on a chip read one sample at a time. */
+    float const rate = imu_measured_rate_hz();
+    snprintf(line, sizeof(line), "imu: rate_mhz=%ld per_read=%ld\r\n", (long)(rate * 1000.0f),
+             (long)(sample.dt_s * rate + 0.5f));
+    shell_print(line);
 }
 #endif
 
