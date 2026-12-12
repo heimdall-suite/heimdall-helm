@@ -61,7 +61,9 @@ chain:
   logging is on while the channel is above the middle of its upper half.
   The switch being on when the receiver first comes in starts a log too.
   While the receiver is in failsafe the switch is ignored, so a lost link
-  doesn't stop a log.
+  doesn't stop a log. For now the blackbox reads the channel itself; #162
+  makes logging a function in the mapping (input `switch`, drives no
+  output).
 - **`log start` / `log stop`** from the CLI.
 
 On the bench (2026-12-12):

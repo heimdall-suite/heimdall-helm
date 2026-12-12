@@ -255,7 +255,8 @@ static void end_log(char const *reason) {
 
 /* The switch on log.switch.ch: its changes start and stop logging, and so
    does it being on when its channel first comes in. Ignored while the
-   receiver is in failsafe: a lost link doesn't stop a log. */
+   receiver is in failsafe: a lost link doesn't stop a log. Reads the
+   channel itself for now; #162 moves it into the mapping as a function. */
 static void follow_switch(void) {
     static int8_t last = -1; /* unknown */
     uint32_t ch = PARAM_CH_NONE;
