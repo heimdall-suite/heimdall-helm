@@ -13,6 +13,7 @@
 #define HELM_HAS_BARO 1  /* DPS310, I2C2 */
 #define HELM_HAS_MAG 0   /* none onboard; an external one is mag.* on port H (#57) */
 #define HELM_HAS_BLACKBOX_STORAGE 0 /* no logging storage driver yet (#44) */
+#define HELM_HAS_SPI_NAND 0
 #define HELM_HAS_BATTERY_SENSE 1 /* power board, ADC1: PC0 voltage, PC1 current (#24) */
 /* Scales from aoa-boat-controller: voltage 21.0, checked against a 9.85 V
    battery (11.0, used by other Matek H743 variants, read about half);

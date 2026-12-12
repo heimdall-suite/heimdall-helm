@@ -65,6 +65,14 @@ void board_imu_spi_init(void);
 bool board_imu_spi_write_reg(uint8_t reg, uint8_t value);
 bool board_imu_spi_read_regs(uint8_t startReg, uint8_t *buf, uint8_t len);
 
+/* W25N02KV SPI NAND on SPI2: SCK PB13, MISO PB14, MOSI PB15, CS PB12
+   (Rotorflight: FLASH_CS 1 B12, flash_spi_bus = 2). One transaction with
+   CS held low: cmdLen bytes of cmd, then len bytes sent from tx or, if
+   tx is NULL, received into rx. w25n.c owns the commands. Init is
+   idempotent. */
+void board_flash_spi_init(void);
+bool board_flash_spi(uint8_t const *cmd, uint8_t cmdLen, uint8_t const *tx, uint8_t *rx, uint16_t len);
+
 /* IWDG (#5). Started by main() right after HAL_Init() (#144); can't be
    stopped once on. */
 void board_iwdg_init(void);

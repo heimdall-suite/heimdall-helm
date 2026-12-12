@@ -17,6 +17,7 @@
 #define HELM_HAS_GPS_UART_TRANSPORT 1
 #define HELM_HAS_EXT_I2C 1
 #define HELM_EXT_I2C_PORT 7U /* H */
+#define HELM_HAS_SPI_NAND 1 /* lib/blackbox: tests/test_flashlog.c fakes the chip */
 #define HELM_HAS_BATTERY_SENSE 1
 #define HELM_BATTERY_VOLTAGE_COUNT 2
 #define HELM_BATTERY_VOLTAGE_NAMES {"A", "B"}
