@@ -123,3 +123,15 @@ bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c, uint16_t 
 float imu_chip_rate_hz(void) {
     return 0.0f;
 }
+
+/* No FIFO read yet (#85): no raw samples for the blackbox. */
+int16_t const (*imu_chip_raw(uint16_t *count, bool *overflowed))[6] {
+    *count = 0U;
+    *overflowed = false;
+    return NULL;
+}
+
+void imu_chip_scale(float *accel_g_per_lsb, float *gyro_dps_per_lsb) {
+    *accel_g_per_lsb = ACCEL_G_PER_LSB;
+    *gyro_dps_per_lsb = GYRO_DPS_PER_LSB;
+}

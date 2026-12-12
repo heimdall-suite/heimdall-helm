@@ -27,9 +27,9 @@
 
 #define IMU_RAD_PER_DEG 0.017453293f
 
-/* 50 Hz. The chips run at 1 kHz; with a FIFO (icm42688p.c) each sample
-   is the mean of all of them since the last (#49). Not tuned to a control
-   law yet (#50). */
+/* 50 Hz. The ICM42688P runs at 4 kHz, the MPU6500 at 1 kHz; with a FIFO
+   (icm42688p.c) each sample is the mean of all of them since the last
+   (#49). Not tuned to a control law yet (#50). */
 #define IMU_TASK_PERIOD_MS 20
 
 /* A live chip's noise changes the last bits of every sample. This many
@@ -352,7 +352,7 @@ void imu_get_bias(float bias_dps[3]) {
 
 /* ---- The chip's real rate (#49) ----
 
-   The chip's 1 kHz comes from its own oscillator, which can be a percent
+   The chip's rate comes from its own oscillator, which can be a percent
    or so off: as a gyro scale error, a percent of every turn. Counted
    against the board's crystal over 10 s, the rate is good to 0.02 %. */
 #define RATE_WINDOW_MS 10000U
@@ -390,6 +390,10 @@ static void rate_step(uint16_t samples, TickType_t now) {
 
 /* Notified after every sample (imu_set_listener()). */
 static TaskHandle_t volatile listener;
+
+/* Given every good read's raw samples (imu_set_raw_listener()). */
+static ImuRawListener volatile rawListener;
+static uint32_t sampleNumber; /* every chip sample since boot */
 
 static void imu_task(void *arg) {
     (void)arg;
@@ -431,6 +435,16 @@ static void imu_task(void *arg) {
         if (readOk && samples > 0U) {
             float const rate = measuredRate > 0.0f ? measuredRate : imu_chip_rate_hz();
             sample.dt_s = (float)samples / rate;
+            ImuRawListener const tap = rawListener;
+            if (tap != NULL) {
+                uint16_t count = 0U;
+                bool overflowed = false;
+                int16_t const (*raw)[6] = imu_chip_raw(&count, &overflowed);
+                if (count > 0U) {
+                    tap(sampleNumber, raw, count, overflowed);
+                }
+            }
+            sampleNumber += samples;
         }
         if (readOk) {
             for (int r = 0; r < 3; r++) {
@@ -457,6 +471,29 @@ static void imu_task(void *arg) {
 
 void imu_set_listener(TaskHandle_t task) {
     listener = task;
+}
+
+void imu_set_raw_listener(ImuRawListener l) {
+    rawListener = l;
+}
+
+void imu_raw_scale(float *accel_g_per_lsb, float *gyro_dps_per_lsb) {
+    imu_chip_scale(accel_g_per_lsb, gyro_dps_per_lsb);
+}
+
+float imu_rate_hz(void) {
+    return imu_chip_rate_hz();
+}
+
+void imu_get_rotation(float rotation[3][3], bool *calibrated) {
+    taskENTER_CRITICAL();
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) {
+            rotation[r][c] = axes.rotation[r][c];
+        }
+    }
+    *calibrated = axes.calibrated;
+    taskEXIT_CRITICAL();
 }
 
 void imu_start(void) {

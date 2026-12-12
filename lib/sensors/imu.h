@@ -2,6 +2,7 @@
 #define HELM_IMU_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -60,5 +61,20 @@ void imu_get_latest(ImuSample *out);
 /* One task to wake (a task notification) after every new sample, FAILED
    ones included, so it can follow each sample instead of polling. */
 void imu_set_listener(TaskHandle_t task);
+
+/* The blackbox's tap (#43): called from the IMU task after every good
+   read with the chip's raw samples (imu_chip.h: chip axes, LSB, bad ones
+   INT16_MIN). first: the first one's number, counting every sample since
+   boot. overflowed: samples were lost before these. Must be quick and
+   must not block. NULL to stop. */
+typedef void (*ImuRawListener)(uint32_t first, int16_t const (*raw)[6], uint16_t count, bool overflowed);
+void imu_set_raw_listener(ImuRawListener listener);
+
+/* For a log's header: what an LSB of the raw samples is, the rotation
+   from chip to boat axes in use, and the gyro bias in use (deg/s, chip
+   axes). */
+void imu_raw_scale(float *accel_g_per_lsb, float *gyro_dps_per_lsb);
+float imu_rate_hz(void); /* as configured; imu_measured_rate_hz() is the real one */
+void imu_get_rotation(float rotation[3][3], bool *calibrated);
 
 #endif /* HELM_IMU_H */

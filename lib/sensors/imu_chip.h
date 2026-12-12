@@ -29,4 +29,15 @@ bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c, uint16_t 
    against the board's clock. */
 float imu_chip_rate_hz(void);
 
+/* The last successful read's samples as the chip gave them, for the
+   blackbox (#43): chip axes, accel x y z then gyro x y z, in LSB (see
+   imu_chip_scale()), oldest first, *count of them. A sample the chip
+   marked empty or sent garbled is all INT16_MIN, in its place.
+   *overflowed: the chip's FIFO was full, so samples were lost before
+   these. Valid until the next read. *count = 0 on a chip without a FIFO. */
+int16_t const (*imu_chip_raw(uint16_t *count, bool *overflowed))[6];
+
+/* What one LSB of imu_chip_raw()'s values is. */
+void imu_chip_scale(float *accel_g_per_lsb, float *gyro_dps_per_lsb);
+
 #endif /* HELM_IMU_CHIP_H */

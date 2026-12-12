@@ -11,10 +11,11 @@
    accgyro_spi_icm426xx.c, and checked against its current source and
    Rotorflight's copy; the anti-alias filter values are Betaflight's too.
 
-   Every 1 kHz sample goes through the chip's FIFO, and a read gives the
+   Every 4 kHz sample goes through the chip's FIFO, and a read gives the
    mean of all since the last one (#49): imu.c reads every 20 ms, and one
    sample per 20 ms misses most of a fast turn and aliases vibration. No
-   interrupt pin (imu.c polls) and no calibration (imu.c does it, #75). */
+   interrupt pin (imu.c polls) and no calibration (imu.c does it, #75).
+   The blackbox gets every sample raw (imu_chip_raw(), #43). */
 
 /* Register bank 0, where the chip starts and where this file leaves it. */
 #define REG_DEVICE_CONFIG 0x11 /* soft reset */
@@ -38,13 +39,16 @@
 #define REG_ACCEL_CONFIG_STATIC3 0x04
 #define REG_ACCEL_CONFIG_STATIC4 0x05
 
-/* The anti-alias filter (datasheet 5.3), before the chip takes its 1 kHz
-   samples: 258 Hz, below the 500 Hz a 1 kHz rate can show. An engine's
-   367-667 Hz would otherwise fold back as slow false motion. Sampling,
-   not tuning: a hull's own vibration is for per-vehicle filters later. */
-#define AAF_DELT 6U
-#define AAF_DELTSQR 36U
-#define AAF_BITSHIFT 10U
+/* The anti-alias filter (datasheet 5.3), before the chip takes its 4 kHz
+   samples: 997 Hz (Betaflight's values), well below the 2 kHz a 4 kHz
+   rate can show. The engine's 367-667 Hz and its second harmonic up to
+   about 1.3 kHz stay in the samples, unfolded, for the blackbox's
+   spectrogram (#43); attitude averages them away over each 20 ms read.
+   Sampling, not tuning: a hull's own vibration is for per-vehicle
+   filters later. */
+#define AAF_DELT 21U
+#define AAF_DELTSQR 440U
+#define AAF_BITSHIFT 6U
 
 #define FIFO_CONFIG_STREAM 0x40         /* keep the newest when full */
 #define FIFO_CONFIG1_ACCEL_GYRO_TEMP 0x07
@@ -58,7 +62,7 @@
 #define PACKET_HEADER_MASK 0xFCU
 #define PACKET_HEADER_OK 0x68U
 #define PACKET_NO_DATA (-32768)
-#define FIFO_MAX_PACKETS 128U /* the FIFO's 2 KB */
+#define FIFO_MAX_PACKETS 128U /* the FIFO's 2 KB: 32 ms at 4 kHz */
 #define CHUNK_PACKETS 15U     /* 240 bytes: what one SPI read takes (len is 8 bits) */
 
 #define DEVICE_CONFIG_SOFT_RESET_BIT (1 << 0)
@@ -71,10 +75,11 @@
 
 /* GYRO_CONFIG0/ACCEL_CONFIG0: bits 7:5 range, bits 3:0 data rate.
    FS_SEL 0 is the largest range on the 42688P, +-2000 dps / +-16 g (other
-   chips of the family need 1). ODR 6 is 1 kHz. */
+   chips of the family need 1). ODR 4 is 4 kHz: 80 samples per 20 ms
+   read, 1280 bytes. */
 #define FULL_SCALE_MAX (0x00 << 5)
-#define ODR_1KHZ 0x06
-#define CONFIG_MAX_RANGE_1KHZ (FULL_SCALE_MAX | ODR_1KHZ)
+#define ODR_4KHZ 0x04
+#define CONFIG_MAX_RANGE_4KHZ (FULL_SCALE_MAX | ODR_4KHZ)
 
 #define WHO_AM_I_ICM42688P 0x47
 
@@ -126,11 +131,11 @@ bool imu_chip_init(void) {
     }
     vTaskDelay(pdMS_TO_TICKS(1));
 
-    if (!board_imu_spi_write_reg(REG_GYRO_CONFIG0, CONFIG_MAX_RANGE_1KHZ)) {
+    if (!board_imu_spi_write_reg(REG_GYRO_CONFIG0, CONFIG_MAX_RANGE_4KHZ)) {
         return false;
     }
     vTaskDelay(pdMS_TO_TICKS(15)); /* settling after a rate change */
-    if (!board_imu_spi_write_reg(REG_ACCEL_CONFIG0, CONFIG_MAX_RANGE_1KHZ)) {
+    if (!board_imu_spi_write_reg(REG_ACCEL_CONFIG0, CONFIG_MAX_RANGE_4KHZ)) {
         return false;
     }
     vTaskDelay(pdMS_TO_TICKS(15));
@@ -169,7 +174,12 @@ bool imu_chip_init(void) {
 #define TEMP_OFFSET_DEGC 25.0f
 
 float imu_chip_rate_hz(void) {
-    return 1000.0f; /* ODR_1KHZ */
+    return 4000.0f; /* ODR_4KHZ */
+}
+
+void imu_chip_scale(float *accel_g_per_lsb, float *gyro_dps_per_lsb) {
+    *accel_g_per_lsb = ACCEL_G_PER_LSB;
+    *gyro_dps_per_lsb = GYRO_DPS_PER_LSB;
 }
 
 /* Static, as the buffers below: the IMU task's stack is small, and only
@@ -178,14 +188,25 @@ static uint8_t chunk[CHUNK_PACKETS * PACKET_LEN];
 static int32_t sum[6];
 static int16_t v[6];
 static uint8_t regs[2]; /* FIFO count, temperature, config check */
+/* The last read's samples as the chip gave them, for the blackbox (#43). */
+static int16_t raw[FIFO_MAX_PACKETS][6];
+static uint16_t rawCount;
+static bool rawOverflowed;
+
+int16_t const (*imu_chip_raw(uint16_t *count, bool *overflowed))[6] {
+    *count = rawCount;
+    *overflowed = rawOverflowed;
+    return raw;
+}
 
 bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c, uint16_t *samples) {
     *samples = 0U;
+    rawCount = 0U;
     if (++readsSinceCheck >= CONFIG_CHECK_EVERY_READS) {
         readsSinceCheck = 0U;
         /* PWR_MGMT0, GYRO_CONFIG0 */
         if (!board_imu_spi_read_regs(REG_PWR_MGMT0, regs, sizeof(regs)) || regs[0] != PWR_MGMT0_LN_BOTH ||
-            regs[1] != CONFIG_MAX_RANGE_1KHZ) {
+            regs[1] != CONFIG_MAX_RANGE_4KHZ) {
             return false;
         }
     }
@@ -196,6 +217,8 @@ bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c, uint16_t 
     /* Whole packets only; a floating MISO line reads 0 or 0xFFFF, and its
        headers never pass. */
     uint16_t packets = (uint16_t)(((uint16_t)regs[0] << 8 | regs[1]) / PACKET_LEN);
+    /* Full: the newest kept, so samples were lost before these. */
+    rawOverflowed = packets >= FIFO_MAX_PACKETS;
     if (packets > FIFO_MAX_PACKETS) {
         packets = FIFO_MAX_PACKETS;
     }
@@ -212,13 +235,15 @@ bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c, uint16_t 
         }
         for (uint16_t p = 0; p < n; p++) {
             uint8_t const *pk = &chunk[p * PACKET_LEN];
-            if ((pk[0] & PACKET_HEADER_MASK) != PACKET_HEADER_OK) {
-                continue;
-            }
-            bool ok = true;
+            int16_t *r = raw[packets - left + p];
+            bool ok = (pk[0] & PACKET_HEADER_MASK) == PACKET_HEADER_OK;
             for (uint8_t i = 0; i < 6; i++) {
-                v[i] = combine_big_endian(pk[1 + i * 2], pk[2 + i * 2]);
+                v[i] = ok ? combine_big_endian(pk[1 + i * 2], pk[2 + i * 2]) : PACKET_NO_DATA;
                 ok = ok && v[i] != PACKET_NO_DATA;
+            }
+            /* A bad packet keeps its place, all PACKET_NO_DATA. */
+            for (uint8_t i = 0; i < 6; i++) {
+                r[i] = ok ? v[i] : PACKET_NO_DATA;
             }
             if (!ok) {
                 continue;
@@ -243,5 +268,6 @@ bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c, uint16_t 
     }
     *temp_c = (float)combine_big_endian(regs[0], regs[1]) / TEMP_LSB_PER_DEGC + TEMP_OFFSET_DEGC;
     *samples = packets; /* the time they span: bad ones took their turn too */
+    rawCount = packets;
     return true;
 }

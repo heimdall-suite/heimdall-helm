@@ -149,20 +149,110 @@ static void cmd_test(uint32_t kB, LogStoragePrint print) {
     verify((uint8_t)(flashlog_count() - 1U), print);
 }
 
+/* `log read`: up to READ_MAX bytes of log n from offset, as
+     data <offset> <len>
+     <base64, 64 characters a line>
+     end <CRC-32 of the bytes, hex>
+   tools/blackbox/download.py asks for a log piece by piece. */
+#define READ_MAX 16384U
+#define READ_LINE_BYTES 48U
+
+static uint32_t crc32_update(uint32_t crc, uint8_t const *p, uint32_t n) {
+    crc = ~crc;
+    for (uint32_t i = 0; i < n; i++) {
+        crc ^= p[i];
+        for (int b = 0; b < 8; b++) {
+            crc = (crc >> 1) ^ (0xEDB88320U & (0U - (crc & 1U)));
+        }
+    }
+    return ~crc;
+}
+
+static void base64(uint8_t const *p, uint32_t n, char *text) {
+    static char const kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    uint32_t o = 0U;
+    for (uint32_t i = 0; i < n; i += 3U) {
+        uint32_t const v = (uint32_t)p[i] << 16 | (i + 1U < n ? (uint32_t)p[i + 1U] << 8 : 0U) |
+                           (i + 2U < n ? p[i + 2U] : 0U);
+        text[o++] = kDigits[v >> 18];
+        text[o++] = kDigits[(v >> 12) & 63U];
+        text[o++] = i + 1U < n ? kDigits[(v >> 6) & 63U] : '=';
+        text[o++] = i + 2U < n ? kDigits[v & 63U] : '=';
+    }
+    text[o++] = '\r';
+    text[o++] = '\n';
+    text[o] = '\0';
+}
+
+static void cmd_read(char const *args, LogStoragePrint print) {
+    char *rest = NULL;
+    long const n = strtol(args, &rest, 10);
+    unsigned long const offset = strtoul(rest, &rest, 10);
+    unsigned long len = strtoul(rest, NULL, 10);
+    FlashLogInfo info;
+    if (n < 0 || n > 255 || !flashlog_info((uint8_t)n, &info)) {
+        print("log read: no such log\r\n");
+        return;
+    }
+    len = len > READ_MAX ? READ_MAX : len;
+    if (offset >= info.bytes) {
+        len = 0U;
+    } else if (len > info.bytes - offset) {
+        len = info.bytes - offset;
+    }
+    snprintf(line, sizeof(line), "data %lu %lu\r\n", offset, len);
+    print(line);
+    /* Lines go out a batch at a time: USB sends full packets back to back
+       within a frame, and each short one costs a frame (1 ms). */
+    static char text[1024];
+    size_t textLen = 0U;
+    uint32_t crc = 0U;
+    uint32_t done = 0U;
+    while (done < len) {
+        uint32_t const want = len - done < READ_LINE_BYTES ? (uint32_t)(len - done) : READ_LINE_BYTES;
+        uint32_t have = 0U;
+        while (have < want) {
+            uint32_t got = 0U;
+            if (flashlog_read((uint8_t)n, (uint32_t)offset + done + have, &buf[have], want - have, &got) !=
+                    FLASHLOG_OK ||
+                got == 0U) {
+                print("log read: bad page\r\n");
+                return;
+            }
+            have += got;
+        }
+        crc = crc32_update(crc, buf, have);
+        base64(buf, have, &text[textLen]);
+        textLen += strlen(&text[textLen]);
+        done += have;
+        if (textLen > sizeof(text) - 80U || done == len) {
+            print(text);
+            textLen = 0U;
+        }
+    }
+    snprintf(line, sizeof(line), "end %08lX\r\n", (unsigned long)crc);
+    print(line);
+}
+
 void log_storage_command(char const *args, LogStoragePrint print) {
     bool const list = strcmp(args, "list") == 0;
     bool const erase = strcmp(args, "erase") == 0;
     bool const test = strncmp(args, "test ", 5) == 0;
     bool const check = strncmp(args, "verify ", 7) == 0;
-    if (!list && !erase && !test && !check) {
-        print("usage: log list | erase | test <kB> | verify <n>\r\n");
+    bool const read = strncmp(args, "read ", 5) == 0;
+    if (!list && !erase && !test && !check && !read) {
+        print("usage: log list | read <n> <offset> <len> | erase | test <kB> | verify <n>\r\n");
         return;
     }
     if (!log_storage_lock()) {
         print_no_chip(print);
         return;
     }
-    if (list) {
+    if (!list && flashlog_writing()) {
+        print("a log is being written: log stop first\r\n");
+    } else if (read) {
+        cmd_read(args + 5, print);
+    } else if (list) {
         cmd_list(print);
     } else if (erase) {
         print("erasing...\r\n");

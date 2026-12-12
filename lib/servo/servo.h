@@ -47,4 +47,11 @@ typedef struct {
 
 void servo_frame_stats(ServoFrameStats *out, bool reset);
 
+/* The servo frame's period, us (servo_rate, read at start). */
+uint32_t servo_frame_period_us(void);
+
+/* One task to wake (a task notification) after every frame's pulses are
+   written: the blackbox's state stream (#43). */
+void servo_set_frame_listener(TaskHandle_t task);
+
 #endif /* HELM_SERVO_H */

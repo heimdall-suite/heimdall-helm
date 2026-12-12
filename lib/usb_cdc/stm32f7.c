@@ -99,16 +99,21 @@ uint32_t usb_cdc_read(uint8_t *buf, uint32_t maxLen) {
     return count;
 }
 
+#define WRITE_CHUNK 1024U
+
 void usb_cdc_write(const uint8_t *buf, uint32_t len) {
     USBD_CDC_HandleTypeDef *cdc = (USBD_CDC_HandleTypeDef *)hUsbDeviceFS.pClassData;
     if (cdc == NULL) {
         return; /* not enumerated yet -- nothing to write to */
     }
 
+    /* Up to WRITE_CHUNK bytes per transfer: the USB stack splits it into
+       packets and ends it with a zero-length one when it needs to. One
+       packet per transfer gave 48 kB/s (#43's `log read`): the PC took
+       one transfer per 1 ms frame. */
     uint32_t sent = 0;
     while (sent < len) {
-        uint32_t const chunk = (len - sent) > CDC_DATA_FS_MAX_PACKET_SIZE ? CDC_DATA_FS_MAX_PACKET_SIZE
-                                                                           : (len - sent);
+        uint32_t const chunk = (len - sent) > WRITE_CHUNK ? WRITE_CHUNK : (len - sent);
 
         /* Wait until the previous chunk is sent. A bounded spin, fine for a
            console, not for anything that controls the boat. */

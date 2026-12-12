@@ -32,6 +32,7 @@ extern void Error_Handler(void);
 #define SERVO_PWM_NO_PULSE_US 0U
 
 static uint32_t servoPeriodUs;
+static TaskHandle_t volatile frameListener; /* servo_set_frame_listener() */
 
 /* Frame clock (#78): a timer compare this long before every frame edge
    wakes Control -> Output -> Servo, so the frame carries the freshest
@@ -258,7 +259,19 @@ static void servo_task(void *arg) {
 
         xQueueOverwrite(servo_queue, &out);
         supervisor_kick(handle);
+        TaskHandle_t const l = frameListener;
+        if (l != NULL) {
+            xTaskNotifyGive(l);
+        }
     }
+}
+
+uint32_t servo_frame_period_us(void) {
+    return servoPeriodUs;
+}
+
+void servo_set_frame_listener(TaskHandle_t task) {
+    frameListener = task;
 }
 
 void servo_start(void) {

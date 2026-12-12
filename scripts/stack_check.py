@@ -50,6 +50,10 @@ INDIRECT = {
     "cmd_list": ["shell_print"],
     "cmd_test": ["shell_print"],
     "verify": ["shell_print"],
+    "cmd_read": ["shell_print"],
+    "blackbox_command": ["shell_print"],
+    # The blackbox's tap on every IMU read (#43, imu_set_raw_listener()).
+    "imu_task": ["imu_tap"],
     "_printf_common": ["__ssputs_r"],
     "_printf_i": ["__ssputs_r"],
     # No software timers are created in this firmware.

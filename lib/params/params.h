@@ -102,6 +102,10 @@ typedef enum {
     PARAM_ATT_TURN_FULL,
     PARAM_ATT_TURN_ZERO,
 
+    /* Blackbox (#43): the channel whose switch turns logging on (above
+       the middle of its travel) and off, PARAM_CH_*. Live. */
+    PARAM_LOG_SWITCH_CH,
+
     PARAM_COUNT,
 } ParamId;
 
