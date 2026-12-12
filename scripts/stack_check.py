@@ -51,6 +51,12 @@ INDIRECT = {
     "cmd_test": ["shell_print"],
     "verify": ["shell_print"],
     "cmd_read": ["shell_print"],
+    # Binary download (#43): log_storage_read() streams to a sink; the
+    # CLI's sink prints the framing and writes the raw bytes.
+    "log_storage_read": ["read_begin", "read_data", "read_end"],
+    "read_begin": ["shell_print"],
+    "read_data": ["usb_cdc_write_queued"],
+    "read_end": ["shell_print"],
     "blackbox_command": ["shell_print"],
     # The blackbox's tap on every IMU read (#43, imu_set_raw_listener()).
     "imu_task": ["imu_tap"],

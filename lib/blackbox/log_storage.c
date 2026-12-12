@@ -39,6 +39,68 @@ void log_storage_unlock(void) {
     xSemaphoreGive(lock);
 }
 
+/* CRC-32 as zlib's, a byte at a time from a table: bit by bit it cost a
+   quarter of a download's time. The table is built on first use. */
+static uint32_t crc32_update(uint32_t crc, uint8_t const *p, uint32_t n) {
+    static uint32_t table[256];
+    if (table[1] == 0U) {
+        for (uint32_t i = 0; i < 256U; i++) {
+            uint32_t c = i;
+            for (int b = 0; b < 8; b++) {
+                c = (c >> 1) ^ (0xEDB88320U & (0U - (c & 1U)));
+            }
+            table[i] = c;
+        }
+    }
+    crc = ~crc;
+    for (uint32_t i = 0; i < n; i++) {
+        crc = (crc >> 8) ^ table[(crc ^ p[i]) & 0xFFU];
+    }
+    return ~crc;
+}
+
+/* ---- Download ---- */
+
+LogReadResult log_storage_read(uint8_t index, uint32_t offset, uint32_t len, LogReadSink const *sink, void *ctx) {
+    if (!log_storage_lock()) {
+        return LOG_READ_NO_CHIP;
+    }
+    FlashLogInfo info;
+    LogReadResult result = LOG_READ_OK;
+    if (flashlog_writing()) {
+        result = LOG_READ_BUSY;
+    } else if (!flashlog_info(index, &info)) {
+        result = LOG_READ_NO_LOG;
+    }
+    if (result != LOG_READ_OK) {
+        log_storage_unlock();
+        return result;
+    }
+    len = offset >= info.bytes ? 0U : (len > info.bytes - offset ? info.bytes - offset : len);
+    sink->begin(ctx, offset, len);
+    static uint8_t page[2048];
+    uint32_t crc = 0U;
+    uint32_t done = 0U;
+    while (done < len) {
+        uint32_t const want = len - done < sizeof(page) ? len - done : (uint32_t)sizeof(page);
+        uint32_t got = 0U;
+        if (result == LOG_READ_OK &&
+            (flashlog_read(index, offset + done, page, want, &got) != FLASHLOG_OK || got == 0U)) {
+            result = LOG_READ_BAD_PAGE;
+        }
+        if (result != LOG_READ_OK) {
+            memset(page, 0, want);
+            got = want;
+        }
+        crc = crc32_update(crc, page, got);
+        sink->data(ctx, page, got);
+        done += got;
+    }
+    sink->end(ctx, crc, result);
+    log_storage_unlock();
+    return result;
+}
+
 /* ---- The CLI ---- */
 
 static char line[112];
@@ -149,92 +211,57 @@ static void cmd_test(uint32_t kB, LogStoragePrint print) {
     verify((uint8_t)(flashlog_count() - 1U), print);
 }
 
-/* `log read`: up to READ_MAX bytes of log n from offset, as
-     data <offset> <len>
-     <base64, 64 characters a line>
-     end <CRC-32 of the bytes, hex>
+/* `log read`: log_storage_read() framed for the CLI, at most READ_MAX
+   bytes a call:
+     data <offset> <len>\r\n
+     <len raw bytes>
+     end <CRC-32 of the bytes, hex>\r\n     (or "end bad\r\n": ask again)
    tools/blackbox/download.py asks for a log piece by piece. */
-#define READ_MAX 16384U
-#define READ_LINE_BYTES 48U
+#define READ_MAX 262144U
 
-static uint32_t crc32_update(uint32_t crc, uint8_t const *p, uint32_t n) {
-    crc = ~crc;
-    for (uint32_t i = 0; i < n; i++) {
-        crc ^= p[i];
-        for (int b = 0; b < 8; b++) {
-            crc = (crc >> 1) ^ (0xEDB88320U & (0U - (crc & 1U)));
-        }
-    }
-    return ~crc;
+typedef struct {
+    LogStoragePrint print;
+    LogStorageWrite write;
+} CliSink;
+
+static void read_begin(void *ctx, uint32_t offset, uint32_t len) {
+    snprintf(line, sizeof(line), "data %lu %lu\r\n", (unsigned long)offset, (unsigned long)len);
+    ((CliSink *)ctx)->print(line);
 }
 
-static void base64(uint8_t const *p, uint32_t n, char *text) {
-    static char const kDigits[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    uint32_t o = 0U;
-    for (uint32_t i = 0; i < n; i += 3U) {
-        uint32_t const v = (uint32_t)p[i] << 16 | (i + 1U < n ? (uint32_t)p[i + 1U] << 8 : 0U) |
-                           (i + 2U < n ? p[i + 2U] : 0U);
-        text[o++] = kDigits[v >> 18];
-        text[o++] = kDigits[(v >> 12) & 63U];
-        text[o++] = i + 1U < n ? kDigits[(v >> 6) & 63U] : '=';
-        text[o++] = i + 2U < n ? kDigits[v & 63U] : '=';
-    }
-    text[o++] = '\r';
-    text[o++] = '\n';
-    text[o] = '\0';
+static void read_data(void *ctx, uint8_t const *bytes, uint32_t len) {
+    ((CliSink *)ctx)->write(bytes, len);
 }
 
-static void cmd_read(char const *args, LogStoragePrint print) {
+static void read_end(void *ctx, uint32_t crc, LogReadResult result) {
+    if (result == LOG_READ_OK) {
+        snprintf(line, sizeof(line), "end %08lX\r\n", (unsigned long)crc);
+    } else {
+        snprintf(line, sizeof(line), "end bad\r\n");
+    }
+    ((CliSink *)ctx)->print(line);
+}
+
+static void cmd_read(char const *args, LogStoragePrint print, LogStorageWrite write) {
+    static LogReadSink const kSink = {read_begin, read_data, read_end};
     char *rest = NULL;
     long const n = strtol(args, &rest, 10);
     unsigned long const offset = strtoul(rest, &rest, 10);
-    unsigned long len = strtoul(rest, NULL, 10);
-    FlashLogInfo info;
-    if (n < 0 || n > 255 || !flashlog_info((uint8_t)n, &info)) {
+    unsigned long const len = strtoul(rest, NULL, 10);
+    CliSink cli = {print, write};
+    LogReadResult const r = n < 0 || n > 255 ? LOG_READ_NO_LOG
+                                             : log_storage_read((uint8_t)n, (uint32_t)offset,
+                                                                len > READ_MAX ? READ_MAX : (uint32_t)len, &kSink, &cli);
+    if (r == LOG_READ_NO_CHIP) {
+        print_no_chip(print);
+    } else if (r == LOG_READ_NO_LOG) {
         print("log read: no such log\r\n");
-        return;
+    } else if (r == LOG_READ_BUSY) {
+        print("a log is being written: log stop first\r\n");
     }
-    len = len > READ_MAX ? READ_MAX : len;
-    if (offset >= info.bytes) {
-        len = 0U;
-    } else if (len > info.bytes - offset) {
-        len = info.bytes - offset;
-    }
-    snprintf(line, sizeof(line), "data %lu %lu\r\n", offset, len);
-    print(line);
-    /* Lines go out a batch at a time: USB sends full packets back to back
-       within a frame, and each short one costs a frame (1 ms). */
-    static char text[1024];
-    size_t textLen = 0U;
-    uint32_t crc = 0U;
-    uint32_t done = 0U;
-    while (done < len) {
-        uint32_t const want = len - done < READ_LINE_BYTES ? (uint32_t)(len - done) : READ_LINE_BYTES;
-        uint32_t have = 0U;
-        while (have < want) {
-            uint32_t got = 0U;
-            if (flashlog_read((uint8_t)n, (uint32_t)offset + done + have, &buf[have], want - have, &got) !=
-                    FLASHLOG_OK ||
-                got == 0U) {
-                print("log read: bad page\r\n");
-                return;
-            }
-            have += got;
-        }
-        crc = crc32_update(crc, buf, have);
-        base64(buf, have, &text[textLen]);
-        textLen += strlen(&text[textLen]);
-        done += have;
-        if (textLen > sizeof(text) - 80U || done == len) {
-            print(text);
-            textLen = 0U;
-        }
-    }
-    snprintf(line, sizeof(line), "end %08lX\r\n", (unsigned long)crc);
-    print(line);
 }
 
-void log_storage_command(char const *args, LogStoragePrint print) {
+void log_storage_command(char const *args, LogStoragePrint print, LogStorageWrite write) {
     bool const list = strcmp(args, "list") == 0;
     bool const erase = strcmp(args, "erase") == 0;
     bool const test = strncmp(args, "test ", 5) == 0;
@@ -244,14 +271,16 @@ void log_storage_command(char const *args, LogStoragePrint print) {
         print("usage: log list | read <n> <offset> <len> | erase | test <kB> | verify <n>\r\n");
         return;
     }
+    if (read) {
+        cmd_read(args + 5, print, write); /* takes the lock itself */
+        return;
+    }
     if (!log_storage_lock()) {
         print_no_chip(print);
         return;
     }
     if (!list && flashlog_writing()) {
         print("a log is being written: log stop first\r\n");
-    } else if (read) {
-        cmd_read(args + 5, print);
     } else if (list) {
         cmd_list(print);
     } else if (erase) {

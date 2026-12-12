@@ -1,4 +1,7 @@
 #include "usb_cdc.h"
+
+#include <string.h>
+
 #include "usbd_cdc.h"
 #include "usbd_core.h"
 #include "usbd_desc.h"
@@ -101,6 +104,40 @@ uint32_t usb_cdc_read(uint8_t *buf, uint32_t maxLen) {
 
 #define WRITE_CHUNK 1024U
 
+/* Spins until the transfer in flight is done. Bounded, so a PC that
+   stopped reading can't hang the CLI. */
+static void wait_tx_idle(USBD_CDC_HandleTypeDef *cdc) {
+    uint32_t guard = 1000000U;
+    while (cdc->TxState != 0U && guard > 0U) {
+        guard--;
+    }
+}
+
+/* usb_cdc_write_queued()'s copies, used in turn: while one is sent, the
+   other is filled. One 2 KiB transfer each, a flash page. */
+#define QUEUE_BYTES 2048U
+static uint8_t queue[2][QUEUE_BYTES];
+static uint32_t queueNext;
+
+void usb_cdc_write_queued(const uint8_t *buf, uint32_t len) {
+    USBD_CDC_HandleTypeDef *cdc = (USBD_CDC_HandleTypeDef *)hUsbDeviceFS.pClassData;
+    if (cdc == NULL) {
+        return;
+    }
+    while (len > 0U) {
+        uint32_t const chunk = len > QUEUE_BYTES ? QUEUE_BYTES : len;
+        /* Free: its transfer was finished before the one in flight began. */
+        uint8_t *const q = queue[queueNext];
+        queueNext ^= 1U;
+        memcpy(q, buf, chunk);
+        wait_tx_idle(cdc);
+        USBD_CDC_SetTxBuffer(&hUsbDeviceFS, q, chunk);
+        USBD_CDC_TransmitPacket(&hUsbDeviceFS);
+        buf += chunk;
+        len -= chunk;
+    }
+}
+
 void usb_cdc_write(const uint8_t *buf, uint32_t len) {
     USBD_CDC_HandleTypeDef *cdc = (USBD_CDC_HandleTypeDef *)hUsbDeviceFS.pClassData;
     if (cdc == NULL) {
@@ -117,10 +154,7 @@ void usb_cdc_write(const uint8_t *buf, uint32_t len) {
 
         /* Wait until the previous chunk is sent. A bounded spin, fine for a
            console, not for anything that controls the boat. */
-        uint32_t guard = 1000000U;
-        while (cdc->TxState != 0U && guard > 0U) {
-            guard--;
-        }
+        wait_tx_idle(cdc);
 
         USBD_CDC_SetTxBuffer(&hUsbDeviceFS, (uint8_t *)(buf + sent), chunk);
         USBD_CDC_TransmitPacket(&hUsbDeviceFS);
@@ -128,10 +162,6 @@ void usb_cdc_write(const uint8_t *buf, uint32_t len) {
     }
 
     /* Also wait for the last chunk (#69): USB sends straight from the
-       caller's buffer, and a reused buffer garbled `cfg params`. Bounded, so
-       a PC that stopped reading can't hang the CLI. */
-    uint32_t guard = 1000000U;
-    while (cdc->TxState != 0U && guard > 0U) {
-        guard--;
-    }
+       caller's buffer, and a reused buffer garbled `cfg params`. */
+    wait_tx_idle(cdc);
 }

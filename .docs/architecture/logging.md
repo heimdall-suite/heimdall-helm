@@ -113,9 +113,15 @@ two logs before it and the cut one all read back without an error.
 
 ## Not decided yet
 
-- How the configurator downloads a log: for now
-  `tools/blackbox/download.py` over the CLI's `log read`, at about
-  200 kB/s.
+- How the configurator downloads a log. `log_storage_read()` streams a
+  piece of a log to a sink that frames it for its transport; the CLI's
+  `log read` (raw bytes between a `data` and an `end` line) is the first,
+  used by `tools/blackbox/download.py` at about 530 kB/s. A configurator
+  protocol would be another sink. Per 64 KiB on `nexus_xr`: flash 100 ms,
+  CRC 26 ms bit by bit (about 3 ms from a table), USB 75 ms. USB sends
+  from its own copy (`usb_cdc_write_queued()`) while the next page is
+  read, so the flash read is the limit; a faster flash SPI clock than
+  13.5 MHz would be the next step if it's ever needed.
 - Replaying a log through the attitude filter on the PC.
 - afroflight32: AoA logged 200 Hz IMU and state on its 2 MB flash, about
   8 minutes; the same would fit Helm there (#45), not the 4 kHz stream.

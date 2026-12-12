@@ -11,9 +11,10 @@ python tools/blackbox/download.py COM13 0 run1.hbb
 ```
 
 Takes the serial port, the log's number in `log list` (0 is the oldest) and
-the file to write. It fetches the log 16 KiB at a time with `log read`,
-checks each piece's CRC-32 and asks again if a piece is wrong. It runs at
-about 200 kB/s, so a 10-minute run (about 45 MB) takes about 4 minutes.
+the file to write. It fetches the log 256 KiB at a time with `log read`
+(raw bytes between a `data` and an `end` line), checks each piece's CRC-32
+and asks again if a piece is wrong. It runs at about 530 kB/s, so a
+10-minute run (about 45 MB) takes about a minute and a half.
 Needs pyserial. Stop logging first: `log read` refuses while a log is being
 written.
 

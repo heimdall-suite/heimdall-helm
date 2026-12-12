@@ -578,7 +578,9 @@ static void cmd_log(const char *args) {
         return;
     }
 #endif
-    log_storage_command(args, shell_print);
+    /* The data goes out queued: the next flash page is read while USB sends
+       the last (#43). */
+    log_storage_command(args, shell_print, usb_cdc_write_queued);
 }
 #endif
 
