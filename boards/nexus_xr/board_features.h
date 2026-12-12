@@ -13,6 +13,9 @@
    not INAV's CW0. Tilt test 2026-12-03: nose up +49, nose down -44, right
    side down roll +49. */
 #define HELM_IMU_CHIP_TO_BOARD {{-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}}
+/* The IMU task's stack, in minimal stacks: the F7's SPI receive chain
+   needs more than one once the FIFO is read (#49). */
+#define HELM_IMU_STACK_MINIMALS 2
 #define HELM_HAS_BARO 0 /* SPL06-001 on I2C3: no driver yet */
 #define HELM_HAS_MAG 0
 #define HELM_HAS_BLACKBOX_STORAGE 0 /* W25N02K on SPI2: no driver yet */

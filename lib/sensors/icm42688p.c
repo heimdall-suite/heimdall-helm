@@ -5,26 +5,61 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-/* matek_h743's IMU, on SPI1 (#26). Register map, WHO_AM_I, range and
-   data rate settings and scale factors are from aoa-boat-controller's
-   ImuReader, taken from Betaflight's accgyro_spi_icm426xx.c, and checked
-   against its current source and Rotorflight's copy.
+/* The IMU of matek_h743 and nexus_xr, on SPI (#26). Register map,
+   WHO_AM_I, range and data rate settings and scale factors are from
+   aoa-boat-controller's ImuReader, taken from Betaflight's
+   accgyro_spi_icm426xx.c, and checked against its current source and
+   Rotorflight's copy; the anti-alias filter values are Betaflight's too.
 
-   Less than those drivers set up, as in ImuReader: no anti-alias filter
-   setting (the default is far above Helm's 50 Hz reads), no interrupt
-   pin (imu.c polls) and no calibration (imu.c does it, #75). */
+   Every 1 kHz sample goes through the chip's FIFO, and a read gives the
+   mean of all since the last one (#49): imu.c reads every 20 ms, and one
+   sample per 20 ms misses most of a fast turn and aliases vibration. No
+   interrupt pin (imu.c polls) and no calibration (imu.c does it, #75). */
 
-/* All in register bank 0, the default; nothing changes bank. */
+/* Register bank 0, where the chip starts and where this file leaves it. */
 #define REG_DEVICE_CONFIG 0x11 /* soft reset */
+#define REG_FIFO_CONFIG 0x16
+#define REG_TEMP_DATA1 0x1D  /* 16 bits, high byte first */
+#define REG_FIFO_COUNTH 0x2E   /* then FIFO_COUNTL: bytes, high byte first */
+#define REG_FIFO_DATA 0x30
+#define REG_SIGNAL_PATH_RESET 0x4B
 #define REG_PWR_MGMT0 0x4E
 #define REG_GYRO_CONFIG0 0x4F
 #define REG_ACCEL_CONFIG0 0x50
+#define REG_FIFO_CONFIG1 0x5F
 #define REG_WHO_AM_I 0x75
+#define REG_BANK_SEL 0x76
 
-/* Temperature (0x1D), accel (0x1F) and gyro (0x25) follow each other,
-   high byte first: one burst reads all three, as both references do. */
-#define REG_TEMP_DATA1 0x1D
-#define BURST_LEN 14 /* 2 (temp) + 6 (accel) + 6 (gyro) */
+/* Bank 1: the gyro's anti-alias filter. Bank 2: the accel's. */
+#define REG_GYRO_CONFIG_STATIC3 0x0C
+#define REG_GYRO_CONFIG_STATIC4 0x0D
+#define REG_GYRO_CONFIG_STATIC5 0x0E
+#define REG_ACCEL_CONFIG_STATIC2 0x03
+#define REG_ACCEL_CONFIG_STATIC3 0x04
+#define REG_ACCEL_CONFIG_STATIC4 0x05
+
+/* The anti-alias filter (datasheet 5.3), before the chip takes its 1 kHz
+   samples: 258 Hz, below the 500 Hz a 1 kHz rate can show. An engine's
+   367-667 Hz would otherwise fold back as slow false motion. Sampling,
+   not tuning: a hull's own vibration is for per-vehicle filters later. */
+#define AAF_DELT 6U
+#define AAF_DELTSQR 36U
+#define AAF_BITSHIFT 10U
+
+#define FIFO_CONFIG_STREAM 0x40         /* keep the newest when full */
+#define FIFO_CONFIG1_ACCEL_GYRO_TEMP 0x07
+#define SIGNAL_PATH_RESET_FIFO_FLUSH 0x02
+
+/* A FIFO packet with accel and gyro (datasheet 6.1, packet 3): header,
+   accel x y z, gyro x y z (high byte first), temperature (1 byte) and a
+   timestamp (2). A good header is 0x68, give or take the two ODR-change
+   bits. */
+#define PACKET_LEN 16U
+#define PACKET_HEADER_MASK 0xFCU
+#define PACKET_HEADER_OK 0x68U
+#define PACKET_NO_DATA (-32768)
+#define FIFO_MAX_PACKETS 128U /* the FIFO's 2 KB */
+#define CHUNK_PACKETS 15U     /* 240 bytes: what one SPI read takes (len is 8 bits) */
 
 #define DEVICE_CONFIG_SOFT_RESET_BIT (1 << 0)
 
@@ -100,41 +135,113 @@ bool imu_chip_init(void) {
     }
     vTaskDelay(pdMS_TO_TICKS(15));
 
+    /* Anti-alias filters: bank 1 for the gyro, bank 2 for the accel, then
+       back to bank 0. */
+    uint8_t const deltSqrLow = (uint8_t)(AAF_DELTSQR & 0xFFU);
+    uint8_t const shiftAndHigh = (uint8_t)((AAF_DELTSQR >> 8) | (AAF_BITSHIFT << 4));
+    if (!board_imu_spi_write_reg(REG_BANK_SEL, 1U) ||
+        !board_imu_spi_write_reg(REG_GYRO_CONFIG_STATIC3, (uint8_t)AAF_DELT) ||
+        !board_imu_spi_write_reg(REG_GYRO_CONFIG_STATIC4, deltSqrLow) ||
+        !board_imu_spi_write_reg(REG_GYRO_CONFIG_STATIC5, shiftAndHigh) ||
+        !board_imu_spi_write_reg(REG_BANK_SEL, 2U) ||
+        !board_imu_spi_write_reg(REG_ACCEL_CONFIG_STATIC2, (uint8_t)(AAF_DELT << 1)) ||
+        !board_imu_spi_write_reg(REG_ACCEL_CONFIG_STATIC3, deltSqrLow) ||
+        !board_imu_spi_write_reg(REG_ACCEL_CONFIG_STATIC4, shiftAndHigh) ||
+        !board_imu_spi_write_reg(REG_BANK_SEL, 0U)) {
+        (void)board_imu_spi_write_reg(REG_BANK_SEL, 0U);
+        return false;
+    }
+
+    /* Every sample into the FIFO, from empty. */
+    if (!board_imu_spi_write_reg(REG_FIFO_CONFIG1, FIFO_CONFIG1_ACCEL_GYRO_TEMP) ||
+        !board_imu_spi_write_reg(REG_FIFO_CONFIG, FIFO_CONFIG_STREAM) ||
+        !board_imu_spi_write_reg(REG_SIGNAL_PATH_RESET, SIGNAL_PATH_RESET_FIFO_FLUSH)) {
+        return false;
+    }
+
     readsSinceCheck = 0U;
     return true;
 }
 
-/* Temperature: raw / 132.48 + 25 deg C (datasheet, TEMP_DATA). */
+/* Temperature: raw / 132.48 + 25 deg C (datasheet, TEMP_DATA). From the
+   register, not the FIFO: the FIFO's has 8 bits, half a degree a step. */
 #define TEMP_LSB_PER_DEGC 132.48f
 #define TEMP_OFFSET_DEGC 25.0f
 
-bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c) {
+float imu_chip_rate_hz(void) {
+    return 1000.0f; /* ODR_1KHZ */
+}
+
+/* Static, as the buffers below: the IMU task's stack is small, and only
+   that task reads the chip. */
+static uint8_t chunk[CHUNK_PACKETS * PACKET_LEN];
+static int32_t sum[6];
+static int16_t v[6];
+static uint8_t regs[2]; /* FIFO count, temperature, config check */
+
+bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c, uint16_t *samples) {
+    *samples = 0U;
     if (++readsSinceCheck >= CONFIG_CHECK_EVERY_READS) {
         readsSinceCheck = 0U;
-        uint8_t check[2]; /* PWR_MGMT0, GYRO_CONFIG0 */
-        if (!board_imu_spi_read_regs(REG_PWR_MGMT0, check, sizeof(check)) || check[0] != PWR_MGMT0_LN_BOTH ||
-            check[1] != CONFIG_MAX_RANGE_1KHZ) {
+        /* PWR_MGMT0, GYRO_CONFIG0 */
+        if (!board_imu_spi_read_regs(REG_PWR_MGMT0, regs, sizeof(regs)) || regs[0] != PWR_MGMT0_LN_BOTH ||
+            regs[1] != CONFIG_MAX_RANGE_1KHZ) {
             return false;
         }
     }
 
-    uint8_t burst[BURST_LEN];
-    if (!board_imu_spi_read_regs(REG_TEMP_DATA1, burst, BURST_LEN)) {
+    if (!board_imu_spi_read_regs(REG_FIFO_COUNTH, regs, sizeof(regs))) {
+        return false;
+    }
+    /* Whole packets only; a floating MISO line reads 0 or 0xFFFF, and its
+       headers never pass. */
+    uint16_t packets = (uint16_t)(((uint16_t)regs[0] << 8 | regs[1]) / PACKET_LEN);
+    if (packets > FIFO_MAX_PACKETS) {
+        packets = FIFO_MAX_PACKETS;
+    }
+
+    for (uint8_t i = 0; i < 6; i++) {
+        sum[i] = 0;
+    }
+    uint16_t good = 0U;
+    uint16_t left = packets;
+    while (left > 0U) {
+        uint16_t const n = left < CHUNK_PACKETS ? left : CHUNK_PACKETS;
+        if (!board_imu_spi_read_regs(REG_FIFO_DATA, chunk, (uint8_t)(n * PACKET_LEN))) {
+            return false;
+        }
+        for (uint16_t p = 0; p < n; p++) {
+            uint8_t const *pk = &chunk[p * PACKET_LEN];
+            if ((pk[0] & PACKET_HEADER_MASK) != PACKET_HEADER_OK) {
+                continue;
+            }
+            bool ok = true;
+            for (uint8_t i = 0; i < 6; i++) {
+                v[i] = combine_big_endian(pk[1 + i * 2], pk[2 + i * 2]);
+                ok = ok && v[i] != PACKET_NO_DATA;
+            }
+            if (!ok) {
+                continue;
+            }
+            for (uint8_t i = 0; i < 6; i++) {
+                sum[i] += v[i];
+            }
+            good++;
+        }
+        left = (uint16_t)(left - n);
+    }
+    if (good == 0U) {
         return false;
     }
 
     for (uint8_t axis = 0; axis < 3; ++axis) {
-        int16_t const rawAccel = combine_big_endian(burst[2 + axis * 2], burst[3 + axis * 2]);
-        int16_t const rawGyro = combine_big_endian(burst[8 + axis * 2], burst[9 + axis * 2]);
-        accel_g[axis] = (float)rawAccel * ACCEL_G_PER_LSB;
-        gyro_dps[axis] = (float)rawGyro * GYRO_DPS_PER_LSB;
+        accel_g[axis] = (float)sum[axis] / (float)good * ACCEL_G_PER_LSB;
+        gyro_dps[axis] = (float)sum[3 + axis] / (float)good * GYRO_DPS_PER_LSB;
     }
-    *temp_c = (float)combine_big_endian(burst[0], burst[1]) / TEMP_LSB_PER_DEGC + TEMP_OFFSET_DEGC;
-
-    /* A floating MISO line reads all ones or all zeros. */
-    bool allSame = true;
-    for (uint8_t i = 1; i < BURST_LEN && allSame; ++i) {
-        allSame = burst[i] == burst[0];
+    if (!board_imu_spi_read_regs(REG_TEMP_DATA1, regs, sizeof(regs))) {
+        return false;
     }
-    return !(allSame && (burst[0] == 0x00U || burst[0] == 0xFFU));
+    *temp_c = (float)combine_big_endian(regs[0], regs[1]) / TEMP_LSB_PER_DEGC + TEMP_OFFSET_DEGC;
+    *samples = packets; /* the time they span: bad ones took their turn too */
+    return true;
 }

@@ -25,6 +25,11 @@ typedef struct {
     SensorStatus status;
     bool calibrated; /* `imu calibrate` has been run on this board */
     float temperature_c; /* the chip's own, deg C -- only meaningful when status is OK */
+    /* The time accel_g and gyro_dps are the mean over, s, by the chip's
+       measured rate: integrate with this, not the tick count. 0 when the
+       chip gives one sample per read (afroflight32): then use the time
+       between samples. */
+    float dt_s;
 } ImuSample;
 
 typedef enum {
@@ -44,6 +49,10 @@ char const *imu_calibrate_result_name(ImuCalibrateResult result);
 /* Whether the bias in use was measured since boot (else the saved one). */
 bool imu_bias_measured(void);
 void imu_get_bias(float bias_dps[3]);
+
+/* The chip's sample rate as measured against the board's clock, Hz; 0
+   until 10 s of samples are in, and on a chip read one sample at a time. */
+float imu_measured_rate_hz(void);
 
 void imu_start(void);
 void imu_get_latest(ImuSample *out);

@@ -7,9 +7,14 @@ bool imu_chip_init(void) {
     return false;
 }
 
-bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c) {
+bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c, uint16_t *samples) {
     (void)accel_g;
     (void)gyro_dps;
     (void)temp_c;
+    *samples = 0U;
     return false;
+}
+
+float imu_chip_rate_hz(void) {
+    return 0.0f;
 }

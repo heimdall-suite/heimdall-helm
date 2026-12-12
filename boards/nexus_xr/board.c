@@ -460,8 +460,9 @@ void board_imu_spi_init(void) {
     gpioInit.Alternate = 0;
     HAL_GPIO_Init(GPIOA, &gpioInit);
 
-    /* APB2 54 MHz / 64 = 844 kHz: slow on purpose for a first try, as
-       matek_h743 started. The ICM42688P takes up to 24 MHz. */
+    /* APB2 54 MHz / 8 = 6.75 MHz; the ICM42688P takes up to 24 MHz. The
+       FIFO read (#49) moves 320 bytes every 20 ms: 0.4 ms at this rate,
+       where the first try's 844 kHz took longer than IMU_SPI_TIMEOUT_MS. */
     imuSpi.Instance = SPI1;
     imuSpi.Init.Mode = SPI_MODE_MASTER;
     imuSpi.Init.Direction = SPI_DIRECTION_2LINES;
@@ -469,7 +470,7 @@ void board_imu_spi_init(void) {
     imuSpi.Init.CLKPolarity = SPI_POLARITY_LOW; /* mode 0 */
     imuSpi.Init.CLKPhase = SPI_PHASE_1EDGE;
     imuSpi.Init.NSS = SPI_NSS_SOFT;
-    imuSpi.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_64;
+    imuSpi.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_8;
     imuSpi.Init.FirstBit = SPI_FIRSTBIT_MSB;
     imuSpi.Init.TIMode = SPI_TIMODE_DISABLE;
     imuSpi.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;

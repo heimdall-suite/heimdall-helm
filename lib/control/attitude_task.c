@@ -77,9 +77,14 @@ static void attitude_task(void *arg) {
             haveLast = false;
             out.status = ATTITUDE_STATUS_NO_IMU;
         } else {
-            /* dt from the tick count: 1 ms steps on a 20 ms period. The
-               first sample after a start has no dt and only primes. */
-            float const dt = haveLast ? (float)(now - lastSample) * (float)portTICK_PERIOD_MS / 1000.0f : 0.0f;
+            /* dt: the time the sample's mean spans, by the chip's measured
+               rate (#49). A chip without a FIFO gives none: then the tick
+               count, 1 ms steps on a 20 ms period. The first sample after
+               a start only primes. */
+            float dt = 0.0f;
+            if (haveLast) {
+                dt = imu.dt_s > 0.0f ? imu.dt_s : (float)(now - lastSample) * (float)portTICK_PERIOD_MS / 1000.0f;
+            }
             lastSample = now;
             AttitudeResult r = {0};
             if (haveLast) {

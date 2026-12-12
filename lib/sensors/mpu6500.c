@@ -100,7 +100,10 @@ bool imu_chip_init(void) {
 #define TEMP_LSB_PER_DEGC 333.87f
 #define TEMP_OFFSET_DEGC 21.0f
 
-bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c) {
+/* One sample per read, no FIFO yet (#85): the gyro is sampled at 50 Hz
+   here, with what that costs a turn (#49). */
+bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c, uint16_t *samples) {
+    *samples = 0U;
     uint8_t burst[BURST_LEN];
     if (!board_i2c2_read_regs(MPU6500_ADDR, MPU_RA_ACCEL_XOUT_H, burst, BURST_LEN)) {
         return false;
@@ -115,4 +118,8 @@ bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c) {
     *temp_c = (float)combine_big_endian(burst[6], burst[7]) / TEMP_LSB_PER_DEGC + TEMP_OFFSET_DEGC;
 
     return true;
+}
+
+float imu_chip_rate_hz(void) {
+    return 0.0f;
 }
