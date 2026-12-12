@@ -39,6 +39,9 @@
 #include <math.h>
 #include "mag.h"
 #endif
+#if HELM_HAS_SPI_NAND
+#include "log_storage.h"
+#endif
 
 /* `pipeline`: the pulses the servo stage wrote, one per output
    (HELM_SERVO_COUNT), without a scope on a pin. */
@@ -705,10 +708,17 @@ void diag_dispatch(const char *args) {
     } else if (strcmp(args, "mag") == 0) {
         diag_mag();
 #endif
+#if HELM_HAS_SPI_NAND
+    } else if (strcmp(args, "flash") == 0) {
+        log_storage_diag(shell_print);
+#endif
     } else {
         shell_print("usage: diag <subcommand> -- available: pipeline, rx, mapping, control, frame, wedge, telemetry, temp"
 #if configGENERATE_RUN_TIME_STATS
                     ", tasks"
+#endif
+#if HELM_HAS_SPI_NAND
+                    ", flash"
 #endif
 #if HELM_HAS_HSE_MEASUREMENT
                     ", clock"

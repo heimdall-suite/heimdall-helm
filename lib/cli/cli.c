@@ -30,6 +30,9 @@
 #if HELM_HAS_GPS_UART_TRANSPORT
 #include "gps.h"
 #endif
+#if HELM_HAS_SPI_NAND
+#include "log_storage.h"
+#endif
 
 #include "board_hal.h"
 
@@ -563,6 +566,13 @@ static void cmd_gps(const char *args) {
 }
 #endif
 
+#if HELM_HAS_SPI_NAND
+/* `log`: the blackbox flash's logs (#127, lib/blackbox/log_storage.h). */
+static void cmd_log(const char *args) {
+    log_storage_command(args, shell_print);
+}
+#endif
+
 /* `diag`: bench-only diagnostics live in lib/diag, apart from the
    operational commands here (.docs/cli.md). */
 static void cmd_diag(const char *args) {
@@ -611,6 +621,11 @@ static void cli_task(void *arg) {
 #if HELM_HAS_GPS_UART_TRANSPORT
     if (!shell_register("gps", "gps setup -- configure a u-blox M9/M10 for Helm and save it in the module", cmd_gps)) {
         shell_print("WARNING: command table full, \"gps\" NOT registered\r\n");
+    }
+#endif
+#if HELM_HAS_SPI_NAND
+    if (!shell_register("log", "blackbox flash -- log list | erase | test <kB> | verify <n>", cmd_log)) {
+        shell_print("WARNING: command table full, \"log\" NOT registered\r\n");
     }
 #endif
     if (!shell_register("reboot", "reset the board (applies reboot-only params)", cmd_reboot)) {

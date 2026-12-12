@@ -18,7 +18,8 @@
 #define HELM_IMU_STACK_MINIMALS 2
 #define HELM_HAS_BARO 0 /* SPL06-001 on I2C3: no driver yet */
 #define HELM_HAS_MAG 0
-#define HELM_HAS_BLACKBOX_STORAGE 0 /* W25N02K on SPI2: no driver yet */
+#define HELM_HAS_BLACKBOX_STORAGE 1 /* W25N02KV on SPI2, #127 */
+#define HELM_HAS_SPI_NAND 1         /* lib/blackbox/w25n.c, board_flash_spi() */
 #define HELM_HAS_BATTERY_SENSE 1 /* ADC1 PC1, PC0, PC2: voltages only */
 /* Voltage inputs, in the order battery.input counts them, with the
    divider ratio (volts in per volt at the pin). Ratios are Rotorflight's

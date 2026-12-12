@@ -43,6 +43,13 @@ INDIRECT = {
     "shell_task": ["cmd_*", "diag_dispatch", "print_help", "usb_cdc_*", "stream_poll"],  # poll hook: `cfg stream` (#71)
     "shell_print": ["usb_cdc_*"],
     "gps_setup": ["shell_print"],  # `gps setup` prints through the CLI
+    # `log` and `diag flash` print through the CLI (#127).
+    "log_storage_command": ["shell_print"],
+    "log_storage_diag": ["shell_print"],
+    "print_no_chip": ["shell_print"],
+    "cmd_list": ["shell_print"],
+    "cmd_test": ["shell_print"],
+    "verify": ["shell_print"],
     "_printf_common": ["__ssputs_r"],
     "_printf_i": ["__ssputs_r"],
     # No software timers are created in this firmware.

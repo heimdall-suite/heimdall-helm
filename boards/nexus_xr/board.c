@@ -501,6 +501,68 @@ bool board_imu_spi_read_regs(uint8_t startReg, uint8_t *buf, uint8_t len) {
     return ok;
 }
 
+/* ---- Blackbox flash on SPI2 (#127) ---- */
+
+static SPI_HandleTypeDef flashSpi;
+static bool flashSpiReady;
+
+void board_flash_spi_init(void) {
+    if (flashSpiReady) {
+        return;
+    }
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_SPI2_CLK_ENABLE();
+
+    /* Chip select PB12 as a GPIO, high before it's an output. */
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, GPIO_PIN_SET);
+    GPIO_InitTypeDef gpioInit = {0};
+    gpioInit.Pin = GPIO_PIN_12;
+    gpioInit.Mode = GPIO_MODE_OUTPUT_PP;
+    gpioInit.Pull = GPIO_NOPULL;
+    gpioInit.Speed = GPIO_SPEED_FREQ_HIGH;
+    HAL_GPIO_Init(GPIOB, &gpioInit);
+
+    /* SCK PB13, MISO PB14, MOSI PB15: AF5. */
+    gpioInit.Pin = GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15;
+    gpioInit.Mode = GPIO_MODE_AF_PP;
+    gpioInit.Alternate = GPIO_AF5_SPI2;
+    HAL_GPIO_Init(GPIOB, &gpioInit);
+
+    /* APB1 54 MHz / 4 = 13.5 MHz; the W25N takes up to 104 MHz. A page
+       (2 KiB) moves in about 1.2 ms. */
+    flashSpi.Instance = SPI2;
+    flashSpi.Init.Mode = SPI_MODE_MASTER;
+    flashSpi.Init.Direction = SPI_DIRECTION_2LINES;
+    flashSpi.Init.DataSize = SPI_DATASIZE_8BIT;
+    flashSpi.Init.CLKPolarity = SPI_POLARITY_LOW; /* mode 0 */
+    flashSpi.Init.CLKPhase = SPI_PHASE_1EDGE;
+    flashSpi.Init.NSS = SPI_NSS_SOFT;
+    flashSpi.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_4;
+    flashSpi.Init.FirstBit = SPI_FIRSTBIT_MSB;
+    flashSpi.Init.TIMode = SPI_TIMODE_DISABLE;
+    flashSpi.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
+    flashSpi.Init.NSSPMode = SPI_NSS_PULSE_DISABLE;
+    if (HAL_SPI_Init(&flashSpi) != HAL_OK) {
+        Error_Handler();
+    }
+    flashSpiReady = true;
+}
+
+/* A page at 13.5 MHz is 1.2 ms; the rest is room for being preempted:
+   the F7 only clocks while the HAL feeds it, so a pause loses nothing. */
+#define FLASH_SPI_TIMEOUT_MS 10U
+
+bool board_flash_spi(uint8_t const *cmd, uint8_t cmdLen, uint8_t const *tx, uint8_t *rx, uint16_t len) {
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, GPIO_PIN_RESET);
+    bool ok = HAL_SPI_Transmit(&flashSpi, (uint8_t *)cmd, cmdLen, FLASH_SPI_TIMEOUT_MS) == HAL_OK;
+    if (ok && len > 0U) {
+        ok = tx != NULL ? HAL_SPI_Transmit(&flashSpi, (uint8_t *)tx, len, FLASH_SPI_TIMEOUT_MS) == HAL_OK
+                        : HAL_SPI_Receive(&flashSpi, rx, len, FLASH_SPI_TIMEOUT_MS) == HAL_OK;
+    }
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, GPIO_PIN_SET);
+    return ok;
+}
+
 /* ---- Watchdog ---- */
 
 /* IWDG on LSI (32 kHz nominal) / 32 = 1 ms per count; reload 249 gives

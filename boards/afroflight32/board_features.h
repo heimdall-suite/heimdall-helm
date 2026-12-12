@@ -13,6 +13,7 @@
                              read back in aoa-boat-controller */
 #define HELM_HAS_MAG 0   /* not known to be wired */
 #define HELM_HAS_BLACKBOX_STORAGE 1 /* 2 MB SPI NOR on SPI2 */
+#define HELM_HAS_SPI_NAND 0
 #define HELM_HAS_BATTERY_SENSE 0 /* no voltage/current sensing on this board (#46) */
 #define HELM_HAS_CPU_TEMP 0 /* the F103 has a sensor, uncalibrated; not read */
 #define HELM_HAS_HSE_MEASUREMENT 0 /* 12 MHz crystal, confirmed by the owner */
