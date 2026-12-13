@@ -25,8 +25,13 @@
 #define MAPPING_CH_DEFAULT_PITCH_MODE 9U
 #define MAPPING_CH_DEFAULT_PITCH_TARGET 12U
 
+/* Log's record switch (#43): none by default; on above the middle of the
+   channel's upper half, so a three-position switch's middle is off. */
+#define MAPPING_LOG_ON_RAW (RX_CHANNEL_RAW_CENTER + (RX_CHANNEL_RAW_MAX - RX_CHANNEL_RAW_CENTER) / 2U)
+
 static uint8_t pitchModeCh;
 static uint8_t pitchTargetCh;
+static uint8_t logRecordCh;
 
 static uint8_t load_channel(uint32_t fallback, int paramId) {
     uint32_t value = fallback;
@@ -98,6 +103,12 @@ static void mapping_task(void *arg) {
             out.pitchTarget = in.channels[pitchTargetCh - 1U];
         }
 
+        /* Log's failsafe: not valid, so the blackbox keeps logging as it
+           is; a lost link doesn't stop a log. */
+        out.logValid = in.status == RX_STATUS_OK && logRecordCh != MAPPING_CH_NONE &&
+                       in.channels[logRecordCh - 1U] != 0U;
+        out.logRecord = out.logValid && in.channels[logRecordCh - 1U] > MAPPING_LOG_ON_RAW;
+
         xQueueOverwrite(mapping_queue, &out);
         supervisor_kick(handle);
     }
@@ -107,6 +118,7 @@ void mapping_start(void) {
 #if HELM_FEATURE_PARAMS_PERSIST
     pitchModeCh = load_channel(MAPPING_CH_DEFAULT_PITCH_MODE, PARAM_PITCH_MODE_CH);
     pitchTargetCh = load_channel(MAPPING_CH_DEFAULT_PITCH_TARGET, PARAM_PITCH_TARGET_CH);
+    logRecordCh = load_channel(MAPPING_CH_NONE, PARAM_LOG_RECORD_CH);
 #else
     pitchModeCh = load_channel(MAPPING_CH_DEFAULT_PITCH_MODE, 0);
     pitchTargetCh = load_channel(MAPPING_CH_DEFAULT_PITCH_TARGET, 0);

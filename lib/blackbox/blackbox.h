@@ -3,7 +3,7 @@
 
 /* The blackbox (#43): logs every raw IMU sample and the state at every
    servo frame, in the hbb format (hbb.h), to the board's log storage
-   (log_storage.h). Turned on and off by the switch on log.switch.ch, or
+   (log_storage.h). Turned on and off by the Log function (log.record.ch, lib/mapping), or
    from the CLI. Never holds up the IMU or the flight chain: the IMU task
    only copies its samples into a buffer, and the servo stage only wakes
    this module's task. If the buffer fills, records are dropped, counted,

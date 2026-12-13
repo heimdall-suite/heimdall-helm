@@ -6,7 +6,7 @@ every raw IMU sample at 4 kHz and the state at every servo frame, to its
 W25N02KV flash
 ([![done #127](https://img.shields.io/badge/done-%23127-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/127)).
 `log start` and `log stop` are bench-tested; the switch on
-`log.switch.ch` isn't yet. The other boards' storage is
+`log.record.ch` isn't yet. The other boards' storage is
 [![planned #44](https://img.shields.io/badge/planned-%2344-blue)](https://github.com/heimdall-suite/heimdall-helm/issues/44)
 (`matek_h743`, SD card) and
 [![planned #45](https://img.shields.io/badge/planned-%2345-blue)](https://github.com/heimdall-suite/heimdall-helm/issues/45)
@@ -57,13 +57,13 @@ chain:
   (`log status`: `flash full`).
 
 **On and off:**
-- **The switch** on `log.switch.ch` (CH1-16, none by default; live):
+- **The switch** on `log.record.ch` (CH1-16, none by default;
+  reboot-only), the Log function's one input, resolved in the mapping
+  like Pitch's (`lib/mapping`); Log drives no output:
   logging is on while the channel is above the middle of its upper half.
   The switch being on when the receiver first comes in starts a log too.
   While the receiver is in failsafe the switch is ignored, so a lost link
-  doesn't stop a log. For now the blackbox reads the channel itself; #162
-  makes logging a function in the mapping (input `switch`, drives no
-  output).
+  doesn't stop a log.
 - **`log start` / `log stop`** from the CLI.
 
 On the bench (2026-12-12):

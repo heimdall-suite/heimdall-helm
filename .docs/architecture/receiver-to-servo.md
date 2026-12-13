@@ -17,7 +17,8 @@ this page fits with the rest of the architecture docs.
 "Real, not just hardcoded" is a spectrum here, not a single line:
 mapping/control/output/servo all run the same shared code on both
 boards, and routing is per-vehicle configuration since #72: which channel
-feeds each function input (`pitch.mode.ch`, `pitch.target.ch`) and what
+feeds each function input (`pitch.mode.ch`, `pitch.target.ch`, and
+`log.record.ch` for Log, which drives no output, #43) and what
 drives each output (`out<N>.src`: off, CH1–CH16, or a function) are
 params. What's still placeholder is the control math itself (Pitch passes
 its target through) — see repo root README's Status section.

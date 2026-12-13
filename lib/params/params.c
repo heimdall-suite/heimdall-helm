@@ -157,9 +157,8 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     P_NUM("att.turn.full", 5U, 0U, 1000U, PARAM_UNIT_DPS, 0U),
     P_NUM("att.turn.zero", 30U, 0U, 1000U, PARAM_UNIT_DPS, 0U),
     /* Issue #43: no switch until one is assigned; `log start` still works.
-       Read by the blackbox itself for now; #162 makes Log a function in the
-       mapping (input `switch`, no output). */
-    P_ENUM("log.switch.ch", PARAM_CH_NONE, CHOICES_CHANNEL, 0U),
+       A function input like pitch's, resolved in lib/mapping. */
+    P_ENUM("log.record.ch", PARAM_CH_NONE, CHOICES_CHANNEL, PARAM_FLAG_REBOOT),
 };
 
 /* Stored record, with magic, version and CRC as aoa-boat-controller's

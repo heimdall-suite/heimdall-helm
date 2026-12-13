@@ -192,7 +192,7 @@ int main(void) {
     log_storage_start();
 #endif
 #if HELM_FEATURE_BLACKBOX && HELM_HAS_SPI_NAND
-    // Raw IMU and state, on log.switch.ch or `log start` (#43).
+    // Raw IMU and state, on log.record.ch or `log start` (#43).
     blackbox_start();
 #endif
 

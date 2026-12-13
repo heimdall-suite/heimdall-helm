@@ -40,9 +40,6 @@
 #define STATS_EVERY_MS 1000U
 #define WAKE_TIMEOUT_MS 25U /* longer than the slowest servo frame */
 
-/* The switch is on above the middle of the channel's upper half. */
-#define SWITCH_ON_RAW (RX_CHANNEL_RAW_CENTER + (RX_CHANNEL_RAW_MAX - RX_CHANNEL_RAW_CENTER) / 2U)
-
 static uint8_t ring[RING_BYTES];
 static uint32_t head; /* written by the IMU task */
 static uint32_t tail; /* written by the blackbox task */
@@ -253,24 +250,18 @@ static void end_log(char const *reason) {
     lastStopReason = reason;
 }
 
-/* The switch on log.switch.ch: its changes start and stop logging, and so
-   does it being on when its channel first comes in. Ignored while the
-   receiver is in failsafe: a lost link doesn't stop a log. Reads the
-   channel itself for now; #162 moves it into the mapping as a function. */
+/* The Log function's record input (log.record.ch, lib/mapping): its
+   changes start and stop logging, and so does it being on when it first
+   comes in. Not valid (no channel, failsafe): ignored, so a lost link
+   doesn't stop a log. */
 static void follow_switch(void) {
     static int8_t last = -1; /* unknown */
-    uint32_t ch = PARAM_CH_NONE;
-    param_get_u32(PARAM_LOG_SWITCH_CH, &ch);
-    if (ch == PARAM_CH_NONE || ch > RX_MAX_CHANNELS) {
-        last = -1;
-        return;
-    }
     static MappingFrame m;
     mapping_get_latest(&m);
-    if (m.status != RX_STATUS_OK) {
+    if (!m.logValid) {
         return;
     }
-    int8_t const on = m.channels[ch - 1U] > SWITCH_ON_RAW ? 1 : 0;
+    int8_t const on = m.logRecord ? 1 : 0;
     if (on != last) {
         if (on) {
             wantStart = true;

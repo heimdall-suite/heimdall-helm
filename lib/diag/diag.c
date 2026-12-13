@@ -119,9 +119,9 @@ static void diag_mapping(void) {
     mapping_get_latest(&frame);
 
     char line[80];
-    snprintf(line, sizeof(line), "mapping: status=%s pitch_mode=%-6s pitch_target=%u\r\n",
+    snprintf(line, sizeof(line), "mapping: status=%s pitch_mode=%-6s pitch_target=%u log_record=%s\r\n",
              frame.status == RX_STATUS_OK ? "OK" : "FAILSAFE", pitch_mode_name(frame.pitchMode),
-             frame.pitchTarget);
+             frame.pitchTarget, !frame.logValid ? "-" : (frame.logRecord ? "on" : "off"));
     shell_print(line);
 }
 
