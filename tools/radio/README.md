@@ -8,7 +8,7 @@ copy into the same folders there.
 |---|---|---|---|
 | Taranis X9D | `x9d/SCRIPTS/TOOLS/helm.lua` | S.Port (CRSF if it has a CRSF module) | bench-tested (EdgeTX 2.11.6, matek_h743) |
 | RadioMaster GX15 | `gx15/SCRIPTS/TOOLS/helm.lua` | CRSF (internal ExpressLRS) | bench-tested (nexus_xr) |
-| RadioMaster GX15 | `gx15/SCRIPTS/FUNCTIONS/helmtl.lua` (telemetry sensors) | CRSF | supported, not yet tested on the radio (PC-tested) |
+| RadioMaster GX15 | `gx15/SCRIPTS/FUNCTIONS/helmtl.lua` (telemetry sensors) | CRSF | bench-tested (nexus_xr, 2026-12-13) |
 
 `radio-test/hcfgtest.lua` is the protocol's bench test, not a settings
 screen.
