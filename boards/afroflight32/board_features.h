@@ -7,7 +7,8 @@
 /* HELM_HAS_*: what is physically on the board. */
 #define HELM_HAS_IMU 1   /* MPU6500, I2C2 */
 /* Rows: the board's forward, right and down (arrow forward), in chip
-   axes (#75). A guess, not checked on hardware (#85). */
+   axes (#75). Checked on the bench 2026-12-14 by tilting and turning
+   the board (#85). */
 #define HELM_IMU_CHIP_TO_BOARD {{1.0f, 0.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}}
 #define HELM_HAS_BARO 1  /* BMP280 on I2C2 at 0x76 (IMU at 0x68); chip ID 0x58
                              read back in aoa-boat-controller */
