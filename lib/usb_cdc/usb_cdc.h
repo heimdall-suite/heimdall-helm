@@ -19,4 +19,11 @@ uint32_t usb_cdc_read(uint8_t *buf, uint32_t maxLen);
 /* Queues len bytes for transmission to the host. */
 void usb_cdc_write(const uint8_t *buf, uint32_t len);
 
+/* Like usb_cdc_write(), but returns once the bytes are copied and on
+   their way, not once they're sent, so the caller can get the next ones
+   ready meanwhile: #43's log download reads the next flash page while
+   USB sends the last. Only stm32f7.c has it so far, the one port on a
+   board with blackbox flash. */
+void usb_cdc_write_queued(const uint8_t *buf, uint32_t len);
+
 #endif /* HELM_USB_CDC_H */

@@ -33,6 +33,9 @@
 #if HELM_HAS_SPI_NAND
 #include "log_storage.h"
 #endif
+#if HELM_FEATURE_BLACKBOX && HELM_HAS_SPI_NAND
+#include "blackbox.h"
+#endif
 
 #include "board_hal.h"
 
@@ -569,7 +572,15 @@ static void cmd_gps(const char *args) {
 #if HELM_HAS_SPI_NAND
 /* `log`: the blackbox flash's logs (#127, lib/blackbox/log_storage.h). */
 static void cmd_log(const char *args) {
-    log_storage_command(args, shell_print);
+#if HELM_FEATURE_BLACKBOX
+    if (strcmp(args, "start") == 0 || strcmp(args, "stop") == 0 || strcmp(args, "status") == 0) {
+        blackbox_command(args, shell_print);
+        return;
+    }
+#endif
+    /* The data goes out queued: the next flash page is read while USB sends
+       the last (#43). */
+    log_storage_command(args, shell_print, usb_cdc_write_queued);
 }
 #endif
 
@@ -624,7 +635,7 @@ static void cli_task(void *arg) {
     }
 #endif
 #if HELM_HAS_SPI_NAND
-    if (!shell_register("log", "blackbox flash -- log list | erase | test <kB> | verify <n>", cmd_log)) {
+    if (!shell_register("log", "blackbox -- log start | stop | status | list | read <n> <offset> <len> | erase | test <kB> | verify <n>", cmd_log)) {
         shell_print("WARNING: command table full, \"log\" NOT registered\r\n");
     }
 #endif

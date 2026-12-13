@@ -35,7 +35,7 @@
 #define HELM_HAS_HSE_MEASUREMENT 1 /* board_hse_measured_khz(), `diag clock` */
 
 /* HELM_FEATURE_*: what Helm runs on it. */
-#define HELM_FEATURE_BLACKBOX 0
+#define HELM_FEATURE_BLACKBOX 1 /* lib/blackbox/blackbox.c, #43 */
 #define HELM_FEATURE_TELEMETRY 1
 #define HELM_FEATURE_TELEMETRY_SPORT 0
 #define HELM_FEATURE_TELEMETRY_CRSF 1 /* to the built-in receiver, #19 */

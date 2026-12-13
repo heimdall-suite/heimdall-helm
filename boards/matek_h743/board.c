@@ -488,11 +488,11 @@ void board_imu_spi_init(void) {
     HAL_GPIO_Init(GPIOC, &gpioInit);
     imu_spi_cs_high(); /* idle high */
 
-    /* SPI1 runs on PLL1Q (the reset choice): 400 MHz / 2 = 200 MHz, / 32
-       = 6.25 MHz, below the ICM42688P's 24 MHz. Our own arithmetic; SCK
-       hasn't been measured. The FIFO read (#49) moves 320 bytes every 20
-       ms: 0.4 ms at this rate, where the first setting's 781 kHz took
-       longer than IMU_SPI_TIMEOUT_MS. */
+    /* SPI1 runs on PLL1Q (the reset choice): 400 MHz / 2 = 200 MHz, / 16
+       = 12.5 MHz, below the ICM42688P's 24 MHz. Our own arithmetic; SCK
+       hasn't been measured. The FIFO read moves about 1.4 KB every 20 ms
+       at 4 kHz (#43): 0.9 ms at this rate. The first setting's 781 kHz
+       took longer than IMU_SPI_TIMEOUT_MS (#49). */
     imuSpi.Instance = SPI1;
     imuSpi.Init.Mode = SPI_MODE_MASTER;
     imuSpi.Init.Direction = SPI_DIRECTION_2LINES;
@@ -500,7 +500,7 @@ void board_imu_spi_init(void) {
     imuSpi.Init.CLKPolarity = SPI_POLARITY_LOW;  /* Mode 0 -- ICM42688P requirement */
     imuSpi.Init.CLKPhase = SPI_PHASE_1EDGE;      /* Mode 0 */
     imuSpi.Init.NSS = SPI_NSS_SOFT;
-    imuSpi.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_32;
+    imuSpi.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_16;
     imuSpi.Init.FirstBit = SPI_FIRSTBIT_MSB;
     imuSpi.Init.TIMode = SPI_TIMODE_DISABLE;
     imuSpi.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;

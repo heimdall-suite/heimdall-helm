@@ -102,6 +102,11 @@ typedef enum {
     PARAM_ATT_TURN_FULL,
     PARAM_ATT_TURN_ZERO,
 
+    /* Log function's record input (#43, lib/mapping): the channel whose
+       switch turns logging on (above the middle of its upper half) and
+       off, PARAM_CH_*. Reboot-only, as every function input. */
+    PARAM_LOG_RECORD_CH,
+
     PARAM_COUNT,
 } ParamId;
 

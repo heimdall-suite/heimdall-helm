@@ -36,4 +36,17 @@ void crsf_telemetry_battery_payload(float volts, float amps, unsigned char out[C
 #define CRSF_ATTITUDE_PAYLOAD_LEN 6U
 void crsf_telemetry_attitude_payload(float pitch_deg, float roll_deg, unsigned char out[CRSF_ATTITUDE_PAYLOAD_LEN]);
 
+/* Helm's own values, for which CRSF has no frame (#43): an extended frame
+   0x7E from Helm (0xC8) to the radio (0xEA). EdgeTX makes no sensors from
+   it; the radio's function script (tools/radio/gx15/SCRIPTS/FUNCTIONS/
+   helmtl.lua) does, with setTelemetryValue(). Payload: the two
+   addresses, a format version (1), then per value its sensor ID (u16)
+   and value (i32), little-endian, as the radio protocol (#76). The IDs
+   are the S.Port ones (sport.c), so an ID means the same on both links.
+   Returns the payload's length; values that don't fit are left out. */
+#define CRSF_HELM_VALUES_VERSION 1U
+#define CRSF_HELM_VALUE_BYTES 6U
+size_t crsf_telemetry_values_payload(uint16_t const ids[], int32_t const values[], size_t count, unsigned char *out,
+                                     size_t size);
+
 #endif /* HELM_CRSF_TELEMETRY_H */

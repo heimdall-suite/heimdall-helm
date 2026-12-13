@@ -8,6 +8,7 @@ copy into the same folders there.
 |---|---|---|---|
 | Taranis X9D | `x9d/SCRIPTS/TOOLS/helm.lua` | S.Port (CRSF if it has a CRSF module) | bench-tested (EdgeTX 2.11.6, matek_h743) |
 | RadioMaster GX15 | `gx15/SCRIPTS/TOOLS/helm.lua` | CRSF (internal ExpressLRS) | bench-tested (nexus_xr) |
+| RadioMaster GX15 | `gx15/SCRIPTS/FUNCTIONS/helmtl.lua` (telemetry sensors) | CRSF | bench-tested (nexus_xr, 2026-12-13) |
 
 `radio-test/hcfgtest.lua` is the protocol's bench test, not a settings
 screen.
@@ -39,6 +40,15 @@ keeps it in that folder (`helm_<board>.dat`); that takes about a minute
 over S.Port (about 20 s over ExpressLRS), and happens again only after a
 firmware update. On the GX15, restart the radio after copying over USB:
 its ExpressLRS telemetry can stay off until then.
+
+Telemetry sensors (GX15, CRSF, #43): copy
+`gx15/SCRIPTS/FUNCTIONS/helmtl.lua` to `/SCRIPTS/FUNCTIONS/`, add a
+Special Function to the model, "ON (always) > Lua Script > helmtl", and
+let Telemetry > "Discover new sensors" find `Log` (0 off, 1 recording,
+2 fault) and `Flsh` (blackbox flash in use, %). CRSF has no frame for
+these, so Helm sends its own (0x7E) and the script makes the sensors
+([telemetry.md](../../.docs/architecture/telemetry.md)). Over S.Port
+the same values are DIY sensors 0x5108 and 0x5105 without a script.
 
 `helm.lua` only loads the parts in `HELM/`, in two phases (reading, then
 the menu): the X9D ran out of memory compiling the script as one 22 KB

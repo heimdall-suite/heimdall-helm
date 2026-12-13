@@ -52,6 +52,9 @@
 #if HELM_HAS_SPI_NAND
 #include "log_storage.h"
 #endif
+#if HELM_FEATURE_BLACKBOX && HELM_HAS_SPI_NAND
+#include "blackbox.h"
+#endif
 
 extern void xPortSysTickHandler(void);
 
@@ -187,6 +190,10 @@ int main(void) {
 #if HELM_HAS_SPI_NAND
     // Log storage (#127); the chip is mounted on first use.
     log_storage_start();
+#endif
+#if HELM_FEATURE_BLACKBOX && HELM_HAS_SPI_NAND
+    // Raw IMU and state, on log.record.ch or `log start` (#43).
+    blackbox_start();
 #endif
 
 #if HELM_FEATURE_CLI

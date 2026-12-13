@@ -22,6 +22,19 @@ Bench-verified with a GX15, 2026-12-03. Set the radio's ExpressLRS
 **Telem Ratio** to 1:8: at "Std" (500 Hz) FM updated only every 1-2 s.
 `matek_h743` has no CRSF TX yet.
 
+CRSF has frame types only for its own kinds of value, and EdgeTX makes
+sensors only from those. Helm's other values (#43: the blackbox's log
+state and flash use) go in Helm's own frame, 0x7E, extended, from 0xC8
+to 0xEA: a format version (1), then per value a sensor ID (u16) and a
+value (i32), little-endian (`crsf_telemetry_values_payload()`). The IDs
+are the S.Port ones below, so an ID means the same on both links. Once
+a second, in place of a rotation slot. ExpressLRS 3.x passes any frame
+type on; EdgeTX hands types it doesn't know to Lua, where the GX15's
+function script `tools/radio/gx15/SCRIPTS/FUNCTIONS/helmtl.lua` makes
+sensors of them with `setTelemetryValue()`: `Flsh` (%) and `Log`
+(0 off, 1 recording, 2 fault). 0x88, which Rotorflight uses for its own
+values, is left alone.
+
 See [README.md](README.md) for how this page fits with the rest of the
 architecture docs.
 
@@ -185,8 +198,10 @@ that firmware (stored sensors + `aoamon.lua`) reads Helm correctly:
 |---|---|
 | `0x5100` | heartbeat (uptime seconds) |
 | `0x5101` | packed `mode << 16 \| (int16)(target * 100)` -- mode 0=OFF/1=LIMIT/2=ACTIVE; target is degrees (LIMIT/ACTIVE, display-only 0-15 deg scale) or percent of slider travel (OFF) |
+| `0x5105` | blackbox flash in use, whole percent 0-100, as AoA sent it (#43; boards with a blackbox and S.Port: supported, not yet tested -- `nexus_xr` has no S.Port) |
 | `0x5106` | baro pressure, whole Pa |
-| `0x5102`-`0x5105`, `0x5107` | unused on purpose -- that radio setup reads its own meaning into them |
+| `0x5108` | blackbox log state: 0 off, 1 recording, 2 fault (flash full or a write failed); new, AoA had none (#43; same boards) |
+| `0x5102`-`0x5104`, `0x5107` | unused on purpose -- that radio setup reads its own meaning into them |
 
 Native IDs in use: `0x0400` (T1, baro temp), `0x0410` (T2, GPS satellites,
 sent without a fix too), `0x0210` (VFAS), `0x0200`

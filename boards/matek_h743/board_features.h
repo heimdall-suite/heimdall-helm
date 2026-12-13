@@ -10,6 +10,9 @@
 /* Rows: the board's forward, right and down (arrow forward), in chip
    axes (#75). The chip sits upside down on the PCB. */
 #define HELM_IMU_CHIP_TO_BOARD {{-1.0f, 0.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}
+/* The IMU task's stack, in minimal stacks: one left 76 bytes free once
+   the FIFO ran at 4 kHz (#43). */
+#define HELM_IMU_STACK_MINIMALS 2
 #define HELM_HAS_BARO 1  /* DPS310, I2C2 */
 #define HELM_HAS_MAG 0   /* none onboard; an external one is mag.* on port H (#57) */
 #define HELM_HAS_BLACKBOX_STORAGE 0 /* no logging storage driver yet (#44) */

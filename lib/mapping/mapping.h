@@ -5,11 +5,13 @@
 #include <stdint.h>
 #include "rx.h"
 
-/* Mapping stage (#34): gives channels a meaning. One function so far,
-   Pitch, with a mode and a target input read from the channels its
-   settings name (`pitch.mode.ch`, `pitch.target.ch`, #72). `channels[]`
-   still carries every raw channel; output routing decides what passes
-   through.
+/* Mapping stage (#34): gives channels a meaning. Each function's inputs
+   are read from the channels its settings name (#72):
+   - Pitch: `pitch.mode.ch`, `pitch.target.ch`.
+   - Log (#43): `log.record.ch`, the switch that starts and stops a
+     blackbox log. Log drives no output, so `out<N>.src` doesn't offer it.
+   `channels[]` still carries every raw channel; output routing decides
+   what passes through.
 
    Pitch's failsafe is decided here (mode OFF, target center, pitchValid
    false); a passthrough channel's is decided per output in the output
@@ -27,6 +29,8 @@ typedef struct {
                                             setpoint on failsafe */
     RxStatus status;
     bool pitchValid;    /* false: Pitch's output goes to its slot's failsafe */
+    bool logRecord;     /* from log.record.ch: on above the middle of its upper half */
+    bool logValid;      /* false: no channel, or failsafe; keep logging as it is */
 } MappingFrame;
 
 void mapping_start(void);
