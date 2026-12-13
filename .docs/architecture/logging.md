@@ -1,7 +1,7 @@
 # Logging (blackbox)
 
 Status: logging on `nexus_xr`
-([![pending verify #43](https://img.shields.io/badge/pending_verify-%2343-yellow)](https://github.com/heimdall-suite/heimdall-helm/issues/43)):
+([![done #43](https://img.shields.io/badge/done-%2343-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/43)):
 every raw IMU sample at 4 kHz and the state at every servo frame, to its
 W25N02KV flash
 ([![done #127](https://img.shields.io/badge/done-%23127-brightgreen)](https://github.com/heimdall-suite/heimdall-helm/issues/127)).
