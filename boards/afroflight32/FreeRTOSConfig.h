@@ -18,8 +18,14 @@
    comfortable margin (this board still has 20KB RAM total; static
    usage elsewhere is under 2KB) without treating this the way the
    removed comment did ("deliberately small... TODO tune once measured")
-   -- it's now actually measured, not a guess. */
-#define configTOTAL_HEAP_SIZE (10 * 1024)
+   -- it's now actually measured, not a guess.
+   11KB since 2026-12-13: #161's two log telemetry fields (one queue
+   each, ~90 B) took start-up to 10280 B, 40 B over 10KB, and the board
+   hung in vApplicationMallocFailedHook() before the CLI came up. Measured
+   with a temporary 14KB build: 4056 B free of 14336 after start, and the
+   minimum ever free was the same, so nothing allocates later. 11KB
+   leaves ~1KB. */
+#define configTOTAL_HEAP_SIZE (11 * 1024)
 #define configMAX_TASK_NAME_LEN 12
 #define configUSE_16_BIT_TICKS 0
 #define configUSE_MUTEXES 1
