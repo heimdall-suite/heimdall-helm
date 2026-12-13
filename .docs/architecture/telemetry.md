@@ -22,6 +22,19 @@ Bench-verified with a GX15, 2026-12-03. Set the radio's ExpressLRS
 **Telem Ratio** to 1:8: at "Std" (500 Hz) FM updated only every 1-2 s.
 `matek_h743` has no CRSF TX yet.
 
+CRSF has frame types only for its own kinds of value, and EdgeTX makes
+sensors only from those. Helm's other values (#43: the blackbox's log
+state and flash use) go in Helm's own frame, 0x7E, extended, from 0xC8
+to 0xEA: a format version (1), then per value a sensor ID (u16) and a
+value (i32), little-endian (`crsf_telemetry_values_payload()`). The IDs
+are the S.Port ones below, so an ID means the same on both links. Once
+a second, in place of a rotation slot. ExpressLRS 3.x passes any frame
+type on; EdgeTX hands types it doesn't know to Lua, where the GX15's
+function script `tools/radio/gx15/SCRIPTS/FUNCTIONS/helmtl.lua` makes
+sensors of them with `setTelemetryValue()`: `Flsh` (%) and `Log`
+(0 off, 1 recording, 2 fault). 0x88, which Rotorflight uses for its own
+values, is left alone.
+
 See [README.md](README.md) for how this page fits with the rest of the
 architecture docs.
 

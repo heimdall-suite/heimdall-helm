@@ -59,6 +59,7 @@
    DIY ID neither firmware uses. */
 #define SPORT_LOG_FLASH_USED_DATA_ID 0x5105
 #define SPORT_LOG_STATE_DATA_ID 0x5108
+/* CRSF carries the same IDs in Helm's own frame (crsf_telemetry.h). */
 
 /* Native FrSky IDs (#41), as Betaflight's telemetry/smartport.c uses them,
    so a radio labels and scales them without Lua. */

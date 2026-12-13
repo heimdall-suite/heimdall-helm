@@ -60,7 +60,26 @@ static void check_text(char const *what, float mode, float target, char const *w
     failures += ok ? 0 : 1;
 }
 
+/* Helm's own values frame (0x7E): addresses, version, then id + i32 per
+   value, little-endian; what doesn't fit is left out. */
+static void test_values_payload(void) {
+    uint16_t const ids[] = {0x5105U, 0x5108U};
+    int32_t const values[] = {42, -2};
+    unsigned char p[32];
+    size_t const n = crsf_telemetry_values_payload(ids, values, 2U, p, sizeof(p));
+    unsigned char const want[] = {0xEA, 0xC8, 1, 0x05, 0x51, 42, 0, 0, 0, 0x08, 0x51, 0xFE, 0xFF, 0xFF, 0xFF};
+    bool const ok = n == sizeof(want) && memcmp(p, want, sizeof(want)) == 0;
+    printf("%s: values payload\n", ok ? "PASS" : "FAIL");
+    failures += ok ? 0 : 1;
+
+    size_t const cut = crsf_telemetry_values_payload(ids, values, 2U, p, 3U + CRSF_HELM_VALUE_BYTES + 5U);
+    bool const okCut = cut == 3U + CRSF_HELM_VALUE_BYTES;
+    printf("%s: values payload leaves out what doesn't fit\n", okCut ? "PASS" : "FAIL");
+    failures += okCut ? 0 : 1;
+}
+
 int main(void) {
+    test_values_payload();
     check_text("OFF, slider 45 %", 0.0f, 45.0f, "OFF 45%");
     check_text("OFF, rounds to whole percent", 0.0f, 44.6f, "OFF 45%");
     check_text("OFF, slider at 0", 0.0f, 0.0f, "OFF 0%");

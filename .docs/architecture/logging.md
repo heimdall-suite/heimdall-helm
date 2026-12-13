@@ -66,6 +66,13 @@ chain:
   doesn't stop a log.
 - **`log start` / `log stop`** from the CLI.
 
+The radio sees whether it's logging: telemetry fields log state (0 off,
+1 recording, 2 fault: flash full or a write failed) and flash in use
+(%), set by the blackbox task once a second. Over S.Port they're DIY IDs
+`0x5108` and `0x5105`; over CRSF they ride Helm's own frame 0x7E, which
+the GX15's function script `helmtl.lua` turns into the sensors `Log` and
+`Flsh` ([telemetry.md](telemetry.md), [tools/radio](../../tools/radio/README.md)).
+
 On the bench (2026-12-12):
 - **Logs of 13-29 s:** no gaps in the sample numbers, nothing dropped,
   and at most 1.1 KB of the 32 KB buffer used. The IMU measured

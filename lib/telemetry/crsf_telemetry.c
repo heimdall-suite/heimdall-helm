@@ -124,6 +124,27 @@ void crsf_telemetry_attitude_payload(float pitch_deg, float roll_deg, unsigned c
     out[5] = 0;
 }
 
+size_t crsf_telemetry_values_payload(uint16_t const ids[], int32_t const values[], size_t count, unsigned char *out,
+                                     size_t size) {
+    if (size < 3U) {
+        return 0;
+    }
+    out[0] = 0xEAU; /* the radio */
+    out[1] = 0xC8U; /* Helm, as a flight controller */
+    out[2] = CRSF_HELM_VALUES_VERSION;
+    size_t n = 3U;
+    for (size_t i = 0; i < count && n + CRSF_HELM_VALUE_BYTES <= size; i++) {
+        uint32_t const v = (uint32_t)values[i];
+        out[n++] = (unsigned char)(ids[i] & 0xFFU);
+        out[n++] = (unsigned char)(ids[i] >> 8);
+        out[n++] = (unsigned char)(v & 0xFFU);
+        out[n++] = (unsigned char)((v >> 8) & 0xFFU);
+        out[n++] = (unsigned char)((v >> 16) & 0xFFU);
+        out[n++] = (unsigned char)(v >> 24);
+    }
+    return n;
+}
+
 /* Radio config reply chunks sent (#76), for `diag rx`. Written by the
    sending task only; stays 0 without it. */
 static uint32_t cfgChunksOut;
@@ -146,6 +167,10 @@ uint32_t crsf_telemetry_cfg_chunks_out(void) {
 #define CRSF_TYPE_BATTERY 0x08U
 #define CRSF_TYPE_ATTITUDE 0x1EU
 #define CRSF_TYPE_FLIGHT_MODE 0x21U
+#define CRSF_TYPE_HELM_VALUES 0x7EU
+
+/* Helm's own values once a second: every 20th slot. */
+#define CRSF_HELM_VALUES_EVERY 20U
 
 /* One frame every 50 ms, in the order attitude, flight mode, attitude,
    battery: attitude ten times a second, the other two five. One at a time,
@@ -199,6 +224,37 @@ static void send_attitude(void) {
     (void)rx_crsf_send_frame(CRSF_TYPE_ATTITUDE, payload, (uint8_t)sizeof(payload));
 }
 
+/* Helm's own values (crsf_telemetry.h), those the table has. False if
+   none, so the slot goes to the rotation. The IDs are sport.c's. */
+static bool send_helm_values(void) {
+    static struct {
+        TelemetryField field;
+        uint16_t id;
+    } const kValues[] = {
+        {TELEM_FIELD_LOG_FLASH_USED, 0x5105U},
+        {TELEM_FIELD_LOG_STATE, 0x5108U},
+    };
+    uint16_t ids[sizeof(kValues) / sizeof(kValues[0])];
+    int32_t values[sizeof(kValues) / sizeof(kValues[0])];
+    size_t count = 0;
+    for (size_t i = 0; i < sizeof(kValues) / sizeof(kValues[0]); i++) {
+        TelemetryEntry e;
+        telemetry_get(kValues[i].field, &e);
+        if (e.status == TELEM_STATUS_OK) {
+            ids[count] = kValues[i].id;
+            values[count] = (int32_t)(e.value + (e.value < 0.0f ? -0.5f : 0.5f));
+            count++;
+        }
+    }
+    if (count == 0U) {
+        return false;
+    }
+    unsigned char payload[3U + sizeof(kValues) / sizeof(kValues[0]) * CRSF_HELM_VALUE_BYTES];
+    size_t const len = crsf_telemetry_values_payload(ids, values, count, payload, sizeof(payload));
+    (void)rx_crsf_send_frame(CRSF_TYPE_HELM_VALUES, payload, (uint8_t)len);
+    return true;
+}
+
 #if HELM_FEATURE_RADIO_CFG
 /* A reply chunk of the radio config protocol (#76), if one is waiting:
    extended frame 0x7B, from Helm (0xC8) to the radio (0xEA). */
@@ -224,6 +280,7 @@ static bool send_radio_cfg_reply(void) {
 static void crsf_telemetry_task(void *arg) {
     (void)arg;
     uint8_t slot = 0;
+    uint8_t untilValues = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(CRSF_TELEMETRY_PERIOD_MS));
 #if HELM_FEATURE_RADIO_CFG
@@ -233,6 +290,12 @@ static void crsf_telemetry_task(void *arg) {
             continue;
         }
 #endif
+        if (++untilValues >= CRSF_HELM_VALUES_EVERY) {
+            untilValues = 0;
+            if (send_helm_values()) {
+                continue;
+            }
+        }
         switch (slot) {
         case 1:
             send_flight_mode();
