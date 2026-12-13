@@ -41,4 +41,9 @@ void board_i2c2_init(void);
 bool board_i2c2_write_reg(uint8_t devAddr, uint8_t reg, uint8_t value);
 bool board_i2c2_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t len);
 
+/* The F103's own temperature sensor (#22), deg C. Uncalibrated: the
+   datasheet's typical line, so it can be tens of degrees off on a given
+   chip; only change means something. False if the conversion times out. */
+bool board_cpu_temp_read_c(float *out);
+
 #endif /* HELM_BOARD_AFROFLIGHT32_H */

@@ -167,6 +167,63 @@ const char *board_reset_cause(void) {
     return "unknown";
 }
 
+/* CPU temperature (#22): ADC1 channel 16, read on demand. The F103 has no
+   factory calibration, so this uses the datasheet's typical line (DS5319,
+   "Temperature sensor characteristics"): 1.43 V at 25 deg C, 4.3 mV per
+   degree, falling as it warms. V25 alone spans 1.34-1.52 V between chips,
+   about +-20 deg C, so the value shows change, not the true temperature.
+   VDDA is taken as 3.3 V. Registers, not the HAL ADC driver: one channel,
+   one conversion. Only the CLI task reads it. */
+#define CPU_TEMP_V25 1.43f
+#define CPU_TEMP_SLOPE_V_PER_C 0.0043f
+#define CPU_TEMP_VDDA 3.3f
+
+static bool cpuTempReady = false;
+
+static void cpu_temp_init(void) {
+    /* ADC clock: APB2 72 MHz / 6 = 12 MHz, under the 14 MHz limit. */
+    RCC->CFGR = (RCC->CFGR & ~RCC_CFGR_ADCPRE) | RCC_CFGR_ADCPRE_DIV6;
+    RCC->APB2ENR |= RCC_APB2ENR_ADC1EN;
+    (void)RCC->APB2ENR;
+
+    /* Power on with the sensor enabled; the sensor needs ~10 us to start. */
+    ADC1->CR1 = 0U;
+    ADC1->CR2 = ADC_CR2_TSVREFE | ADC_CR2_ADON;
+    HAL_Delay(1);
+
+    /* Self-calibration, after at least two ADC clocks powered on. */
+    ADC1->CR2 |= ADC_CR2_RSTCAL;
+    while ((ADC1->CR2 & ADC_CR2_RSTCAL) != 0U) {
+    }
+    ADC1->CR2 |= ADC_CR2_CAL;
+    while ((ADC1->CR2 & ADC_CR2_CAL) != 0U) {
+    }
+
+    /* Channel 16 alone, 239.5 cycles (20 us; the sensor wants 17.1 us). */
+    ADC1->SMPR1 = (ADC1->SMPR1 & ~ADC_SMPR1_SMP16) | ADC_SMPR1_SMP16;
+    ADC1->SQR1 = 0U;
+    ADC1->SQR3 = 16U;
+    cpuTempReady = true;
+}
+
+bool board_cpu_temp_read_c(float *out) {
+    if (!cpuTempReady) {
+        cpu_temp_init();
+    }
+    /* With ADON already set, writing it again starts a conversion. */
+    ADC1->SR = 0U;
+    ADC1->CR2 |= ADC_CR2_ADON;
+    uint32_t const start = HAL_GetTick();
+    while ((ADC1->SR & ADC_SR_EOC) == 0U) {
+        if (HAL_GetTick() - start > 2U) {
+            return false;
+        }
+    }
+    float const volts = (float)(ADC1->DR & 0xFFFU) * CPU_TEMP_VDDA / 4096.0f;
+    *out = (CPU_TEMP_V25 - volts) / CPU_TEMP_SLOPE_V_PER_C + 25.0f;
+    return true;
+}
+
 void board_init(void) {
     capture_reset_flags();
     system_clock_config();
