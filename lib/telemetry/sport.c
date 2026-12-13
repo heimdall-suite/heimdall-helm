@@ -49,9 +49,16 @@
 /* Pitch mode and target, packed as aoa-boat-controller does (#63): mode in
    the high 16 bits (0 OFF, 1 LIMIT, 2 ACTIVE), (int16)(target * 100) in the
    low: degrees in LIMIT/ACTIVE, percent of slider travel in OFF. Keep
-   0x5102-0x5105 and 0x5107 free: that radio setup reads its own meaning
+   0x5102-0x5104 and 0x5107 free: that radio setup reads its own meaning
    into them. */
 #define SPORT_AOA_MODE_TARGET_DATA_ID 0x5101
+
+/* The blackbox (#43): flash use in percent on 0x5105, plain 0-100, as
+   aoa-boat-controller sent it, so its radio setup shows it. Log state
+   (TelemetryLogState: 0 off, 1 recording, 2 fault) on 0x5108, the next
+   DIY ID neither firmware uses. */
+#define SPORT_LOG_FLASH_USED_DATA_ID 0x5105
+#define SPORT_LOG_STATE_DATA_ID 0x5108
 
 /* Native FrSky IDs (#41), as Betaflight's telemetry/smartport.c uses them,
    so a radio labels and scales them without Lua. */
@@ -116,6 +123,10 @@ static const struct {
     {TELEM_FIELD_GPS_SATELLITES, SPORT_GPS_SATS_DATA_ID, SPORT_ENCODE_RAW},
     {TELEM_FIELD_GPS_DATE, SPORT_GPS_TIME_DATE_DATA_ID, SPORT_ENCODE_GPS_DATE},
     {TELEM_FIELD_GPS_TIME, SPORT_GPS_TIME_DATE_DATA_ID, SPORT_ENCODE_GPS_TIME},
+#endif
+#if HELM_FEATURE_BLACKBOX
+    {TELEM_FIELD_LOG_STATE, SPORT_LOG_STATE_DATA_ID, SPORT_ENCODE_RAW},
+    {TELEM_FIELD_LOG_FLASH_USED, SPORT_LOG_FLASH_USED_DATA_ID, SPORT_ENCODE_RAW},
 #endif
 };
 #define SPORT_FIELD_COUNT (sizeof(sport_fields) / sizeof(sport_fields[0]))

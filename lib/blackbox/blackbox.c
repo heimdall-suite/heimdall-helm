@@ -31,6 +31,9 @@
 #include "servo.h"
 #include "task.h"
 #include "task_priorities.h"
+#if HELM_FEATURE_TELEMETRY
+#include "telemetry.h"
+#endif
 
 #ifndef HELM_BLACKBOX_RING_BYTES
 #define HELM_BLACKBOX_RING_BYTES 32768U
@@ -272,6 +275,32 @@ static void follow_switch(void) {
     }
 }
 
+#if HELM_FEATURE_TELEMETRY
+/* Log state and flash use for the radio (#43): once a second, from this
+   task, so telemetry's own task never waits on the flash lock. */
+static void publish_telemetry(void) {
+    TelemetryLogState state = TELEM_LOG_OFF;
+    if (logging) {
+        state = TELEM_LOG_RECORDING;
+    } else if (lastStopReason[0] != '\0' && strcmp(lastStopReason, "stopped") != 0) {
+        state = TELEM_LOG_FAULT;
+    }
+    telemetry_set(TELEM_FIELD_LOG_STATE, (float)state, TELEM_STATUS_OK);
+    if (log_storage_lock()) {
+        FlashLogStats s;
+        flashlog_stats(&s);
+        NandGeometry const *g = flashlog_geometry();
+        uint64_t const total = (uint64_t)g->blocks * g->pagesPerBlock * g->pageSize;
+        uint32_t const used =
+            total == 0U ? 0U : (uint32_t)(100U - ((uint64_t)s.freeBytes * 100U + total / 2U) / total);
+        log_storage_unlock();
+        telemetry_set(TELEM_FIELD_LOG_FLASH_USED, (float)used, TELEM_STATUS_OK);
+    } else {
+        telemetry_set(TELEM_FIELD_LOG_FLASH_USED, 0.0f, TELEM_STATUS_FAILED);
+    }
+}
+#endif
+
 static void blackbox_task(void *arg) {
     (void)arg;
     imu_set_raw_listener(imu_tap);
@@ -297,6 +326,13 @@ static void blackbox_task(void *arg) {
             }
             wantStart = false;
         }
+#if HELM_FEATURE_TELEMETRY
+        static uint32_t lastTelemetry;
+        if (now_ms() - lastTelemetry >= STATS_EVERY_MS) {
+            lastTelemetry = now_ms();
+            publish_telemetry();
+        }
+#endif
         if (!logging || !log_storage_lock()) {
             continue;
         }

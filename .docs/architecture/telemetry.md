@@ -185,8 +185,10 @@ that firmware (stored sensors + `aoamon.lua`) reads Helm correctly:
 |---|---|
 | `0x5100` | heartbeat (uptime seconds) |
 | `0x5101` | packed `mode << 16 \| (int16)(target * 100)` -- mode 0=OFF/1=LIMIT/2=ACTIVE; target is degrees (LIMIT/ACTIVE, display-only 0-15 deg scale) or percent of slider travel (OFF) |
+| `0x5105` | blackbox flash in use, whole percent 0-100, as AoA sent it (#43; boards with a blackbox and S.Port: supported, not yet tested -- `nexus_xr` has no S.Port) |
 | `0x5106` | baro pressure, whole Pa |
-| `0x5102`-`0x5105`, `0x5107` | unused on purpose -- that radio setup reads its own meaning into them |
+| `0x5108` | blackbox log state: 0 off, 1 recording, 2 fault (flash full or a write failed); new, AoA had none (#43; same boards) |
+| `0x5102`-`0x5104`, `0x5107` | unused on purpose -- that radio setup reads its own meaning into them |
 
 Native IDs in use: `0x0400` (T1, baro temp), `0x0410` (T2, GPS satellites,
 sent without a fix too), `0x0210` (VFAS), `0x0200`

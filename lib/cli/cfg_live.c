@@ -89,6 +89,11 @@ static LiveField const kFields[] = {
     {"att.pitch", "attitude", NULL, "deg", 1, SRC_TELEMETRY, TELEM_FIELD_ATTITUDE_PITCH, NULL},
     {"att.roll", "attitude", NULL, "deg", 1, SRC_TELEMETRY, TELEM_FIELD_ATTITUDE_ROLL, NULL},
 #endif
+#if HELM_FEATURE_TELEMETRY && HELM_FEATURE_BLACKBOX && HELM_HAS_SPI_NAND
+    /* The blackbox (#43): TelemetryLogState, and the flash in use. */
+    {"log.state", "log", "enum", NULL, 0, SRC_TELEMETRY, TELEM_FIELD_LOG_STATE, "0=off,1=recording,2=fault"},
+    {"log.flash", "log", NULL, "%", 0, SRC_TELEMETRY, TELEM_FIELD_LOG_FLASH_USED, NULL},
+#endif
     {"sys.up", "sys", NULL, "s", 0, SRC_UPTIME, 0, NULL},
 #if HELM_FEATURE_TELEMETRY && configGENERATE_RUN_TIME_STATS
     /* The rest of the time the CPU sleeps (`diag tasks`). */

@@ -55,8 +55,20 @@ typedef enum {
        over the last second. FAILED on boards without run-time stats. */
     TELEM_FIELD_SYS_AWAKE,
 
+    /* The blackbox (#43), set by its own task once a second. FAILED on
+       boards without one. */
+    TELEM_FIELD_LOG_STATE,      /* TelemetryLogState */
+    TELEM_FIELD_LOG_FLASH_USED, /* percent of the log flash in use, whole */
+
     TELEM_FIELD_COUNT,
 } TelemetryField;
+
+/* TELEM_FIELD_LOG_STATE's values. */
+typedef enum {
+    TELEM_LOG_OFF,       /* not logging: never started, or stopped */
+    TELEM_LOG_RECORDING,
+    TELEM_LOG_FAULT,     /* stopped by itself: flash full, or a write failed */
+} TelemetryLogState;
 
 typedef struct {
     float value;
