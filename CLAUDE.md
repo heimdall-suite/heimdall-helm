@@ -27,7 +27,8 @@ reboot-only -- don't add compile-time channel or slot tables. Output trim
 is settable live (#39). S.Port's DIY IDs mirror aoa-boat-controller's
 map (#63): check that issue before picking a new S.Port data ID.
 
-Attitude estimation (#49) runs on matek_h743 and nexus_xr: one 3D "up"
+Attitude estimation (#49) runs on matek_h743 and nexus_xr, and is built
+for afroflight32 but not yet run there (#169): one 3D "up"
 vector (`lib/control/attitude.c`, PC-tested) fed every IMU sample by
 `attitude_task.c`, settings `att.*`, `diag attitude`, CRSF attitude
 telemetry. True pitch while accelerating is #126. Not built yet: the
