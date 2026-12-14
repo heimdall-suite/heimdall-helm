@@ -24,8 +24,12 @@
    hung in vApplicationMallocFailedHook() before the CLI came up. Measured
    with a temporary 14KB build: 4056 B free of 14336 after start, and the
    minimum ever free was the same, so nothing allocates later. 11KB
-   leaves ~1KB. */
-#define configTOTAL_HEAP_SIZE (11 * 1024)
+   leaves ~1KB.
+   Back to 10KB with #163: telemetry's values moved from one heap queue
+   each into a static table, freeing 1824 B (`diag heap`: 984 -> 2808 B
+   free of 11KB). 10KB leaves ~1.8KB, and keeps static RAM under CI's
+   75% limit. */
+#define configTOTAL_HEAP_SIZE (10 * 1024)
 #define configMAX_TASK_NAME_LEN 12
 #define configUSE_16_BIT_TICKS 0
 #define configUSE_MUTEXES 1

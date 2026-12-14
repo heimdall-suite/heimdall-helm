@@ -4,7 +4,6 @@
 
 #include "board_features.h"
 #include "FreeRTOS.h"
-#include "queue.h"
 #include "task.h"
 #include "task_priorities.h"
 
@@ -34,9 +33,10 @@
    control has no degrees yet (#50). */
 #define TELEMETRY_AOA_TARGET_MAX_DEG 15.0f
 
-/* One length-1 queue per value, so writing one never races reading
-   another. */
-static QueueHandle_t field_queues[TELEM_FIELD_COUNT];
+/* Every value in one table. A read or write copies one 12-byte entry in a
+   critical section, so a reader never sees half of a write. One queue per
+   value did the same, but cost ~90 B of heap each (#163). */
+static TelemetryEntry fields[TELEM_FIELD_COUNT];
 
 #if HELM_HAS_BARO || HELM_HAS_BATTERY_SENSE || HELM_HAS_GPS_UART_TRANSPORT
 /* The two status types have the same tiers but are kept apart on
@@ -185,14 +185,12 @@ static void telemetry_gather_task(void *arg) {
 }
 
 void telemetry_start(void) {
-    TelemetryEntry initial = {0};
-    initial.status = TELEM_STATUS_FAILED;
-
+    /* Every value FAILED until its source sets it. Before the scheduler
+       runs, so nothing reads meanwhile. */
     for (int i = 0; i < TELEM_FIELD_COUNT; i++) {
-        field_queues[i] = xQueueCreate(1, sizeof(TelemetryEntry));
-
-        /* Seed every value before anything reads it. */
-        xQueueOverwrite(field_queues[i], &initial);
+        fields[i].value = 0.0f;
+        fields[i].status = TELEM_STATUS_FAILED;
+        fields[i].last_updated_ms = 0U;
     }
 
     xTaskCreate(telemetry_gather_task, "telemetry", configMINIMAL_STACK_SIZE, NULL,
@@ -204,11 +202,15 @@ void telemetry_set(TelemetryField field, float value, TelemetryStatus status) {
     entry.value = value;
     entry.status = status;
     entry.last_updated_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
-    xQueueOverwrite(field_queues[field], &entry);
+    taskENTER_CRITICAL();
+    fields[field] = entry;
+    taskEXIT_CRITICAL();
 }
 
 void telemetry_get(TelemetryField field, TelemetryEntry *out) {
-    xQueuePeek(field_queues[field], out, 0);
+    taskENTER_CRITICAL();
+    *out = fields[field];
+    taskEXIT_CRITICAL();
     /* Unsigned, so the tick counter's wrap doesn't matter. */
     uint32_t const age = xTaskGetTickCount() * portTICK_PERIOD_MS - out->last_updated_ms;
     if (age > TELEMETRY_MAX_AGE_MS) {
