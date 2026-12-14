@@ -106,7 +106,11 @@ and when, but both only ever read from the same table.
 inventing a new one. A value not refreshed for `TELEMETRY_MAX_AGE_MS`
 (3 s) reads `FAILED` from `telemetry_get()` (#100), so a stalled gather
 task makes values disappear on the radio instead of freezing there; every
-adapter gets that without checking ages itself. Fixed-size and allocated at compile time: the crash
+adapter gets that without checking ages itself. One static array in
+`telemetry.c`; `telemetry_set()`/`telemetry_get()` copy one entry inside
+a short critical section, task context only. Until #163 each field was a
+one-slot FreeRTOS queue, ~90 B of heap each, which on afroflight32 was
+enough to run the heap out. Fixed-size and allocated at compile time: the crash
 hooks already treat `malloc` failure as a fault condition to guard
 against ([module-architecture.md](module-architecture.md)'s Crash
 safety section), so a telemetry data model with unpredictable allocation

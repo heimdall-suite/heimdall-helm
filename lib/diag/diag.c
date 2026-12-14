@@ -456,6 +456,17 @@ static void diag_temp(void) {
     shell_print(line);
 }
 
+/* `heap`: the FreeRTOS heap (#163). Tasks, queues and mutexes all come
+   from it at start-up, and a shortfall halts the board before the CLI
+   runs, so check min_ever after any change that adds one. Nothing should
+   allocate after start-up: min_ever equal to free says so. */
+static void diag_heap(void) {
+    char line[72];
+    snprintf(line, sizeof(line), "heap: total=%u free=%u min_ever=%u\r\n", (unsigned)configTOTAL_HEAP_SIZE,
+             (unsigned)xPortGetFreeHeapSize(), (unsigned)xPortGetMinimumEverFreeHeapSize());
+    shell_print(line);
+}
+
 #if HELM_HAS_BARO
 /* `baro`: pressure in whole Pa, temperature in milli-degrees. Gated like
    `imu`. */
@@ -674,6 +685,8 @@ void diag_dispatch(const char *args) {
         diag_telemetry();
     } else if (strcmp(args, "temp") == 0) {
         diag_temp();
+    } else if (strcmp(args, "heap") == 0) {
+        diag_heap();
 #if configGENERATE_RUN_TIME_STATS
     } else if (strcmp(args, "tasks") == 0) {
         diag_tasks();
@@ -717,7 +730,7 @@ void diag_dispatch(const char *args) {
         log_storage_diag(shell_print);
 #endif
     } else {
-        shell_print("usage: diag <subcommand> -- available: pipeline, rx, mapping, control, frame, wedge, telemetry, temp"
+        shell_print("usage: diag <subcommand> -- available: pipeline, rx, mapping, control, frame, wedge, telemetry, temp, heap"
 #if configGENERATE_RUN_TIME_STATS
                     ", tasks"
 #endif
