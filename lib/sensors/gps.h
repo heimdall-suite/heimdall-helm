@@ -21,6 +21,8 @@ typedef struct {
     float altitude_m;    /* MSL altitude, meters -- only meaningful when status is OK */
     float speed_mps;     /* ground speed, m/s -- only meaningful when status is OK, and
                              only ever set from a valid RMC sentence (see gps.c) */
+    float course_deg;    /* course over ground, degrees true, 0-360 -- from a valid RMC,
+                             as speed_mps; modules leave it empty (0) when standing still */
     uint8_t satellites;  /* as reported by GGA, also while there is no fix -- only
                              meaningful while alive is true */
     bool alive;          /* GGA is arriving; says nothing about whether there is a fix */

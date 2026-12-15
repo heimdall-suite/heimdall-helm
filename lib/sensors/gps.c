@@ -173,7 +173,8 @@ static bool two_digits(char const *p, uint8_t lo, uint8_t hi, uint8_t *out) {
 }
 
 /* RMC: 1 UTC time hhmmss.ss, 2 status (A valid, V void), 7 speed in knots,
-   9 date ddmmyy. Adds speed and UTC; GGA alone decides whether there is a
+   8 course over ground in degrees true, 9 date ddmmyy. Adds speed, course
+   and UTC; GGA alone decides whether there is a
    fix. A void RMC leaves the speed as it was and marks the time not
    valid. Out of line, keeping gps_task's frame under its limit. */
 __attribute__((noinline)) static void parse_rmc(char *fields[]) {
@@ -183,6 +184,7 @@ __attribute__((noinline)) static void parse_rmc(char *fields[]) {
     }
     double const speedKnots = strtod(fields[7], NULL);
     latestFix.speed_mps = (float)(speedKnots * 0.514444); /* 1 knot = 0.514444 m/s */
+    latestFix.course_deg = (float)strtod(fields[8], NULL);
 
     char const *t = fields[1];
     char const *d = fields[9];
@@ -323,7 +325,8 @@ static bool gps_uart_bound;
 static void gps_task(void *arg) {
     (void)arg;
 
-    GpsFix fallback = {0};
+    /* Static: keeps gps_task's frame under its limit. */
+    static GpsFix fallback;
     fallback.status = SENSOR_STATUS_FAILED;
     SupervisorHandle handle = supervisor_register("gps", gps_queue, &fallback, sizeof(fallback),
                                                     pdMS_TO_TICKS(GPS_TASK_PERIOD_MS * 3));
