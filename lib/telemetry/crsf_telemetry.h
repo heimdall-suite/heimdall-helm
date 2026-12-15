@@ -30,6 +30,15 @@ size_t crsf_telemetry_mode_text(float mode, float target, char *out, size_t size
 #define CRSF_BATTERY_PAYLOAD_LEN 8U
 void crsf_telemetry_battery_payload(float volts, float amps, unsigned char out[CRSF_BATTERY_PAYLOAD_LEN]);
 
+/* CRSF GPS frame payload (0x02), big-endian: latitude and longitude in
+   degrees x 10^7 (i32), ground speed in km/h x 10 (u16), course in
+   degrees x 100 (u16), altitude in metres + 1000 (u16), satellites (u8).
+   EdgeTX shows GPS, GSpd, Hdg, Alt and Sats. Out-of-range values are
+   clamped. */
+#define CRSF_GPS_PAYLOAD_LEN 15U
+void crsf_telemetry_gps_payload(float lat_deg, float lon_deg, float speed_mps, float course_deg, float alt_m,
+                                uint8_t satellites, unsigned char out[CRSF_GPS_PAYLOAD_LEN]);
+
 /* CRSF attitude frame payload (0x1E): pitch, roll and yaw as signed
    radians x 10000, big-endian, as Betaflight sends them. Yaw is 0: no
    heading yet (#48). EdgeTX shows Ptch and Roll. */

@@ -7,7 +7,10 @@
 #define configTICK_RATE_HZ 1000
 #define configMAX_PRIORITIES 7
 #define configMINIMAL_STACK_SIZE 128
-#define configTOTAL_HEAP_SIZE (64 * 1024)
+/* Every task and queue is made at boot. With GPS and the compass running
+   (2026-12-16) `diag heap` showed 44 KB of 64 KB free, min_ever the same;
+   48 KB leaves 28 KB spare and keeps RAM under CI's 50 % ceiling. */
+#define configTOTAL_HEAP_SIZE (48 * 1024)
 #define configMAX_TASK_NAME_LEN 16
 #define configUSE_16_BIT_TICKS 0
 #define configUSE_MUTEXES 1

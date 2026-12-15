@@ -207,6 +207,8 @@ static const char *telemetry_field_name(TelemetryField field) {
             return "gps_alt_m";
         case TELEM_FIELD_GPS_SPEED:
             return "gps_speed_mps";
+        case TELEM_FIELD_GPS_COURSE:
+            return "gps_course";
         case TELEM_FIELD_GPS_SATELLITES:
             return "gps_sats";
         case TELEM_FIELD_GPS_DATE:

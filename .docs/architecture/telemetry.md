@@ -15,10 +15,17 @@ nothing puts it on a wire there.
 
 CRSF telemetry ([#19](https://github.com/heimdall-suite/heimdall-helm/issues/19))
 runs on `nexus_xr`, two-wire to its built-in receiver (UART5 TX PC12,
-`HELM_HAS_CRSF_TX`). So far it sends one frame: pitch mode and target as
-text in the flight mode frame (0x21), five times a second, which EdgeTX
-shows as the sensor **FM** (`OFF 50%`, `LIMIT 7.0`) without Lua.
-Bench-verified with a GX15, 2026-12-03. Set the radio's ExpressLRS
+`HELM_HAS_CRSF_TX`). One frame every 50 ms, each only while its values
+are OK (`crsf_telemetry.c`), all shown by EdgeTX without Lua:
+
+| Frame | Rate | EdgeTX sensors |
+|---|---|---|
+| Attitude (0x1E) | 10 Hz | Ptch, Roll (#49) |
+| Flight mode (0x21) | 5 Hz | FM: pitch mode and target as text (`OFF 50%`, `LIMIT 7.0`) |
+| Battery (0x08) | 1 Hz; 5 Hz without a GPS fix | RxBt (`battery.input`'s voltage) |
+| GPS (0x02) | 4 Hz, with a fix | GPS, GSpd, Hdg, Alt, Sats |
+
+FM bench-verified with a GX15, 2026-12-03. Set the radio's ExpressLRS
 **Telem Ratio** to 1:8: at "Std" (500 Hz) FM updated only every 1-2 s.
 `matek_h743` has no CRSF TX yet.
 

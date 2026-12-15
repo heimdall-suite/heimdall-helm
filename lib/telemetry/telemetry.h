@@ -34,6 +34,7 @@ typedef enum {
     TELEM_FIELD_GPS_LONGITUDE,  /* decimal degrees, +E/-W */
     TELEM_FIELD_GPS_ALTITUDE,   /* MSL altitude, meters */
     TELEM_FIELD_GPS_SPEED,      /* ground speed, m/s */
+    TELEM_FIELD_GPS_COURSE,     /* course over ground, degrees true */
     TELEM_FIELD_GPS_SATELLITES, /* OK whenever GPS is talking, fix or not */
     /* UTC from the GPS, as plain numbers a float holds exactly: yymmdd
        and hhmmss. OK while the GPS has a valid time. */

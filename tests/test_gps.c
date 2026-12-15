@@ -130,6 +130,7 @@ static void test_reference(void) {
 
     f = run(kRmc, 1);
     near("RMC: 22.4 knots -> 11.5235 m/s", f.speed_mps, 22.4 * 0.514444, 1e-4);
+    near("RMC: course 84.4 degrees", f.course_deg, 84.4, 1e-4);
     check("RMC doesn't change the fix", f.status == SENSOR_STATUS_OK);
     check("RMC: UTC 1994-03-23 12:35:19", f.time_valid && f.utc_year == 94 && f.utc_month == 3 && f.utc_day == 23 &&
                                               f.utc_hour == 12 && f.utc_min == 35 && f.utc_sec == 19);
@@ -137,6 +138,7 @@ static void test_reference(void) {
 
 static void test_time(void) {
     GpsFix f = run(sentence("GNRMC,235959.90,A,4807.038,N,01131.000,E,0.0,,311226,,,A"), 1);
+    near("RMC standing still: empty course reads 0", f.course_deg, 0.0, 1e-6);
     check("23:59:59.90 on 2026-12-31: seconds truncated", f.time_valid && f.utc_hour == 23 && f.utc_sec == 59 &&
                                                               f.utc_year == 26 && f.utc_month == 12 && f.utc_day == 31);
     f = run(sentence("GNRMC,000000.00,V,,,,,,,020126,,,N"), 1);

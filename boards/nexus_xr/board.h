@@ -73,6 +73,31 @@ bool board_imu_spi_read_regs(uint8_t startReg, uint8_t *buf, uint8_t len);
 void board_flash_spi_init(void);
 bool board_flash_spi(uint8_t const *cmd, uint8_t cmdLen, uint8_t const *tx, uint8_t *rx, uint16_t len);
 
+/* GPS (#56): NMEA at 115200 8N1 on port A (UART4), B (UART6) or C
+   (UART3); gps.c passes gps.port's index (A=0). Any other index returns
+   false and sets nothing up, which gps.c treats like an unplugged module.
+   The ports carry TX and RX the other way round from the chip's own
+   mapping (Rotorflight: TX A01/C07/B11, RX A00/C06/B10; INAV's pin
+   order agrees), so the UART runs with TX and RX swapped. TX is
+   connected only while `gps setup` sends (board_gps_uart_write()), as on
+   matek_h743. */
+bool board_gps_uart_init(uint8_t portIndex);
+bool board_gps_uart_available(void);
+uint8_t board_gps_uart_read_byte(void);
+uint32_t board_gps_uart_dropped(void); /* bytes lost to a full ring, or 0 */
+bool board_gps_uart_write(uint8_t const *data, uint16_t len);
+
+/* External I2C (#57) on port C (I2C2, SCL PB10, SDA PB11) or D (I2C1,
+   SCL PB6 "AUX", SDA PB7 "SBUS"). On C, SCL is the pad UART3 uses as RX
+   and SDA the TX pad: I2C can't swap its pins as the UARTs do. Every
+   transfer has a timeout (#98). Init sets up the bus behind `portIndex`
+   (A=0), false for any other port; called again with the same port it
+   does nothing. */
+bool board_ext_i2c_init(uint8_t portIndex);
+bool board_ext_i2c_probe(uint8_t devAddr);
+bool board_ext_i2c_write_reg(uint8_t devAddr, uint8_t reg, uint8_t value);
+bool board_ext_i2c_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t len);
+
 /* IWDG (#5). Started by main() right after HAL_Init() (#144); can't be
    stopped once on. */
 void board_iwdg_init(void);
