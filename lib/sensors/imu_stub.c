@@ -31,3 +31,7 @@ void imu_chip_scale(float *accel_g_per_lsb, float *gyro_dps_per_lsb) {
     *accel_g_per_lsb = 0.0f;
     *gyro_dps_per_lsb = 0.0f;
 }
+
+uint32_t imu_chip_fifo_resets(void) {
+    return 0U;
+}

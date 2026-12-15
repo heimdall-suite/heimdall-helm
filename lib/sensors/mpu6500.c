@@ -19,7 +19,7 @@
    and A_DLPF_CFG 2): well below the 250 Hz a 500 Hz rate can show, and
    above attitude's own 40 Hz low-pass (att.lowpass). Not 1 kHz: the
    FIFO is read over polled I2C, about 22.5 us a byte at 400 kHz, so
-   1 kHz would hold the CPU about 5.4 ms of every 20 (500 Hz: 2.7 ms).
+   1 kHz would hold the CPU about 6.3 ms of every 20 (500 Hz: 3.2 ms).
    SMPLRT_DIV only divides while DLPF_CFG is 1-6; with 0, the setting
    before #169, the gyro ran at 8 kHz. aoa-boat-controller ran a 41 Hz
    gyro and a 5 Hz accel filter on the chip; Helm filters the accel in
@@ -58,18 +58,28 @@
 #define SMPLRT_DIV_500HZ 0x01 /* 1 kHz / (1 + 1) */
 #define SAMPLE_RATE_HZ 500.0f
 
-/* FIFO_EN: gyro x y z and accel. A packet is accel x y z then gyro x y z,
-   high byte first (register order); temperature is read from its
-   register instead. */
-#define FIFO_EN_GYRO_ACCEL 0x78
+/* FIFO_EN: temperature, gyro x y z and accel. A packet is accel x y z,
+   temperature, gyro x y z, high byte first (register order).
+
+   The temperature is there to catch a read out of step: the packets have
+   no header, and on the bench (2026-12-15) the reads slipped once, after
+   which every packet was read a few bytes off and the gyro showed
+   1800 deg/s on a still board, until a restart. Cause not found; the
+   HAL's polled I2C receive guards its last bytes as ST says. ArduPilot
+   (AP_InertialSensor_Invensense) does the same: each packet's
+   temperature must be close to the temperature register's, or the FIFO
+   is emptied and the read fails. */
+#define FIFO_EN_TEMP_GYRO_ACCEL 0xF8
 #define USER_CTRL_FIFO_EN (1 << 6)
 #define USER_CTRL_FIFO_RST (1 << 2)
-#define PACKET_LEN 12U
+#define PACKET_LEN 14U
 #define FIFO_BYTES 512U
-#define FIFO_MAX_PACKETS (FIFO_BYTES / PACKET_LEN) /* 42: 84 ms at 500 Hz */
+#define FIFO_MAX_PACKETS (FIFO_BYTES / PACKET_LEN) /* 36: 72 ms at 500 Hz */
 /* Read in chunks this size: 10 packets is 20 ms at 500 Hz, so one I2C
    read, usually. Static: the IMU task's stack is 384 bytes. */
 #define CHUNK_PACKETS 10U
+/* 2 deg C: a packet out of step puts accel or gyro bytes here instead. */
+#define TEMP_MATCH_LSB 668
 
 /* +-2000dps range: 2000.0/32768 dps per LSB -- same convention (and same
    physical result) as icm42688p.c's own GYRO_DPS_PER_LSB. */
@@ -137,7 +147,7 @@ bool imu_chip_init(void) {
     vTaskDelay(pdMS_TO_TICKS(100));
 
     /* Every sample into the FIFO, from empty. */
-    return board_i2c2_write_reg(MPU6500_ADDR, MPU_RA_FIFO_EN, FIFO_EN_GYRO_ACCEL) && fifo_reset();
+    return board_i2c2_write_reg(MPU6500_ADDR, MPU_RA_FIFO_EN, FIFO_EN_TEMP_GYRO_ACCEL) && fifo_reset();
 }
 
 /* Temperature: raw / 333.87 + 21 deg C (MPU-6500 register map, TEMP_OUT). */
@@ -147,9 +157,27 @@ bool imu_chip_init(void) {
 static uint8_t chunk[CHUNK_PACKETS * PACKET_LEN];
 static int32_t sum[6];
 static uint8_t regs[2]; /* FIFO count, temperature */
+static uint32_t fifoResets;
+
+/* Empties the FIFO after a read that may have left it out of step, or
+   lost samples. */
+static void start_over(void) {
+    fifoResets++;
+    (void)fifo_reset();
+}
+
+uint32_t imu_chip_fifo_resets(void) {
+    return fifoResets;
+}
 
 bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c, uint16_t *samples) {
     *samples = 0U;
+    /* The temperature first: what every packet's must be close to. */
+    if (!board_i2c2_read_regs(MPU6500_ADDR, MPU_RA_TEMP_OUT_H, regs, sizeof(regs))) {
+        return false;
+    }
+    int16_t const temp = combine_big_endian(regs[0], regs[1]);
+
     if (!board_i2c2_read_regs(MPU6500_ADDR, MPU_RA_FIFO_COUNTH, regs, sizeof(regs))) {
         return false;
     }
@@ -158,7 +186,7 @@ bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c, uint16_t 
        chip has stopped, or reset itself and its FIFO is off (#98); imu.c
        starts it again. */
     if (bytes > FIFO_BYTES) {
-        (void)fifo_reset();
+        start_over();
         return false;
     }
     uint16_t const packets = (uint16_t)(bytes / PACKET_LEN);
@@ -175,30 +203,35 @@ bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c, uint16_t 
     uint16_t left = packets;
     while (left > 0U) {
         uint16_t const n = left < CHUNK_PACKETS ? left : CHUNK_PACKETS;
+        /* A failed read may have taken part of a packet. */
         if (!board_i2c2_read_regs(MPU6500_ADDR, MPU_RA_FIFO_R_W, chunk, (uint8_t)(n * PACKET_LEN))) {
+            start_over();
             return false;
         }
         for (uint16_t p = 0; p < n; p++) {
             uint8_t const *pk = &chunk[p * PACKET_LEN];
-            for (uint8_t i = 0; i < 6; i++) {
+            int32_t const packetTemp = combine_big_endian(pk[6], pk[7]);
+            if (packetTemp - temp > TEMP_MATCH_LSB || temp - packetTemp > TEMP_MATCH_LSB) {
+                start_over();
+                return false;
+            }
+            for (uint8_t i = 0; i < 3; i++) {
                 sum[i] += combine_big_endian(pk[i * 2], pk[i * 2 + 1]);
+                sum[3 + i] += combine_big_endian(pk[8 + i * 2], pk[9 + i * 2]);
             }
         }
         left = (uint16_t)(left - n);
     }
     /* Start from empty, so the next read begins on a packet. */
-    if (full && !fifo_reset()) {
-        return false;
+    if (full) {
+        start_over();
     }
 
     for (uint8_t axis = 0; axis < 3; ++axis) {
         accel_g[axis] = (float)sum[axis] / (float)packets * ACCEL_G_PER_LSB;
         gyro_dps[axis] = (float)sum[3 + axis] / (float)packets * GYRO_DPS_PER_LSB;
     }
-    if (!board_i2c2_read_regs(MPU6500_ADDR, MPU_RA_TEMP_OUT_H, regs, sizeof(regs))) {
-        return false;
-    }
-    *temp_c = (float)combine_big_endian(regs[0], regs[1]) / TEMP_LSB_PER_DEGC + TEMP_OFFSET_DEGC;
+    *temp_c = (float)temp / TEMP_LSB_PER_DEGC + TEMP_OFFSET_DEGC;
     *samples = packets;
     return true;
 }
@@ -208,7 +241,7 @@ float imu_chip_rate_hz(void) {
 }
 
 /* No raw samples: keeping a FIFO's worth for the blackbox would cost
-   504 bytes of RAM, and afroflight32 has no blackbox yet. */
+   432 bytes of RAM, and afroflight32 has no blackbox yet. */
 int16_t const (*imu_chip_raw(uint16_t *count, bool *overflowed))[6] {
     *count = 0U;
     *overflowed = false;

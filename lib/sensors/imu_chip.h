@@ -40,4 +40,9 @@ int16_t const (*imu_chip_raw(uint16_t *count, bool *overflowed))[6];
 /* What one LSB of imu_chip_raw()'s values is. */
 void imu_chip_scale(float *accel_g_per_lsb, float *gyro_dps_per_lsb);
 
+/* How often since boot the chip's FIFO was emptied to start over: it was
+   full, or its reads had slipped out of step (mpu6500.c, #169). Each one
+   lost samples. 0 on a chip that never does. */
+uint32_t imu_chip_fifo_resets(void);
+
 #endif /* HELM_IMU_CHIP_H */

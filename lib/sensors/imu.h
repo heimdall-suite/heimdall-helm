@@ -75,6 +75,8 @@ void imu_set_raw_listener(ImuRawListener listener);
    axes). */
 void imu_raw_scale(float *accel_g_per_lsb, float *gyro_dps_per_lsb);
 float imu_rate_hz(void); /* as configured; imu_measured_rate_hz() is the real one */
+/* How often the chip's FIFO was emptied to start over (imu_chip.h). */
+uint32_t imu_fifo_resets(void);
 void imu_get_rotation(float rotation[3][3], bool *calibrated);
 
 #endif /* HELM_IMU_H */

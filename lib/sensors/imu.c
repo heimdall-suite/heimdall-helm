@@ -485,6 +485,10 @@ float imu_rate_hz(void) {
     return imu_chip_rate_hz();
 }
 
+uint32_t imu_fifo_resets(void) {
+    return imu_chip_fifo_resets();
+}
+
 void imu_get_rotation(float rotation[3][3], bool *calibrated) {
     taskENTER_CRITICAL();
     for (int r = 0; r < 3; r++) {
