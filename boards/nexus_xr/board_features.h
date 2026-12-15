@@ -17,7 +17,7 @@
    needs more than one once the FIFO is read (#49). */
 #define HELM_IMU_STACK_MINIMALS 2
 #define HELM_HAS_BARO 0 /* SPL06-001 on I2C3: no driver yet */
-#define HELM_HAS_MAG 0
+#define HELM_HAS_MAG 0 /* none onboard; an external one is mag.* (#57) */
 #define HELM_HAS_BLACKBOX_STORAGE 1 /* W25N02KV on SPI2, #127 */
 #define HELM_HAS_SPI_NAND 1         /* lib/blackbox/w25n.c, board_flash_spi() */
 #define HELM_HAS_BATTERY_SENSE 1 /* ADC1 PC1, PC0, PC2: voltages only */
@@ -52,13 +52,14 @@
 #define HELM_RX_DEFAULT_PROTOCOL_SBUS 0
 #define HELM_RX_DEFAULT_PROTOCOL_CRSF 1
 
-/* Ports (#53). UART4 and UART6 have TX and RX the other way round in
-   Rotorflight's config than in INAV's; nothing uses them yet. C and D
-   share pins between transports, and D can also be a servo output. */
+/* Ports (#53). A, B and C carry TX and RX the other way round from the
+   chip's own UART pins, so board.c swaps them (board_gps_uart_init()). C
+   and D share pins between transports, and D can also be a servo
+   output. */
 #define HELM_HAS_PORT_A_UART 1 /* UART4, PA0/PA1 */
 #define HELM_HAS_PORT_B_UART 1 /* UART6, PC6/PC7 */
 #define HELM_HAS_PORT_C_UART 1 /* UART3, PB10/PB11, or I2C2 below */
-#define HELM_HAS_PORT_C_I2C 1  /* I2C2 */
+#define HELM_HAS_PORT_C_I2C 1  /* I2C2, SCL PB10 (the UART3 RX pad), SDA PB11 */
 #define HELM_HAS_PORT_D_UART 1 /* UART1, PB6/PB7, case "AUX"/"SBUS", or I2C1 */
 #define HELM_HAS_PORT_D_I2C 1  /* I2C1 */
 #define HELM_HAS_PORT_E_UART 1 /* UART5: the onboard receiver, not a connector */
@@ -73,8 +74,9 @@
    telemetry (#19). Two wires, so sending never waits for the receiver. */
 #define HELM_HAS_CRSF_TX 1
 #define HELM_HAS_SPORT_UART 0
-#define HELM_HAS_GPS_UART_TRANSPORT 0
-#define HELM_HAS_EXT_I2C 0
+/* GPS on port A, B or C; an external compass on C or D (board.h). */
+#define HELM_HAS_GPS_UART_TRANSPORT 1
+#define HELM_HAS_EXT_I2C 1
 
 /* S1-S3, TAIL, ESC: case labels (INAV's target). Pins: board_servo.h. */
 #define HELM_SERVO_COUNT 5
@@ -82,10 +84,10 @@
 
 /* Default ports (#54-#56), so a fresh board claims what is wired. Values
    are params.h's port index (A=0) and PARAM_PORT_SOURCE_*. */
-#define HELM_GPS_DEFAULT_PORT PARAM_PORT_UNSET
-#define HELM_GPS_DEFAULT_SOURCE PARAM_PORT_SOURCE_NONE
-#define HELM_MAG_DEFAULT_PORT PARAM_PORT_UNSET
-#define HELM_MAG_DEFAULT_SOURCE PARAM_PORT_SOURCE_NONE
+#define HELM_GPS_DEFAULT_PORT 1U /* B, UART6: the M9N's serial */
+#define HELM_GPS_DEFAULT_SOURCE PARAM_PORT_SOURCE_DIRECT
+#define HELM_MAG_DEFAULT_PORT 2U /* C, I2C2: the M9N's IST8310 */
+#define HELM_MAG_DEFAULT_SOURCE PARAM_PORT_SOURCE_DIRECT
 #define HELM_INPUT_DEFAULT_PORT 4U /* E, UART5: the onboard ELRS receiver */
 #define HELM_INPUT_DEFAULT_SOURCE PARAM_PORT_SOURCE_ONBOARD
 #define HELM_TELEMETRY_DEFAULT_PORT PARAM_PORT_UNSET
