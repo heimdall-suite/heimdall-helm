@@ -125,6 +125,27 @@ int main(void) {
         failures += ok2 ? 0 : 1;
     }
 
+    {
+        /* 45.12345 N, 122.5 W: 451234500 and -1225000000; 10 m/s = 360 km/h x 10 = 0x0168; 270.5 deg = 27050 =
+           0x69AA; 63 m -> 1063 = 0x0427; 7 satellites. */
+        unsigned char p[CRSF_GPS_PAYLOAD_LEN];
+        crsf_telemetry_gps_payload(45.12345f, -122.5f, 10.0f, 270.5f, 63.0f, 7U, p);
+        int32_t const lat = (int32_t)((uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]);
+        int32_t const lon = (int32_t)((uint32_t)p[4] << 24 | (uint32_t)p[5] << 16 | (uint32_t)p[6] << 8 | p[7]);
+        /* A float holds 45 degrees to about 4e-6, so allow 40 units. */
+        bool const ok = lat > 451234500 - 40 && lat < 451234500 + 40 && lon > -1225000000 - 40 &&
+                        lon < -1225000000 + 40 && p[8] == 0x01 && p[9] == 0x68 && p[10] == 0x69 && p[11] == 0xAA &&
+                        p[12] == 0x04 && p[13] == 0x27 && p[14] == 7;
+        printf("%s gps: lat/lon x 1e7, km/h x 10, course x 100, alt + 1000, sats\n", ok ? "  ok  " : " FAIL ");
+        failures += ok ? 0 : 1;
+
+        crsf_telemetry_gps_payload(0.0f, 0.0f, -1.0f, 360.0f, -2000.0f, 0U, p);
+        bool const ok2 = p[8] == 0 && p[9] == 0 && p[10] == 0x8C && p[11] == 0x9F && p[12] == 0 && p[13] == 0;
+        printf("%s gps: negative speed 0, course 360 -> 359.99, altitude below -1000 m -> 0\n",
+               ok2 ? "  ok  " : " FAIL ");
+        failures += ok2 ? 0 : 1;
+    }
+
     char small[6];
     size_t const len = crsf_telemetry_mode_text(1.0f, 7.0f, small, sizeof(small));
     bool const ok = len == 5 && strcmp(small, "LIMIT") == 0;
