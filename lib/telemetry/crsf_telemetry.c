@@ -208,11 +208,15 @@ uint32_t crsf_telemetry_cfg_chunks_out(void) {
 #define CRSF_HELM_VALUES_EVERY 20U
 
 /* One frame every 50 ms, in the order attitude, flight mode, attitude,
-   then battery and GPS taking turns: attitude ten times a second, flight
-   mode five, battery and GPS two and a half each. One at a time,
+   then GPS or battery: attitude ten times a second, flight mode five, GPS
+   four and battery once (ground speed matters more than a voltage that
+   changes slowly). Without a fix, battery takes GPS's turns. One at a time,
    so the receiver's buffer can't overflow. ELRS sends on whatever the
    radio's Telem Ratio lets through (1:8 recommended, .docs/hardware.md). */
 #define CRSF_TELEMETRY_PERIOD_MS 50
+/* Of every CRSF_BATTERY_EVERY turns of the GPS/battery slot, one is the
+   battery's. */
+#define CRSF_BATTERY_EVERY 5U
 
 /* "ACTIVE -100.0" is 13 characters; room to spare. */
 #define CRSF_MODE_TEXT_MAX 16U
@@ -246,8 +250,8 @@ static void send_battery(void) {
     (void)rx_crsf_send_frame(CRSF_TYPE_BATTERY, payload, (uint8_t)sizeof(payload));
 }
 
-/* Only with a fix: no frame beats a made-up position. */
-static void send_gps(void) {
+/* Only with a fix: no frame beats a made-up position. False without one. */
+static bool send_gps(void) {
     TelemetryEntry lat;
     TelemetryEntry lon;
     TelemetryEntry speed;
@@ -261,12 +265,13 @@ static void send_gps(void) {
     telemetry_get(TELEM_FIELD_GPS_ALTITUDE, &alt);
     telemetry_get(TELEM_FIELD_GPS_SATELLITES, &sats);
     if (lat.status != TELEM_STATUS_OK || lon.status != TELEM_STATUS_OK) {
-        return;
+        return false;
     }
     unsigned char payload[CRSF_GPS_PAYLOAD_LEN];
     crsf_telemetry_gps_payload(lat.value, lon.value, speed.value, course.value, alt.value,
                                (uint8_t)(sats.value > 255.0f ? 255U : (unsigned)sats.value), payload);
     (void)rx_crsf_send_frame(CRSF_TYPE_GPS, payload, (uint8_t)sizeof(payload));
+    return true;
 }
 
 /* Only while the estimator has settled values (#49). */
@@ -339,7 +344,7 @@ static bool send_radio_cfg_reply(void) {
 static void crsf_telemetry_task(void *arg) {
     (void)arg;
     uint8_t slot = 0;
-    bool gpsTurn = false;
+    uint8_t untilBattery = 0;
     uint8_t untilValues = 0;
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(CRSF_TELEMETRY_PERIOD_MS));
@@ -361,12 +366,12 @@ static void crsf_telemetry_task(void *arg) {
             send_flight_mode();
             break;
         case 3:
-            if (gpsTurn) {
-                send_gps();
-            } else {
+            if (++untilBattery >= CRSF_BATTERY_EVERY) {
+                untilBattery = 0;
+                send_battery();
+            } else if (!send_gps()) {
                 send_battery();
             }
-            gpsTurn = !gpsTurn;
             break;
         default:
             send_attitude();

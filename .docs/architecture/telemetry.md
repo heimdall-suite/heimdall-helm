@@ -22,8 +22,8 @@ are OK (`crsf_telemetry.c`), all shown by EdgeTX without Lua:
 |---|---|---|
 | Attitude (0x1E) | 10 Hz | Ptch, Roll (#49) |
 | Flight mode (0x21) | 5 Hz | FM: pitch mode and target as text (`OFF 50%`, `LIMIT 7.0`) |
-| Battery (0x08) | 2.5 Hz | RxBt (`battery.input`'s voltage) |
-| GPS (0x02) | 2.5 Hz, with a fix | GPS, GSpd, Hdg, Alt, Sats |
+| Battery (0x08) | 1 Hz; 5 Hz without a GPS fix | RxBt (`battery.input`'s voltage) |
+| GPS (0x02) | 4 Hz, with a fix | GPS, GSpd, Hdg, Alt, Sats |
 
 FM bench-verified with a GX15, 2026-12-03. Set the radio's ExpressLRS
 **Telem Ratio** to 1:8: at "Std" (500 Hz) FM updated only every 1-2 s.
