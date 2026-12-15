@@ -314,6 +314,235 @@ void UART5_IRQHandler(void) {
     }
 }
 
+/* ---- GPS on port A, B or C ---- */
+
+/* 115200 baud is 1150 bytes per 100 ms (GPS_TASK_PERIOD_MS). */
+#define GPS_UART_RING_SIZE 2048U
+
+typedef struct {
+    USART_TypeDef *uart;
+    GPIO_TypeDef *gpio;
+    uint16_t rxPin; /* the chip's TX pin: TX and RX are swapped (board.h) */
+    uint16_t txPin;
+    uint8_t alternate;
+    IRQn_Type irq;
+} GpsPort;
+
+/* Indexed by port (A=0). */
+static GpsPort const kGpsPorts[] = {
+    {UART4, GPIOA, GPIO_PIN_0, GPIO_PIN_1, GPIO_AF8_UART4, UART4_IRQn},
+    {USART6, GPIOC, GPIO_PIN_6, GPIO_PIN_7, GPIO_AF8_USART6, USART6_IRQn},
+    {USART3, GPIOB, GPIO_PIN_10, GPIO_PIN_11, GPIO_AF7_USART3, USART3_IRQn},
+};
+
+static volatile uint8_t gpsRxBuf[GPS_UART_RING_SIZE];
+static volatile uint16_t gpsRxHead;
+static volatile uint16_t gpsRxTail;
+static volatile uint32_t gpsRxDropped;
+static GpsPort const *gpsPort;
+
+bool board_gps_uart_init(uint8_t portIndex) {
+    if (portIndex >= sizeof(kGpsPorts) / sizeof(kGpsPorts[0])) {
+        return false;
+    }
+    GpsPort const *const p = &kGpsPorts[portIndex];
+
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    __HAL_RCC_GPIOC_CLK_ENABLE();
+    if (p->uart == UART4) {
+        __HAL_RCC_UART4_CLK_ENABLE();
+    } else if (p->uart == USART6) {
+        __HAL_RCC_USART6_CLK_ENABLE();
+    } else {
+        __HAL_RCC_USART3_CLK_ENABLE();
+    }
+
+    GPIO_InitTypeDef gpioInit = {0};
+    gpioInit.Pin = p->rxPin;
+    gpioInit.Mode = GPIO_MODE_AF_PP;
+    gpioInit.Pull = GPIO_PULLUP;
+    gpioInit.Speed = GPIO_SPEED_FREQ_LOW;
+    gpioInit.Alternate = p->alternate;
+    HAL_GPIO_Init(p->gpio, &gpioInit);
+
+    /* Static: keeps this function's frame small. Set up once per boot. */
+    static UART_HandleTypeDef handle;
+    handle = (UART_HandleTypeDef){0};
+    handle.Instance = p->uart;
+    handle.Init.BaudRate = 115200; /* NMEA's near-universal default rate */
+    handle.Init.WordLength = UART_WORDLENGTH_8B;
+    handle.Init.StopBits = UART_STOPBITS_1;
+    handle.Init.Parity = UART_PARITY_NONE;
+    handle.Init.Mode = UART_MODE_TX_RX; /* TX idles: its pin isn't connected */
+    handle.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+    handle.Init.OverSampling = UART_OVERSAMPLING_16;
+    handle.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
+    handle.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_SWAP_INIT;
+    handle.AdvancedInit.Swap = UART_ADVFEATURE_SWAP_ENABLE;
+    if (HAL_UART_Init(&handle) != HAL_OK) {
+        Error_Handler();
+    }
+
+    /* Priority 5; the ISR doesn't call FreeRTOS, gps.c polls the ring. */
+    LL_USART_EnableIT_RXNE(p->uart);
+    HAL_NVIC_SetPriority(p->irq, 5, 0);
+    HAL_NVIC_EnableIRQ(p->irq);
+    gpsPort = p;
+    return true;
+}
+
+/* Blocking: about 87 us a byte at 115200. Connects the TX pin, sends,
+   waits until the last bit is out, disconnects it again (board.h). */
+bool board_gps_uart_write(uint8_t const *data, uint16_t len) {
+    GpsPort const *const p = gpsPort;
+    if (p == NULL) {
+        return false;
+    }
+    GPIO_InitTypeDef gpioInit = {0};
+    gpioInit.Pin = p->txPin;
+    gpioInit.Mode = GPIO_MODE_AF_PP;
+    gpioInit.Pull = GPIO_PULLUP;
+    gpioInit.Speed = GPIO_SPEED_FREQ_LOW;
+    gpioInit.Alternate = p->alternate;
+    HAL_GPIO_Init(p->gpio, &gpioInit);
+
+    bool ok = true;
+    uint32_t const start = HAL_GetTick();
+    uint32_t const limitMs = 10U + len / 8U; /* about twice the time it takes */
+    for (uint16_t i = 0; i < len && ok; i++) {
+        while ((p->uart->ISR & USART_ISR_TXE) == 0U && (ok = HAL_GetTick() - start < limitMs)) {
+        }
+        if (ok) {
+            p->uart->TDR = data[i];
+        }
+    }
+    while (ok && (p->uart->ISR & USART_ISR_TC) == 0U && (ok = HAL_GetTick() - start < limitMs)) {
+    }
+
+    gpioInit.Mode = GPIO_MODE_ANALOG;
+    gpioInit.Pull = GPIO_NOPULL;
+    gpioInit.Alternate = 0;
+    HAL_GPIO_Init(p->gpio, &gpioInit);
+    return ok;
+}
+
+uint32_t board_gps_uart_dropped(void) {
+    return gpsRxDropped;
+}
+
+bool board_gps_uart_available(void) {
+    return gpsRxHead != gpsRxTail;
+}
+
+uint8_t board_gps_uart_read_byte(void) {
+    uint8_t const b = gpsRxBuf[gpsRxTail];
+    gpsRxTail = (uint16_t)((gpsRxTail + 1U) % GPS_UART_RING_SIZE);
+    return b;
+}
+
+/* A full ring drops the new byte and counts it. Error flags are cleared
+   so the interrupt can't keep firing. */
+static void gps_uart_irq(USART_TypeDef *uart) {
+    uint32_t const isr = uart->ISR;
+    if ((isr & USART_ISR_RXNE) != 0U) {
+        uint8_t const b = (uint8_t)uart->RDR;
+        uint16_t const nextHead = (uint16_t)((gpsRxHead + 1U) % GPS_UART_RING_SIZE);
+        if (nextHead != gpsRxTail) {
+            gpsRxBuf[gpsRxHead] = b;
+            gpsRxHead = nextHead;
+        } else {
+            gpsRxDropped++;
+        }
+    }
+    if ((isr & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE)) != 0U) {
+        uart->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NCF;
+    }
+}
+
+void UART4_IRQHandler(void) {
+    gps_uart_irq(UART4);
+}
+
+void USART6_IRQHandler(void) {
+    gps_uart_irq(USART6);
+}
+
+void USART3_IRQHandler(void) {
+    gps_uart_irq(USART3);
+}
+
+/* ---- External I2C on port C or D ---- */
+
+/* 100 kHz from PCLK1 (54 MHz, the reset default kernel clock): PRESC 8
+   (6 MHz), SCLDEL 7, SDADEL 2, SCLH 24, SCLL 29: 5.0 us low, 4.2 us high.
+   External modules hang on a cable with weak pull-ups, and a compass
+   needs only a few bytes per sample (as matek_h743). */
+#define EXT_I2C_TIMING_54MHZ_100KHZ 0x8072181DU
+#define EXT_I2C_TIMEOUT_MS 5U
+#define EXT_I2C_PORT_C 2U
+#define EXT_I2C_PORT_D 3U
+
+static I2C_HandleTypeDef extI2c;
+
+bool board_ext_i2c_init(uint8_t portIndex) {
+    if (portIndex != EXT_I2C_PORT_C && portIndex != EXT_I2C_PORT_D) {
+        return false;
+    }
+    if (extI2c.Instance != NULL) {
+        return true;
+    }
+
+    __HAL_RCC_GPIOB_CLK_ENABLE();
+    GPIO_InitTypeDef gpioInit = {0};
+    gpioInit.Mode = GPIO_MODE_AF_OD;
+    /* The chip's own, about 40 kOhm: without them the M9N's IST8310 doesn't
+       answer on port C (bench, 2026-12-16), so neither the board nor the
+       module pulls these lines up. Weak, but enough at 100 kHz on a short
+       cable. */
+    gpioInit.Pull = GPIO_PULLUP;
+    gpioInit.Speed = GPIO_SPEED_FREQ_LOW;
+    if (portIndex == EXT_I2C_PORT_C) {
+        __HAL_RCC_I2C2_CLK_ENABLE();
+        gpioInit.Pin = GPIO_PIN_10 | GPIO_PIN_11;
+        gpioInit.Alternate = GPIO_AF4_I2C2;
+        extI2c.Instance = I2C2;
+    } else {
+        __HAL_RCC_I2C1_CLK_ENABLE();
+        gpioInit.Pin = GPIO_PIN_6 | GPIO_PIN_7;
+        gpioInit.Alternate = GPIO_AF4_I2C1;
+        extI2c.Instance = I2C1;
+    }
+    HAL_GPIO_Init(GPIOB, &gpioInit);
+
+    extI2c.Init.Timing = EXT_I2C_TIMING_54MHZ_100KHZ;
+    extI2c.Init.OwnAddress1 = 0;
+    extI2c.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+    extI2c.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+    extI2c.Init.OwnAddress2 = 0;
+    extI2c.Init.OwnAddress2Masks = I2C_OA2_NOMASK;
+    extI2c.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+    extI2c.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+    if (HAL_I2C_Init(&extI2c) != HAL_OK) {
+        Error_Handler();
+    }
+    return true;
+}
+
+bool board_ext_i2c_probe(uint8_t devAddr) {
+    return HAL_I2C_IsDeviceReady(&extI2c, (uint16_t)(devAddr << 1), 1, EXT_I2C_TIMEOUT_MS) == HAL_OK;
+}
+
+bool board_ext_i2c_write_reg(uint8_t devAddr, uint8_t reg, uint8_t value) {
+    return HAL_I2C_Mem_Write(&extI2c, (uint16_t)(devAddr << 1), reg, I2C_MEMADD_SIZE_8BIT, &value, 1,
+                             EXT_I2C_TIMEOUT_MS) == HAL_OK;
+}
+
+bool board_ext_i2c_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t len) {
+    return HAL_I2C_Mem_Read(&extI2c, (uint16_t)(devAddr << 1), reg, I2C_MEMADD_SIZE_8BIT, buf, len,
+                            EXT_I2C_TIMEOUT_MS) == HAL_OK;
+}
+
 /* ---- ADC1: voltages and the CPU's temperature ---- */
 
 /* The battery task reads the voltages and the CLI the temperature, both
