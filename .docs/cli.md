@@ -233,7 +233,7 @@ until the session lapses (below). Send it first.
 
 | Field | Meaning |
 |---|---|
-| `name` | Key in a `telem` line, and the client's translation key. Only what this board has: matek_h743 lists battery, GPS, baro, temperatures; afroflight32 baro and temperatures |
+| `name` | Key in a `telem` line, and the client's translation key. Only what this board has: matek_h743 lists battery, GPS, baro, temperatures; afroflight32 baro and temperatures. Boards with an external I2C port (matek_h743, nexus_xr) list the compass as group `mag`: `mag.x`/`.y`/`.z` in the chip's axes and `mag.total`, in µT, raw (no calibration or heading yet, #177), null while no compass is found |
 | `group` | Which card the client shows it on |
 | `kind` | Absent for a plain number. `enum` (has `choices`, like `cfg params`), `date` (`yymmdd`), `time` (`hhmmss`, UTC) |
 | `unit` | Absent when there is none: `V`, `A`, `deg`, `m`, `m/s`, `Pa`, `degC`, `s` |
