@@ -40,12 +40,26 @@ typedef enum {
     IMU_CALIBRATE_NO_DATA,
     IMU_CALIBRATE_BAD_READING, /* a bias or gravity no working chip has */
     IMU_CALIBRATE_NOT_SAVED, /* measured, but a save was running: nothing set (#149) */
+    IMU_CALIBRATE_NO_FIRST_STEP, /* `imu accel 2` without `imu accel 1` */
+    IMU_CALIBRATE_NOT_TURNED,    /* `imu accel`: not turned about 180 deg between the steps */
 } ImuCalibrateResult;
 
 /* Measures gyro bias and level together, saves and applies them. Blocks
    the calling task for about 2 s. The boat must be still and level. */
 ImuCalibrateResult imu_calibrate(void);
 char const *imu_calibrate_result_name(ImuCalibrateResult result);
+
+/* Accelerometer offset (#173), on the bench, before `imu calibrate`.
+   Step 1: board flat and still. Then turn it about 180 degrees on the same
+   spot. Step 2: still again; sets imu.acc.x/y (not saved yet) and
+   imu.calibrated = 0, since the level was measured with the old offset.
+   Each step blocks the caller about 2 s. report: filled by step 2. */
+typedef struct {
+    float turnedDeg;     /* the gyro's turn between the steps */
+    int32_t offsetMg[2]; /* the new offset, chip X and Y */
+} ImuAccelReport;
+ImuCalibrateResult imu_accel_step(uint8_t step, ImuAccelReport *report);
+void imu_get_accel_offset_mg(int32_t offset_mg[2]);
 
 /* Whether the bias in use was measured since boot (else the saved one). */
 bool imu_bias_measured(void);

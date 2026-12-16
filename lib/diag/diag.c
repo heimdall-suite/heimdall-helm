@@ -391,6 +391,12 @@ static void diag_imu(void) {
              (long)(sample.temperature_c * 1000.0f));
     shell_print(line);
 
+    /* The accelerometer offset in use (#173), chip axes. */
+    int32_t accelOffset[2];
+    imu_get_accel_offset_mg(accelOffset);
+    snprintf(line, sizeof(line), "imu: acc_off_mg=[%ld %ld]\r\n", (long)accelOffset[0], (long)accelOffset[1]);
+    shell_print(line);
+
     /* The chip's sample rate against the board's clock (#49), and how
        many samples the latest one is the mean of: 0 until 10 s are in,
        and on a chip read one sample at a time. */

@@ -29,6 +29,15 @@ bow up, turn right. Accel is specific force: level and still is
   `board_features.h`.
 - **Board in the boat**: `imu.mount`, the board's arrow clockwise from the
   bow in 90° steps. Upside down and on edge aren't supported.
+- **`imu accel 1`, turn 180°, `imu accel 2`**, on the bench, once per board
+  (#173): the accelerometer's offset (`imu.acc.x`/`.y`, mg, chip axes),
+  taken off every sample before anything else. Turned on the same spot, a
+  real tilt of the surface changes sign and an offset doesn't, so half the
+  sum of the two readings is the offset (`lib/sensors/accel_offset.c`). It
+  matters in turns: the gyro turns around true vertical, the estimator
+  takes the accelerometer's "down", and the Naze32's ~50 mg (3°) made a
+  heeled turn drift 2-5°. A rotation can't remove an offset, so this comes
+  before `imu calibrate`, and resets `imu.calibrated`.
 - **`imu calibrate`**, boat still and level: saves the gyro bias
   (`imu.gyro.*`, chip axes), the board's tilt (`imu.level.*`) and
   `imu.calibrated`. The tilt is a rotation applied to accel and gyro alike,
