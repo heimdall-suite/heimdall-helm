@@ -71,6 +71,14 @@ Decided in #177. `MagSample` stays in the chip's axes, raw, as the field
 - **Tilt**: the field in boat axes is flattened onto the horizontal using
   the attitude estimate's up vector (`AttitudeEstimate.up`), so a heeled
   boat still reads the right heading. Magnetic, not true: no declination.
+  The GPS/compass module has no accelerometer, so its tilt is the flight
+  controller's: both must be fixed in the same boat. On the bench, with
+  the module on a cable, keep the flight controller flat while checking
+  headings, or the heading takes the board's tilt for the module's.
+- **Calibrate away from steel and electronics.** Here the horizontal
+  field is only about 15 µT of about 50, so an offset error of a few µT
+  moves the heading by tens of degrees. A desk that bends the field gets
+  fitted as the module's own offset.
 
 ## Consumers
 
