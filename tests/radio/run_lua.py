@@ -51,6 +51,7 @@ class Helm:
         self.drop = 0.0  # share of reply chunks lost on the way
         self.requests = 0
         self.metas = 0  # ParamMeta requests, retries included
+        self.dropped = 0
 
     def send(self, link, chunk):
         if chunk[0] & 0x80:
@@ -66,6 +67,8 @@ class Helm:
                 return out
             if random.random() >= self.drop:
                 out.append(list(bytes.fromhex(line)))
+            else:
+                self.dropped += 1
 
     def close(self):
         self.p.stdin.write("q\n")
@@ -424,14 +427,21 @@ def run_scenario(lua_mod, helm, link, sd, radio):
     r.key("EXIT")
     check(name + ": leaves when nothing is unsaved", r.left)
 
+    # Seeded here, so a new setting elsewhere doesn't move which chunks
+    # are lost. A lost chunk costs the whole reply (about 15 on S.Port);
+    # 2% loses one in about a quarter of the tries, so the retries run,
+    # and all five tries fail about once in a thousand blocks.
+    random.seed(name)
     before = helm.metas
-    helm.drop = 0.03
+    helm.dropped = 0
+    helm.drop = 0.02
     r2 = Radio(lua_mod, helm, link, sd, radio)
     r2.settle()
     check(name + ": second run uses the SD card", helm.metas == before)
     r2.go("out0")
     r2.key("ENTER")
-    check(name + ": lossy link, value read back", r2.value_of("min") == "1001 us")
+    check(name + ": lossy link, value read back (" + str(helm.dropped) + " chunks lost)",
+          r2.value_of("min") == "1001 us" and helm.dropped > 0)
     helm.drop = 0.0
 
     # Leaving with unsaved changes asks.

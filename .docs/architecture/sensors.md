@@ -48,6 +48,30 @@ bow up, turn right. Accel is specific force: level and still is
   than 5 °/s from the saved one is ignored.
 - `ImuSample.calibrated` is false until `imu calibrate` has been run.
 
+## Compass heading
+
+Decided in #177. `MagSample` stays in the chip's axes, raw, as the field
+`mag.x/y/z` shows. The heading is computed on top of that, each sample:
+
+- **Calibration** (`mag calibrate`, `lib/sensors/mag_cal.c`, PC-tested):
+  hard iron (an offset per axis) and soft iron (a scale per axis), from a
+  least-squares fit of an axis-aligned ellipsoid to samples taken while
+  the module is turned every way. Sums are kept, not samples (a few
+  hundred bytes). After 250 samples the fit is redone every 50, and a
+  sample more than 25 % off the fitted radius is left out, so a bump
+  near a steel desk doesn't move the centre. Coverage is the spread
+  around the fitted centre per axis, so a missing cap (one face never
+  pointed down) still passes if the rest is there. Min/max, tried first,
+  was 12 µT off on one axis on the bench.
+- **Chip in the module**: a fact per module (`kChipToModule` in
+  `mag.c`): the Holybro M9N's IST8310 has forward +Y, right +X, down +Z.
+  Checked on the bench, N/E/S/W.
+- **Module in the boat**: `mag.mount`, the arrow clockwise from the bow in
+  90° steps, as `imu.mount`.
+- **Tilt**: the field in boat axes is flattened onto the horizontal using
+  the attitude estimate's up vector (`AttitudeEstimate.up`), so a heeled
+  boat still reads the right heading. Magnetic, not true: no declination.
+
 ## Consumers
 
 Three independent consumers read sensor data, each at its own rate: a

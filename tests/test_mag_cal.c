@@ -134,8 +134,44 @@ static void calibration_tests(void) {
     /* Corrected: every axis the same radius. */
     float const r0 = gain[0] * scale[0];
     check("...scales even the axes out", fabsf(gain[1] * scale[1] - r0) < 0.001f && fabsf(gain[2] * scale[2] - r0) < 0.001f);
-    /* Soft iron counts too: 0.95 against 1.05 is 90 %. */
-    check("...coverage 90 %", mag_cal_coverage_pct(&cal) >= 90U);
+    printf("        (coverage %u %%)\n", (unsigned)mag_cal_coverage_pct(&cal));
+    /* Not 100: equal elevation steps crowd the poles. */
+    check("...coverage over 80 %", mag_cal_coverage_pct(&cal) >= 80U);
+
+    /* The bench, 2026-12-16: a few moments near the desk, where the field
+       is 100 uT, moved a min/max offset by 13 uT. The fit barely notices. */
+    mag_cal_start(&cal);
+    sweep(&cal, offset, gain, 50.0f, false);
+    for (int i = 0; i < 10; i++) {
+        float const nearDesk[3] = {offset[0] + 75.0f, offset[1] + 10.0f, offset[2] + 60.0f};
+        mag_cal_add(&cal, nearDesk);
+    }
+    r = mag_cal_finish(&cal, off, scale);
+    float worst = 0.0f;
+    for (int i = 0; i < 3; i++) {
+        float const e = fabsf(off[i] - offset[i]);
+        worst = e > worst ? e : worst;
+    }
+    printf("        (10 desk samples in %u: offset off by %.2f uT)\n", (unsigned)cal.samples, (double)worst);
+    check("10 samples near the desk: offset still within 0.1 uT", r == MAG_CAL_OK && worst < 0.1f);
+    check("...the gate left all 10 out", cal.rejected == 10U);
+
+    /* Never quite upside down: the top cap missing. Min/max would put the
+       Z offset too low; the fit doesn't need the extremes. */
+    mag_cal_start(&cal);
+    for (int a = 0; a < 360; a += 10) {
+        for (int e = -90; e <= 50; e += 10) {
+            float const el = (float)e * RAD;
+            float const dir[3] = {cosf(el) * cosf((float)a * RAD), cosf(el) * sinf((float)a * RAD), sinf(el)};
+            float raw[3];
+            for (int i = 0; i < 3; i++) {
+                raw[i] = offset[i] + gain[i] * 50.0f * dir[i];
+            }
+            mag_cal_add(&cal, raw);
+        }
+    }
+    r = mag_cal_finish(&cal, off, scale);
+    check("top 40 deg never reached: offset still exact", r == MAG_CAL_OK && fabsf(off[2] - offset[2]) < 0.01f);
 
     mag_cal_start(&cal);
     sweep(&cal, offset, gain, 50.0f, true);

@@ -68,6 +68,7 @@ typedef struct {
     bool running;  /* started and not finished; false after the time limit too */
     bool started;  /* started and not finished */
     uint32_t samples;
+    uint32_t rejected;    /* left out by the fit's gate (mag_cal.h) */
     uint8_t coverage_pct; /* mag_cal_coverage_pct() */
     float span_ut[3];     /* each chip axis's range so far */
 } MagCalProgress;

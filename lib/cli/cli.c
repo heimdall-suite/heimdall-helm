@@ -640,8 +640,8 @@ static void cmd_mag(const char *args) {
             shell_print("mag calibrate: not collecting\r\n");
             return;
         }
-        snprintf(line, sizeof(line), "mag calibrate: %s samples=%lu coverage=%u%% span_ut=[%ld %ld %ld]\r\n",
-                 p.running ? "collecting" : "time limit reached", (unsigned long)p.samples,
+        snprintf(line, sizeof(line), "mag calibrate: %s samples=%lu rejected=%lu coverage=%u%% span_ut=[%ld %ld %ld]\r\n",
+                 p.running ? "collecting" : "time limit reached", (unsigned long)p.samples, (unsigned long)p.rejected,
                  (unsigned)p.coverage_pct, (long)p.span_ut[0], (long)p.span_ut[1], (long)p.span_ut[2]);
         shell_print(line);
         return;

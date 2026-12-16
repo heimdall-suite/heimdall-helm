@@ -45,9 +45,13 @@ static MagCounters counters;
 
 /* ---- Calibration and axes (#177) ---- */
 
-/* The IST8310's axes against the module's arrow (forward, right, down).
-   Holybro's M9N: to be confirmed on the bench (#177). */
-static float const kChipToModule[3][3] = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+/* The IST8310's axes, as ist8310_read() gives them, against the
+   module's arrow: forward, right, down. Holybro's M9N, on the bench
+   (#177): flat and label up, Z read +37 uT (down, 56 N); pointed N, E,
+   S and W, the field went round with forward = +Y and right = +X. A
+   mirror image (+Y, +X, +Z isn't right-handed), which this matrix takes
+   care of. */
+static float const kChipToModule[3][3] = {{0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
 
 /* Settings are re-read this often, so a change applies within a second. */
 #define MAG_CONFIG_RELOAD_MS 1000U
@@ -128,14 +132,17 @@ static bool heading_of(float const raw[3], float *heading) {
 }
 
 /* Collecting (mag_calibrate_*()): the mag task adds, the CLI task starts
-   and finishes. Under a critical section, both sides. */
+   and finishes. Under calMutex, both sides: not a critical section, as
+   the fit's refit is software double math (the F7 has a single-precision
+   FPU), too long with interrupts off. */
+static SemaphoreHandle_t calMutex;
 static MagCal cal;
 static bool calStarted;
 static bool calRunning;
 static TickType_t calSince;
 
 static void calibration_add(float const raw[3]) {
-    taskENTER_CRITICAL();
+    xSemaphoreTake(calMutex, portMAX_DELAY);
     if (calRunning) {
         if ((TickType_t)(xTaskGetTickCount() - calSince) >= pdMS_TO_TICKS(MAG_CALIBRATE_MAX_MS)) {
             calRunning = false;
@@ -143,7 +150,7 @@ static void calibration_add(float const raw[3]) {
             mag_cal_add(&cal, raw);
         }
     }
-    taskEXIT_CRITICAL();
+    xSemaphoreGive(calMutex);
 }
 
 /* Under busMutex. The bus is set up once, on the first port that works. */
@@ -272,6 +279,7 @@ static void mag_task(void *arg) {
 void mag_start(void) {
     mag_queue = xQueueCreate(1, sizeof(MagSample));
     busMutex = xSemaphoreCreateMutex();
+    calMutex = xSemaphoreCreateMutex();
 
     MagSample initial = {0};
     initial.status = SENSOR_STATUS_FAILED;
@@ -289,44 +297,41 @@ void mag_get_counters(MagCounters *out) {
 }
 
 void mag_calibrate_start(void) {
-    taskENTER_CRITICAL();
+    xSemaphoreTake(calMutex, portMAX_DELAY);
     mag_cal_start(&cal);
     calSince = xTaskGetTickCount();
     calStarted = true;
     calRunning = true;
-    taskEXIT_CRITICAL();
+    xSemaphoreGive(calMutex);
 }
 
 void mag_calibrate_cancel(void) {
-    taskENTER_CRITICAL();
+    xSemaphoreTake(calMutex, portMAX_DELAY);
     calStarted = false;
     calRunning = false;
-    taskEXIT_CRITICAL();
+    xSemaphoreGive(calMutex);
 }
 
+/* The fit runs under calMutex too: mag_cal.c isn't reentrant. */
 void mag_calibrate_progress(MagCalProgress *out) {
-    static MagCal copy; /* off the caller's stack */
-    taskENTER_CRITICAL();
-    copy = cal;
+    xSemaphoreTake(calMutex, portMAX_DELAY);
     out->started = calStarted;
     out->running = calRunning;
-    taskEXIT_CRITICAL();
-    out->samples = copy.samples;
-    out->coverage_pct = mag_cal_coverage_pct(&copy);
+    out->samples = cal.samples;
+    out->rejected = cal.rejected;
+    out->coverage_pct = mag_cal_coverage_pct(&cal);
     for (int i = 0; i < 3; i++) {
-        out->span_ut[i] = copy.samples > 0U ? copy.max[i] - copy.min[i] : 0.0f;
+        out->span_ut[i] = cal.samples > 0U ? cal.max[i] - cal.min[i] : 0.0f;
     }
+    xSemaphoreGive(calMutex);
 }
 
 MagCalResult mag_calibrate_finish(float offset_ut[3], float scale[3]) {
-    static MagCal copy;
-    taskENTER_CRITICAL();
-    copy = cal;
+    xSemaphoreTake(calMutex, portMAX_DELAY);
     calStarted = false;
     calRunning = false;
-    taskEXIT_CRITICAL();
-
-    MagCalResult const r = mag_cal_finish(&copy, offset_ut, scale);
+    MagCalResult const r = mag_cal_finish(&cal, offset_ut, scale);
+    xSemaphoreGive(calMutex);
     if (r != MAG_CAL_OK) {
         return r;
     }
