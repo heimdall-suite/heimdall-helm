@@ -159,6 +159,9 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     /* Issue #43: no switch until one is assigned; `log start` still works.
        A function input like pitch's, resolved in lib/mapping. */
     P_ENUM("log.record.ch", PARAM_CH_NONE, CHOICES_CHANNEL, PARAM_FLAG_REBOOT),
+    /* Issue #173 */
+    P_INT("imu.acc.x", 0, -300, 300, PARAM_UNIT_MG, PARAM_FLAG_REBOOT),
+    P_INT("imu.acc.y", 0, -300, 300, PARAM_UNIT_MG, PARAM_FLAG_REBOOT),
 };
 
 /* Stored record, with magic, version and CRC as aoa-boat-controller's

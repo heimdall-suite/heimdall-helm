@@ -1,5 +1,6 @@
 #include "imu.h"
 #include "imu_chip.h"
+#include "accel_offset.h"
 
 #include "FreeRTOS.h"
 #include "queue.h"
@@ -70,6 +71,10 @@ static ImuAxes axes;
 static float bias[3];      /* in use, chip axes */
 static float savedBias[3]; /* from the params */
 static bool biasMeasured;
+/* Accelerometer offset (#173), chip axes, taken off every sample before
+   anything else sees it. Z stays 0. */
+static float accelOffset[3];
+static int32_t accelOffsetMg[2];
 
 static void multiply(float const a[3][3], float const b[3][3], float out[3][3]) {
     for (int r = 0; r < 3; r++) {
@@ -129,6 +134,15 @@ static void load_calibration(void) {
     for (int i = 0; i < 3; i++) {
         savedBias[i] = bias[i] = param_float(PARAM_IMU_GYRO_X + i, 0.001f);
     }
+    for (int i = 0; i < 2; i++) {
+        uint32_t mg = 0;
+        param_get_u32((ParamId)(PARAM_IMU_ACC_X + i), &mg);
+        accelOffsetMg[i] = (int32_t)mg;
+    }
+    taskENTER_CRITICAL();
+    accelOffset[0] = (float)accelOffsetMg[0] * 0.001f;
+    accelOffset[1] = (float)accelOffsetMg[1] * 0.001f;
+    taskEXIT_CRITICAL();
     build_axes(mount, param_float(PARAM_IMU_LEVEL_PITCH, 0.01f), param_float(PARAM_IMU_LEVEL_ROLL, 0.01f),
                calibrated != 0U);
 #else
@@ -300,9 +314,11 @@ static ImuCalibrateResult calibrate_from_window(void) {
     return IMU_CALIBRATE_OK;
 }
 
-ImuCalibrateResult imu_calibrate(void) {
+/* Has the IMU task fill the window (about 2 s) and waits for it. True if
+   it's full; then the caller reads it and calls window_release(). */
+static bool window_measure(void) {
     if (calState != CAL_IDLE) {
-        return IMU_CALIBRATE_NO_DATA;
+        return false;
     }
     calState = CAL_REQUESTED;
     for (uint32_t waited = 0; waited < 3000U; waited += 50U) {
@@ -311,13 +327,98 @@ ImuCalibrateResult imu_calibrate(void) {
             break;
         }
     }
-    ImuCalibrateResult const result = calState == CAL_DONE ? calibrate_from_window() : IMU_CALIBRATE_NO_DATA;
+    return calState == CAL_DONE;
+}
+
+static void window_release(void) {
     window.n = 0U;
     calState = CAL_IDLE;
+}
+
+ImuCalibrateResult imu_calibrate(void) {
+    if (calState != CAL_IDLE) {
+        return IMU_CALIBRATE_NO_DATA;
+    }
+    ImuCalibrateResult const result = window_measure() ? calibrate_from_window() : IMU_CALIBRATE_NO_DATA;
+    window_release();
     return result;
+}
+
+/* `imu accel` (#173). Between the steps the IMU task adds up the gyro's
+   turn about the chip's Z, so the second step knows the board was
+   turned. */
+static float accelFirst[3];
+static bool accelHaveFirst;
+static volatile bool turnCounting;
+static volatile float turnDeg;
+
+ImuCalibrateResult imu_accel_step(uint8_t step, ImuAccelReport *report) {
+    if (step != 1U && step != 2U) {
+        return IMU_CALIBRATE_NO_DATA;
+    }
+    if (step == 2U && !accelHaveFirst) {
+        return IMU_CALIBRATE_NO_FIRST_STEP;
+    }
+    if (calState != CAL_IDLE) {
+        return IMU_CALIBRATE_NO_DATA;
+    }
+    ImuCalibrateResult result = IMU_CALIBRATE_OK;
+    float mean[3] = {0.0f, 0.0f, 0.0f};
+    if (!window_measure()) {
+        result = IMU_CALIBRATE_NO_DATA;
+    } else if (!window_still()) {
+        result = IMU_CALIBRATE_MOVING;
+    } else {
+        for (int i = 0; i < 3; i++) {
+            mean[i] = window_mean(3 + i);
+        }
+    }
+    window_release();
+    if (result != IMU_CALIBRATE_OK) {
+        return result;
+    }
+
+    if (step == 1U) {
+        for (int i = 0; i < 3; i++) {
+            accelFirst[i] = mean[i];
+        }
+        accelHaveFirst = true;
+        turnDeg = 0.0f;
+        turnCounting = true;
+        return IMU_CALIBRATE_OK;
+    }
+
+    turnCounting = false;
+    accelHaveFirst = false;
+    report->turnedDeg = turnDeg;
+    switch (accel_offset_compute(accelFirst, mean, turnDeg, accelOffsetMg, report->offsetMg)) {
+    case ACCEL_OFFSET_OK:
+        break;
+    case ACCEL_OFFSET_NOT_FLAT:
+        return IMU_CALIBRATE_TILTED;
+    case ACCEL_OFFSET_NOT_TURNED:
+        return IMU_CALIBRATE_NOT_TURNED;
+    case ACCEL_OFFSET_TOO_LARGE:
+        return IMU_CALIBRATE_BAD_READING;
+    }
+
+    /* The level was measured with the old offset: it no longer holds, so
+       the board reads as uncalibrated until `imu calibrate` runs again. */
+    uint32_t const values[2] = {(uint32_t)report->offsetMg[0], (uint32_t)report->offsetMg[1]};
+    if (!param_set_range(PARAM_IMU_ACC_X, values, 2U) || !param_set_u32(PARAM_IMU_CALIBRATED, 0U)) {
+        return IMU_CALIBRATE_NOT_SAVED;
+    }
+    load_calibration();
+    return IMU_CALIBRATE_OK;
 }
 #else
 ImuCalibrateResult imu_calibrate(void) {
+    return IMU_CALIBRATE_NOT_SAVED;
+}
+
+ImuCalibrateResult imu_accel_step(uint8_t step, ImuAccelReport *report) {
+    (void)step;
+    (void)report;
     return IMU_CALIBRATE_NOT_SAVED;
 }
 #endif
@@ -336,6 +437,10 @@ char const *imu_calibrate_result_name(ImuCalibrateResult result) {
         return "FAILED -- implausible reading";
     case IMU_CALIBRATE_NOT_SAVED:
         return "FAILED -- a save is running, try again";
+    case IMU_CALIBRATE_NO_FIRST_STEP:
+        return "REJECTED -- run `imu accel 1` first";
+    case IMU_CALIBRATE_NOT_TURNED:
+        return "REJECTED -- not turned 180 degrees (150-210) since `imu accel 1`";
     }
     return "FAILED";
 }
@@ -348,6 +453,11 @@ void imu_get_bias(float bias_dps[3]) {
     for (int i = 0; i < 3; i++) {
         bias_dps[i] = bias[i];
     }
+}
+
+void imu_get_accel_offset_mg(int32_t offset_mg[2]) {
+    offset_mg[0] = accelOffsetMg[0];
+    offset_mg[1] = accelOffsetMg[1];
 }
 
 /* ---- The chip's real rate (#49) ----
@@ -424,6 +534,19 @@ static void imu_task(void *arg) {
         samples = 0U;
         bool readOk = chipReady && imu_chip_read(accel, gyro, &temp, &samples);
         readOk = readOk && !imu_frozen(accel, gyro);
+        static TickType_t lastRead;
+        TickType_t const now = xTaskGetTickCount();
+        if (readOk) {
+            for (int i = 0; i < 3; i++) {
+                accel[i] -= accelOffset[i];
+            }
+            /* By the time between reads, not dt_s: a chip read one sample
+               at a time has none. */
+            if (turnCounting) {
+                turnDeg += (gyro[2] - bias[2]) * (float)((now - lastRead) * portTICK_PERIOD_MS) * 0.001f;
+            }
+        }
+        lastRead = now;
         if (readOk) {
             failures = 0U;
         } else if (++failures >= IMU_RETRY_INIT_FAILURES) {
@@ -431,7 +554,7 @@ static void imu_task(void *arg) {
             chipReady = imu_chip_init();
         }
         calibration_step(readOk, gyro, accel);
-        rate_step(readOk ? samples : 0U, xTaskGetTickCount());
+        rate_step(readOk ? samples : 0U, now);
         if (readOk && samples > 0U) {
             float const rate = measuredRate > 0.0f ? measuredRate : imu_chip_rate_hz();
             sample.dt_s = (float)samples / rate;

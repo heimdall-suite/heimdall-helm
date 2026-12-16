@@ -107,6 +107,13 @@ typedef enum {
        off, PARAM_CH_*. Reboot-only, as every function input. */
     PARAM_LOG_RECORD_CH,
 
+    /* Accelerometer offset (#173), mg in the chip's axes, X then Y: taken
+       off every sample before the axis rotation. `imu accel` measures it,
+       in one flash write. Z isn't measured: it moves a tilt by under
+       0.1 deg per 50 mg. */
+    PARAM_IMU_ACC_X,
+    PARAM_IMU_ACC_Y,
+
     PARAM_COUNT,
 } ParamId;
 

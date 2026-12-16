@@ -420,6 +420,10 @@ static char const *imu_calibrate_code(ImuCalibrateResult result) {
         return "bad_reading";
     case IMU_CALIBRATE_NOT_SAVED:
         return "not_saved";
+    case IMU_CALIBRATE_NO_FIRST_STEP:
+        return "no_first_step";
+    case IMU_CALIBRATE_NOT_TURNED:
+        return "not_turned";
     }
     return "no_data";
 }
@@ -544,10 +548,39 @@ static void cmd_reboot(const char *args) {
 }
 
 #if HELM_FEATURE_PARAMS_PERSIST && HELM_HAS_IMU
+/* `imu accel 1` / `imu accel 2` (#173): the accelerometer's offset, on
+   the bench. Each step blocks ~2 s. */
+static void cmd_imu_accel(char const *step) {
+    static ImuAccelReport report;
+    uint8_t const n = strcmp(step, "1") == 0 ? 1U : strcmp(step, "2") == 0 ? 2U : 0U;
+    if (n == 0U) {
+        shell_print("usage: imu accel 1 (flat, still), turn it 180 degrees on the same spot, imu accel 2\r\n");
+        return;
+    }
+    shell_print("measuring, keep still...\r\n");
+    ImuCalibrateResult const r = imu_accel_step(n, &report);
+    char line[112];
+    if (r != IMU_CALIBRATE_OK) {
+        snprintf(line, sizeof(line), "imu accel %u: %s\r\n", (unsigned)n, imu_calibrate_result_name(r));
+    } else if (n == 1U) {
+        snprintf(line, sizeof(line), "imu accel 1: ok. Turn it 180 degrees on the same spot, then imu accel 2\r\n");
+    } else {
+        snprintf(line, sizeof(line), "imu accel 2: ok, turned %ld deg, offset x=%ld y=%ld mg\r\n",
+                 (long)report.turnedDeg, (long)report.offsetMg[0], (long)report.offsetMg[1]);
+        shell_print(line);
+        snprintf(line, sizeof(line), "now imu calibrate (the level), then param save\r\n");
+    }
+    shell_print(line);
+}
+
 /* `imu calibrate` (#75): boat still and level. Blocks ~2 s. */
 static void cmd_imu(const char *args) {
+    if (strncmp(args, "accel", 5) == 0 && (args[5] == ' ' || args[5] == '\0')) {
+        cmd_imu_accel(args[5] == ' ' ? &args[6] : "");
+        return;
+    }
     if (strcmp(args, "calibrate") != 0) {
-        shell_print("usage: imu calibrate (boat still and level)\r\n");
+        shell_print("usage: imu calibrate (boat still and level) | imu accel 1|2 (bench: accel offset)\r\n");
         return;
     }
     shell_print("calibrating, keep still...\r\n");
@@ -625,7 +658,7 @@ static void cli_task(void *arg) {
     }
 #endif
 #if HELM_FEATURE_PARAMS_PERSIST && HELM_HAS_IMU
-    if (!shell_register("imu", "imu calibrate -- gyro bias + level, boat still and level", cmd_imu)) {
+    if (!shell_register("imu", "imu calibrate -- gyro bias + level, boat still and level; imu accel 1|2 -- accel offset", cmd_imu)) {
         shell_print("WARNING: command table full, \"imu\" NOT registered\r\n");
     }
 #endif

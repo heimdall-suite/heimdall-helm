@@ -57,6 +57,7 @@ env.BuildSources(
     src_filter=[
         "-<*>",
         "+<imu.c>",
+        "+<accel_offset.c>",
         "+<" + imu_chip + ".c>",
         "+<baro.c>",
         "+<" + baro_chip + ".c>",
