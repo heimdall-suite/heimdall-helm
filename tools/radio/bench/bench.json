@@ -1,8 +1,8 @@
 {
-  "name": "Helm: GX15 settings script, fake Helm on CRSF",
+  "name": "Helm: GX15 settings script and horizon widget, fake Helm on CRSF",
   "sd": [
-    { "at": "/SCRIPTS", "dir": "../gx15/SCRIPTS" },
-    { "at": "/BENCH/fake_helm.lua", "dir": "fake_helm.lua" }
+    { "at": "/", "dir": "../gx15" },
+    { "at": "/BENCH", "dir": "." }
   ],
-  "preludes": [ "/BENCH/fake_helm.lua" ]
+  "preludes": [ "/BENCH/fake_helm.lua", "/BENCH/fake_attitude.lua" ]
 }

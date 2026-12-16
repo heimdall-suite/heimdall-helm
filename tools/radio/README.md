@@ -10,6 +10,10 @@ copy into the same folders there.
 | RadioMaster GX15 | `gx15/SCRIPTS/TOOLS/helm.lua` | CRSF (internal ExpressLRS) | bench-tested (nexus_xr) |
 | RadioMaster GX15 | `gx15/SCRIPTS/FUNCTIONS/helmtl.lua` (telemetry sensors) | CRSF | bench-tested (nexus_xr, 2026-12-13) |
 
+`gx15/WIDGETS/HelmHzn/` is a widget for colour radios: an artificial
+horizon from Helm's CRSF attitude telemetry (#49), EdgeTX's `Ptch` and
+`Roll` sensors. Copy the folder to `/WIDGETS/` and discover sensors once.
+
 `radio-test/hcfgtest.lua` is the protocol's bench test, not a settings
 screen.
 
@@ -23,7 +27,8 @@ To see the GX15 script without a radio, run it in heimdall-radio's
 workbench (a fake EdgeTX in the browser) against a fake Helm:
 `bench/bench.json` puts the script on its SD card and runs
 `bench/fake_helm.lua` first, which answers the protocol over a fake CRSF
-link with a dozen settings. With heimdall-radio next to this repo:
+link with a dozen settings, and `bench/fake_attitude.lua`, which sways
+Ptch and Roll for the horizon widget (`/WIDGETS/HelmHzn/main.lua`). With heimdall-radio next to this repo:
 
     cd ../heimdall-radio/workbench
     npm install
