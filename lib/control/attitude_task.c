@@ -97,9 +97,6 @@ static void attitude_task(void *arg) {
             out.pitch_rate_dps = imu.gyro_dps[IMU_RIGHT];
             out.roll_rate_dps = imu.gyro_dps[IMU_FORWARD];
             out.trust = r.trust;
-            for (int i = 0; i < 3; i++) {
-                out.up[i] = filter.up[i];
-            }
             if (!r.valid) {
                 out.status = ATTITUDE_STATUS_CONVERGING;
             } else if (!imu.calibrated) {

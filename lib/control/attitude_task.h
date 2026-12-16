@@ -23,7 +23,6 @@ typedef struct {
     float pitch_rate_dps; /* the gyro about the boat's right axis: bow up positive */
     float roll_rate_dps;  /* about the forward axis: rolling right positive */
     float trust;          /* 0..1: how much the accelerometer counted last step */
-    float up[3];          /* the estimate itself: "up" in boat axes, unit length (attitude.h) */
     AttitudeStatus status;
 } AttitudeEstimate;
 

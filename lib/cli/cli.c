@@ -617,6 +617,8 @@ static char const *mag_calibrate_result_name(MagCalResult r) {
         return "not turned through every direction (roll and pitch it too, not only around)";
     case MAG_CAL_FIELD_RANGE:
         return "not the Earth's field (a magnet or motor near?)";
+    case MAG_CAL_POOR_FIT:
+        return "the field bent as it moved (steel or a cable near?): not a clean sphere";
     case MAG_CAL_BUSY:
         return "a param save was running, nothing set: try again";
     }
@@ -640,24 +642,39 @@ static void cmd_mag(const char *args) {
             shell_print("mag calibrate: not collecting\r\n");
             return;
         }
-        snprintf(line, sizeof(line), "mag calibrate: %s samples=%lu rejected=%lu coverage=%u%% span_ut=[%ld %ld %ld]\r\n",
+        snprintf(line, sizeof(line), "mag calibrate: %s samples=%lu rejected=%lu coverage=%u%% cells=0x%06lX\r\n",
                  p.running ? "collecting" : "time limit reached", (unsigned long)p.samples, (unsigned long)p.rejected,
-                 (unsigned)p.coverage_pct, (long)p.span_ut[0], (long)p.span_ut[1], (long)p.span_ut[2]);
+                 (unsigned)p.status.coverage_pct, (unsigned long)p.status.cells);
+        shell_print(line);
+        if (p.status.fitted) {
+            /* Tenths, without float printf. */
+            long const radius = lroundf(p.status.radius_ut * 10.0f);
+            long const residual = lroundf(p.status.residual_pct * 10.0f);
+            snprintf(line, sizeof(line), "fit: radius_ut=%ld.%ld residual=%ld.%ld%% span_ut=[%ld %ld %ld]\r\n",
+                     radius / 10, radius % 10, residual / 10, residual % 10, (long)p.span_ut[0], (long)p.span_ut[1],
+                     (long)p.span_ut[2]);
+        } else {
+            snprintf(line, sizeof(line), "fit: none yet span_ut=[%ld %ld %ld]\r\n", (long)p.span_ut[0],
+                     (long)p.span_ut[1], (long)p.span_ut[2]);
+        }
         shell_print(line);
         return;
     }
     if (strcmp(args, "calibrate stop") == 0) {
         float offset[3];
-        float scale[3];
-        MagCalResult const r = mag_calibrate_finish(offset, scale);
+        float soft[3][3];
+        MagCalResult const r = mag_calibrate_finish(offset, soft);
         shell_print("mag calibrate: ");
         shell_print(mag_calibrate_result_name(r));
         shell_print("\r\n");
         if (r == MAG_CAL_OK) {
-            snprintf(line, sizeof(line), "offset_nt=[%ld %ld %ld] scale_permille=[%ld %ld %ld]\r\n",
-                     (long)lroundf(offset[0] * 1000.0f), (long)lroundf(offset[1] * 1000.0f),
-                     (long)lroundf(offset[2] * 1000.0f), (long)lroundf(scale[0] * 1000.0f),
-                     (long)lroundf(scale[1] * 1000.0f), (long)lroundf(scale[2] * 1000.0f));
+            snprintf(line, sizeof(line), "offset_nt=[%ld %ld %ld]\r\n", (long)lroundf(offset[0] * 1000.0f),
+                     (long)lroundf(offset[1] * 1000.0f), (long)lroundf(offset[2] * 1000.0f));
+            shell_print(line);
+            snprintf(line, sizeof(line), "soft_permille: scale=[%ld %ld %ld] xy=%ld xz=%ld yz=%ld\r\n",
+                     (long)lroundf(soft[0][0] * 1000.0f), (long)lroundf(soft[1][1] * 1000.0f),
+                     (long)lroundf(soft[2][2] * 1000.0f), (long)lroundf(soft[0][1] * 1000.0f),
+                     (long)lroundf(soft[0][2] * 1000.0f), (long)lroundf(soft[1][2] * 1000.0f));
             shell_print(line);
             shell_print("in use now; param save keeps it\r\n");
         }

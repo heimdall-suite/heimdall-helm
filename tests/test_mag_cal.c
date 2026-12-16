@@ -1,6 +1,6 @@
-/* PC tests for lib/sensors/mag_cal.c (#177): compass calibration from a
-   module turned through every direction, and the tilt-compensated
-   heading. */
+/* PC tests for lib/sensors/mag_cal.c (#177): compass calibration (hard
+   and soft iron) from a module turned through every direction, and the
+   heading from the module alone. */
 #include "mag_cal.h"
 
 #include <math.h>
@@ -39,13 +39,10 @@ static void to_boat(float const ned[3], float headingDeg, float pitchDeg, float 
 }
 
 static float heading_at(float headingDeg, float pitchDeg, float rollDeg, bool *ok) {
-    float const upNed[3] = {0.0f, 0.0f, -1.0f};
     float field[3];
-    float up[3];
     to_boat(kEarth, headingDeg, pitchDeg, rollDeg, field);
-    to_boat(upNed, headingDeg, pitchDeg, rollDeg, up);
     float h = -1.0f;
-    *ok = mag_heading_deg(field, up, &h);
+    *ok = mag_heading_deg(field, &h);
     return h;
 }
 
@@ -59,133 +56,202 @@ static void heading_tests(void) {
     bool all = true;
     float worst = 0.0f;
     for (int h = 0; h < 360; h += 15) {
-        for (int p = -20; p <= 20; p += 10) {
-            for (int r = -30; r <= 30; r += 15) {
-                float const got = heading_at((float)h, (float)p, (float)r, &ok);
-                all = all && ok;
-                float const e = angle_error(got, (float)h);
-                worst = e > worst ? e : worst;
-            }
-        }
+        float const got = heading_at((float)h, 0.0f, 0.0f, &ok);
+        all = all && ok;
+        float const e = angle_error(got, (float)h);
+        worst = e > worst ? e : worst;
     }
-    check("every heading, pitched +-20 and heeled +-30: valid", all);
-    check("...and within 0.01 deg", worst < 0.01f);
+    check("level, every heading: valid and within 0.01 deg", all && worst < 0.01f);
 
     float const east = heading_at(90.0f, 0.0f, 0.0f, &ok);
     check("level, bow east: 90", ok && angle_error(east, 90.0f) < 0.01f);
-    float const west = heading_at(270.0f, 5.0f, -10.0f, &ok);
-    check("bow west, pitched and heeled: 270", ok && angle_error(west, 270.0f) < 0.01f);
+    float const west = heading_at(270.0f, 0.0f, 0.0f, &ok);
+    check("level, bow west: 270", ok && angle_error(west, 270.0f) < 0.01f);
 
-    /* Without tilt compensation the 48 uT down would swing a heeled
-       heading by tens of degrees: make sure it is used. */
-    float field[3];
-    to_boat(kEarth, 0.0f, 0.0f, 20.0f, field);
-    float const level[3] = {0.0f, 0.0f, -1.0f};
-    float h = 0.0f;
-    (void)mag_heading_deg(field, level, &h);
-    check("heeled 20, but told level: off by over 10 deg (the up vector matters)", angle_error(h, 0.0f) > 10.0f);
+    /* The module alone (#177): no attitude, so heel swings it, as any
+       magnetic compass. At 71 deg down, 10 deg of heel bow north puts
+       8 uT of the vertical field on the right axis: about 26 deg. */
+    float const heeled = heading_at(0.0f, 0.0f, 10.0f, &ok);
+    printf("        (heeled 10 deg, bow north: %.1f deg off)\n", (double)angle_error(heeled, 0.0f));
+    check("heeled 10, bow north: off by 20-30 deg (level only, by design)",
+          ok && angle_error(heeled, 0.0f) > 20.0f && angle_error(heeled, 0.0f) < 30.0f);
 
     float const vertical[3] = {0.0f, 0.0f, 50.0f};
-    check("field straight down: no heading", !mag_heading_deg(vertical, level, &h));
-    float const bowUp[3] = {-1.0f, 0.0f, 0.0f};
-    check("bow straight up: no heading", !mag_heading_deg(kEarth, bowUp, &h));
+    float h = 0.0f;
+    check("field straight down: no heading", !mag_heading_deg(vertical, &h));
 }
 
-/* A module turned through every direction: the field on a sphere,
-   stretched per axis (soft iron) and moved (hard iron). */
-static void sweep(MagCal *cal, float const offset[3], float const gain[3], float radius, bool aroundZOnly) {
-    for (int a = 0; a < 360; a += 10) {
-        for (int e = -80; e <= 80; e += 10) {
-            float const el = aroundZOnly ? 0.0f : (float)e * RAD;
-            float const dir[3] = {cosf(el) * cosf((float)a * RAD), cosf(el) * sinf((float)a * RAD), sinf(el)};
-            float raw[3];
-            for (int i = 0; i < 3; i++) {
-                raw[i] = offset[i] + gain[i] * radius * dir[i];
+/* Soft iron along no particular axis (symmetric) and hard iron. */
+static float const kOffset[3] = {-12.0f, 31.0f, 40.0f}; /* about the bench's 103 uT total */
+static float const kSoft[3][3] = {{1.05f, 0.06f, -0.04f}, {0.06f, 0.95f, 0.03f}, {-0.04f, 0.03f, 1.0f}};
+
+static uint32_t noiseState = 1U;
+static float noise(float amplitude) {
+    noiseState = noiseState * 1664525U + 1013904223U;
+    return amplitude * ((float)(noiseState >> 8) / 8388608.0f - 1.0f);
+}
+
+/* One direction (unit), as the chip sees it, radius scaled by bend
+   (1: an Earth field; else a field that changes as the module moves). */
+static void raw_of(float const dir[3], float radius, float noiseUt, float out[3]) {
+    for (int r = 0; r < 3; r++) {
+        out[r] = kOffset[r] + radius * (kSoft[r][0] * dir[0] + kSoft[r][1] * dir[1] + kSoft[r][2] * dir[2]) +
+                 noise(noiseUt);
+    }
+}
+
+/* Turned through every direction, twice (the first pass mostly goes
+   into the first fit, before the sectors count). topDeg: the highest
+   elevation reached. bend: radius changes by this much with direction. */
+static void sweep(MagCal *cal, float radius, float noiseUt, int topDeg, float bend, bool flat) {
+    for (int pass = 0; pass < 2; pass++) {
+        for (int a = 0; a < 360; a += 10) {
+            for (int e = -80; e <= topDeg; e += 10) {
+                float const el = flat ? 0.0f : (float)e * RAD;
+                float const az = (float)a * RAD;
+                float const dir[3] = {cosf(el) * cosf(az), cosf(el) * sinf(az), sinf(el)};
+                float const rr = radius * (1.0f + bend * sinf(3.0f * az) * cosf(2.0f * el));
+                float raw[3];
+                raw_of(dir, rr, noiseUt, raw);
+                mag_cal_add(cal, raw);
             }
-            mag_cal_add(cal, raw);
         }
     }
-    /* The poles themselves, so every axis reaches its full range. */
-    if (!aroundZOnly) {
-        for (int s = -1; s <= 1; s += 2) {
-            float const raw[3] = {offset[0], offset[1], offset[2] + (float)s * gain[2] * radius};
-            mag_cal_add(cal, raw);
+}
+
+/* Every corrected sample of a clean sweep on the same sphere: worst
+   radius against the mean, as a share. */
+static float corrected_spread(float const off[3], float const soft[3][3], float *meanOut) {
+    float lo = 1e9f;
+    float hi = 0.0f;
+    float sum = 0.0f;
+    int n = 0;
+    for (int a = 0; a < 360; a += 15) {
+        for (int e = -90; e <= 90; e += 15) {
+            float const dir[3] = {cosf((float)e * RAD) * cosf((float)a * RAD), cosf((float)e * RAD) * sinf((float)a * RAD),
+                                  sinf((float)e * RAD)};
+            float raw[3];
+            raw_of(dir, 50.0f, 0.0f, raw);
+            float d[3];
+            for (int i = 0; i < 3; i++) {
+                d[i] = raw[i] - off[i];
+            }
+            float c2 = 0.0f;
+            for (int r = 0; r < 3; r++) {
+                float const c = soft[r][0] * d[0] + soft[r][1] * d[1] + soft[r][2] * d[2];
+                c2 += c * c;
+            }
+            float const len = sqrtf(c2);
+            lo = len < lo ? len : lo;
+            hi = len > hi ? len : hi;
+            sum += len;
+            n++;
         }
     }
+    *meanOut = sum / (float)n;
+    return (hi - lo) / *meanOut;
+}
+
+static float offset_error(float const off[3]) {
+    float worst = 0.0f;
+    for (int i = 0; i < 3; i++) {
+        float const e = fabsf(off[i] - kOffset[i]);
+        worst = e > worst ? e : worst;
+    }
+    return worst;
 }
 
 static void calibration_tests(void) {
-    float const offset[3] = {-12.0f, 31.0f, 40.0f}; /* about the bench's 103 uT total */
-    float const gain[3] = {1.05f, 0.95f, 1.0f};
-    MagCal cal;
+    static MagCal cal;
     float off[3] = {0};
-    float scale[3] = {0};
+    float soft[3][3] = {{0}};
+    MagCalStatus st;
 
     mag_cal_start(&cal);
-    check("nothing yet: coverage 0", mag_cal_coverage_pct(&cal) == 0U);
-    sweep(&cal, offset, gain, 50.0f, false);
-    MagCalResult r = mag_cal_finish(&cal, off, scale);
-    check("turned through every direction: OK", r == MAG_CAL_OK);
-    bool offsetsRight = true;
-    for (int i = 0; i < 3; i++) {
-        offsetsRight = offsetsRight && fabsf(off[i] - offset[i]) < 0.01f;
-    }
-    check("...offset found", offsetsRight);
-    /* Corrected: every axis the same radius. */
-    float const r0 = gain[0] * scale[0];
-    check("...scales even the axes out", fabsf(gain[1] * scale[1] - r0) < 0.001f && fabsf(gain[2] * scale[2] - r0) < 0.001f);
-    printf("        (coverage %u %%)\n", (unsigned)mag_cal_coverage_pct(&cal));
-    /* Not 100: equal elevation steps crowd the poles. */
-    check("...coverage over 80 %", mag_cal_coverage_pct(&cal) >= 80U);
+    mag_cal_status(&cal, &st);
+    check("nothing yet: no fit, coverage 0", !st.fitted && st.coverage_pct == 0U && st.cells == 0U);
+    sweep(&cal, 50.0f, 0.0f, 80, 0.0f, false);
+    mag_cal_status(&cal, &st);
+    printf("        (coverage %u %%, cells 0x%06lX, radius %.2f uT, residual %.4f %%)\n", (unsigned)st.coverage_pct,
+           (unsigned long)st.cells, (double)st.radius_ut, (double)st.residual_pct);
+    check("turned every way: all 24 sectors", st.coverage_pct == 100U && st.cells == 0xFFFFFFUL);
+    check("...residual about 0", st.fitted && st.residual_pct < 0.05f);
+    MagCalResult r = mag_cal_finish(&cal, off, soft);
+    check("...OK", r == MAG_CAL_OK);
+    check("...offset within 0.01 uT", offset_error(off) < 0.01f);
+    float mean = 0.0f;
+    float const spread = corrected_spread(off, soft, &mean);
+    printf("        (corrected: radius %.2f uT, spread %.5f %%)\n", (double)mean, (double)(spread * 100.0f));
+    check("...soft iron, off-axis too: every direction the same radius (0.01 %)", spread < 0.0001f);
+    check("...soft matrix symmetric", fabsf(soft[0][1] - soft[1][0]) < 1e-5f && fabsf(soft[0][2] - soft[2][0]) < 1e-5f &&
+                                          fabsf(soft[1][2] - soft[2][1]) < 1e-5f);
+    check("...off-diagonal found (not axis-aligned)", fabsf(soft[0][1]) > 0.01f);
+
+    /* The IST8310's noise, about 0.3 uT. */
+    mag_cal_start(&cal);
+    sweep(&cal, 50.0f, 0.3f, 80, 0.0f, false);
+    mag_cal_status(&cal, &st);
+    r = mag_cal_finish(&cal, off, soft);
+    printf("        (noise 0.3 uT: offset off by %.3f uT, residual %.2f %%)\n", (double)offset_error(off),
+           (double)st.residual_pct);
+    check("noise 0.3 uT: OK, offset within 0.1 uT, residual under 1 %",
+          r == MAG_CAL_OK && offset_error(off) < 0.1f && st.residual_pct < 1.0f);
 
     /* The bench, 2026-12-16: a few moments near the desk, where the field
-       is 100 uT, moved a min/max offset by 13 uT. The fit barely notices. */
+       is 100 uT, moved a min/max offset by 13 uT. The fit's gate leaves
+       them out. */
     mag_cal_start(&cal);
-    sweep(&cal, offset, gain, 50.0f, false);
+    sweep(&cal, 50.0f, 0.0f, 80, 0.0f, false);
     for (int i = 0; i < 10; i++) {
-        float const nearDesk[3] = {offset[0] + 75.0f, offset[1] + 10.0f, offset[2] + 60.0f};
+        float const nearDesk[3] = {kOffset[0] + 75.0f, kOffset[1] + 10.0f, kOffset[2] + 60.0f};
         mag_cal_add(&cal, nearDesk);
     }
-    r = mag_cal_finish(&cal, off, scale);
-    float worst = 0.0f;
-    for (int i = 0; i < 3; i++) {
-        float const e = fabsf(off[i] - offset[i]);
-        worst = e > worst ? e : worst;
-    }
-    printf("        (10 desk samples in %u: offset off by %.2f uT)\n", (unsigned)cal.samples, (double)worst);
-    check("10 samples near the desk: offset still within 0.1 uT", r == MAG_CAL_OK && worst < 0.1f);
+    r = mag_cal_finish(&cal, off, soft);
+    check("10 samples near the desk: OK, offset within 0.01 uT", r == MAG_CAL_OK && offset_error(off) < 0.01f);
     check("...the gate left all 10 out", cal.rejected == 10U);
 
-    /* Never quite upside down: the top cap missing. Min/max would put the
-       Z offset too low; the fit doesn't need the extremes. */
+    /* Never quite upside down: the top cap missing. The fit doesn't need
+       the extremes. */
     mag_cal_start(&cal);
-    for (int a = 0; a < 360; a += 10) {
-        for (int e = -90; e <= 50; e += 10) {
-            float const el = (float)e * RAD;
-            float const dir[3] = {cosf(el) * cosf((float)a * RAD), cosf(el) * sinf((float)a * RAD), sinf(el)};
-            float raw[3];
-            for (int i = 0; i < 3; i++) {
-                raw[i] = offset[i] + gain[i] * 50.0f * dir[i];
-            }
-            mag_cal_add(&cal, raw);
-        }
-    }
-    r = mag_cal_finish(&cal, off, scale);
-    check("top 40 deg never reached: offset still exact", r == MAG_CAL_OK && fabsf(off[2] - offset[2]) < 0.01f);
+    sweep(&cal, 50.0f, 0.0f, 40, 0.0f, false);
+    mag_cal_status(&cal, &st);
+    r = mag_cal_finish(&cal, off, soft);
+    printf("        (top 50 deg missing: coverage %u %%)\n", (unsigned)st.coverage_pct);
+    check("top 50 deg never reached: OK, offset still exact", r == MAG_CAL_OK && offset_error(off) < 0.01f);
+    check("...and its sectors are missing from coverage", st.coverage_pct < 100U);
 
     mag_cal_start(&cal);
-    sweep(&cal, offset, gain, 50.0f, true);
-    check("turned flat, around Z only: NOT_TURNED", mag_cal_finish(&cal, off, scale) == MAG_CAL_NOT_TURNED);
+    sweep(&cal, 50.0f, 0.0f, 80, 0.0f, true);
+    check("turned flat, around Z only: NOT_TURNED", mag_cal_finish(&cal, off, soft) == MAG_CAL_NOT_TURNED);
+
+    /* A field that bends as the module moves (steel nearby): no
+       ellipsoid fits it well. */
+    mag_cal_start(&cal);
+    sweep(&cal, 50.0f, 0.0f, 80, 0.15f, false);
+    mag_cal_status(&cal, &st);
+    printf("        (bent field: residual %.1f %%)\n", (double)st.residual_pct);
+    check("a field that bends 15 %: POOR_FIT", mag_cal_finish(&cal, off, soft) == MAG_CAL_POOR_FIT);
+
+    /* The bench: lying still, its noise alone fitted as a 1 uT sphere
+       and "covered" 54 %. */
+    mag_cal_start(&cal);
+    for (int i = 0; i < 600; i++) {
+        float const still[3] = {kOffset[0] + noise(0.5f), kOffset[1] + noise(0.5f), kOffset[2] + noise(0.5f)};
+        mag_cal_add(&cal, still);
+    }
+    mag_cal_status(&cal, &st);
+    check("lying still with noise: coverage 0, nothing rejected", st.coverage_pct == 0U && cal.rejected == 0U);
+    check("...NOT_TURNED", mag_cal_finish(&cal, off, soft) == MAG_CAL_NOT_TURNED);
 
     mag_cal_start(&cal);
     for (int i = 0; i < 100; i++) {
-        mag_cal_add(&cal, offset);
+        mag_cal_add(&cal, kOffset);
     }
-    check("100 samples: TOO_FEW", mag_cal_finish(&cal, off, scale) == MAG_CAL_TOO_FEW);
+    check("100 samples: TOO_FEW", mag_cal_finish(&cal, off, soft) == MAG_CAL_TOO_FEW);
 
     mag_cal_start(&cal);
-    sweep(&cal, offset, gain, 300.0f, false);
-    check("a magnet's 300 uT: FIELD_RANGE", mag_cal_finish(&cal, off, scale) == MAG_CAL_FIELD_RANGE);
+    sweep(&cal, 300.0f, 0.0f, 80, 0.0f, false);
+    check("a magnet's 300 uT: FIELD_RANGE", mag_cal_finish(&cal, off, soft) == MAG_CAL_FIELD_RANGE);
 
     mag_cal_start(&cal);
     float const bad[3] = {NAN, 0.0f, 0.0f};

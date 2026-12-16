@@ -50,8 +50,6 @@ env.Append(CPPPATH=[sensors_dir])
 # "supervisor.h" directly too), but only *after* every pre: extra_script
 # (this one included) has already run, too late for this compile.
 env.Append(CPPPATH=[project_dir + "/lib/supervisor"])
-# mag.c reads the attitude estimate for its heading (#177), the same way.
-env.Append(CPPPATH=[project_dir + "/lib/control"])
 
 env.BuildSources(
     "$BUILD_DIR/Sensors",

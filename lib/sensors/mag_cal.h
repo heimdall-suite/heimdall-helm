@@ -8,16 +8,15 @@
    or params, so tests/test_mag_cal.c runs it on a PC.
 
    Calibration: the field the chip measures, turned through every
-   direction, draws a sphere of the Earth's field around an offset (hard
-   iron: magnetised parts near the chip), stretched a little per axis
-   (soft iron). A least-squares fit of that ellipsoid, its axes along
-   the chip's, over every sample, gives the offset (its centre) and the
-   scales (its axes against their mean). Not from each axis's extremes:
-   one moment near a magnet or a steel desk moved those by 13 uT on the
-   bench (#177); in a fit it is one sample of thousands. Done in the chip's
-   axes, so a calibration of the module on the bench holds once it is
-   mounted; the boat's own iron is a later step if it turns out to
-   matter. */
+   direction, draws a sphere of the Earth's field, moved by an offset
+   (hard iron: magnetised parts near the chip) and stretched along any
+   three directions (soft iron: iron near the chip bending the field).
+   A least-squares fit of that ellipsoid over every sample gives both:
+   its centre is the offset, and the symmetric matrix that turns it back
+   into a sphere is the soft-iron correction. Not from each axis's
+   extremes: one moment near a magnet or a steel desk moves those by
+   13 uT (#177); in a fit it is one sample of thousands. Done in the
+   chip's axes; mounted, the boat's own iron is in it too. */
 
 /* At 50 Hz: 5 s of turning, at least. */
 #define MAG_CAL_MIN_SAMPLES 250U
@@ -27,15 +26,34 @@
 #define MAG_CAL_MIN_RADIUS_UT 15.0f
 #define MAG_CAL_MAX_RADIUS_UT 100.0f
 
-/* mag_cal_coverage_pct() at least this: the module was turned through
-   every direction, not only around one axis. */
-#define MAG_CAL_MIN_COVERAGE_PCT 50U
+/* Coverage: the corrected sphere in MAG_CAL_CELLS sectors (a cube's six
+   faces, each in four), a sector counting once MAG_CAL_CELL_MIN samples
+   are in it. At least MAG_CAL_MIN_COVERAGE_PCT of them: the module was
+   turned through nearly every direction, each face up and down. */
+#define MAG_CAL_CELLS 24U
+#define MAG_CAL_CELL_MIN 3U
+#define MAG_CAL_MIN_COVERAGE_PCT 75U
 
-/* Once MAG_CAL_MIN_SAMPLES are in, the fit is redone every this many,
-   and a sample further than MAG_CAL_GATE of the radius from it is left
-   out: a moment near a magnet or the desk. */
+/* How round the corrected samples are: the RMS of their radius against
+   its mean, at most this. Noise is well under 1 %; a few % is a field
+   that bends as the module moves (a desk, a cable, a magnet nearby). */
+#define MAG_CAL_MAX_RESIDUAL_PCT 5.0f
+
+/* The soft-iron matrix stays within this of identity, per element: as
+   the params can hold it (mag.scale.*, mag.soft.*). */
+#define MAG_CAL_MIN_SCALE 0.5f
+#define MAG_CAL_MAX_SCALE 2.0f
+#define MAG_CAL_MAX_CROSS 0.5f
+
+/* Once MAG_CAL_MIN_SAMPLES are in, the fit is redone every this many.
+   With half the sectors covered, a sample further than MAG_CAL_GATE of
+   the radius from it is left out: a moment near a magnet or the desk.
+   Not before: a fit of one side only can be far off. */
 #define MAG_CAL_REFIT_EVERY 50U
 #define MAG_CAL_GATE 0.25
+#define MAG_CAL_GATE_COVERAGE_PCT 50U
+
+#define MAG_CAL_TERMS 9
 
 typedef struct {
     float min[3]; /* each axis's range, for `mag calibrate status` */
@@ -43,20 +61,24 @@ typedef struct {
     uint32_t samples;
     /* The fit's running sums (mag_cal.c), relative to the first sample. */
     double origin[3];
-    double sumPP[21];
-    double sumPT[6];
-    /* The latest fit, for the gate. */
+    double sumPP[MAG_CAL_TERMS * (MAG_CAL_TERMS + 1) / 2];
+    double sumPT[MAG_CAL_TERMS];
+    double sumTT;
+    /* The latest fit, for the gate and the sectors: centre (relative to
+       origin) and the matrix taking a sample to the unit sphere. */
     bool haveFit;
     double fitCentre[3];
-    double fitAxis[3];
+    double fitUnit[3][3];
     uint32_t rejected; /* samples the gate left out */
+    uint8_t cellCount[MAG_CAL_CELLS];
 } MagCal;
 
 typedef enum {
     MAG_CAL_OK,
     MAG_CAL_TOO_FEW,     /* fewer than MAG_CAL_MIN_SAMPLES */
-    MAG_CAL_NOT_TURNED,  /* coverage under MAG_CAL_MIN_COVERAGE_PCT, or no ellipsoid fits */
-    MAG_CAL_FIELD_RANGE, /* the radius isn't an Earth field */
+    MAG_CAL_NOT_TURNED,  /* coverage under MAG_CAL_MIN_COVERAGE_PCT, no ellipsoid fits, or one under MAG_CAL_MIN_RADIUS_UT */
+    MAG_CAL_FIELD_RANGE, /* the radius is over MAG_CAL_MAX_RADIUS_UT: a magnet, not the Earth */
+    MAG_CAL_POOR_FIT,    /* residual over MAG_CAL_MAX_RESIDUAL_PCT, or soft iron beyond the limits */
     MAG_CAL_BUSY,        /* mag.c: a param save or revert was running; nothing set */
 } MagCalResult;
 
@@ -65,23 +87,26 @@ typedef enum {
 void mag_cal_start(MagCal *cal);
 void mag_cal_add(MagCal *cal, float const field_ut[3]);
 
-/* How evenly the samples so far go round the fitted ellipsoid, 0-100:
-   along its least covered axis, their RMS spread from its centre against
-   what a sphere covered evenly gives. 0 while no ellipsoid fits. A few
-   samples near a magnet barely move it. */
-uint8_t mag_cal_coverage_pct(MagCal const *cal);
+/* How it's going, for `mag calibrate status` and the radio's wizard
+   (#180). Without a fit yet, only coverage and cells. */
+typedef struct {
+    bool fitted;
+    float radius_ut;    /* the corrected sphere's radius */
+    float residual_pct; /* MAG_CAL_MAX_RESIDUAL_PCT */
+    uint8_t coverage_pct;
+    uint32_t cells; /* bit n: sector n has MAG_CAL_CELL_MIN samples (mag_cal.c's cell_of) */
+} MagCalStatus;
+void mag_cal_status(MagCal const *cal, MagCalStatus *out);
 
-/* offset (uT) and scale for corrected = (raw - offset) * scale. Written
-   only on OK. */
-MagCalResult mag_cal_finish(MagCal const *cal, float offset_ut[3], float scale[3]);
+/* corrected = soft * (raw - offset): offset in uT, soft symmetric and
+   near identity. Written only on OK. */
+MagCalResult mag_cal_finish(MagCal const *cal, float offset_ut[3], float soft[3][3]);
 
 /* Heading from a corrected field in the boat's axes (forward, right,
-   down, as ImuSample) and the attitude estimate's "up" (unit vector,
-   boat axes; level is 0, 0, -1): the field and the bow projected onto
-   the horizontal, and the angle between them, 0-360, clockwise from
-   magnetic north seen from above. False when the field's horizontal
-   part is too weak to give one (under 2 uT), or the bow points nearly
-   straight up or down. */
-bool mag_heading_deg(float const field_boat[3], float const up[3], float *heading_deg);
+   down), the compass level: 0-360, clockwise from magnetic north seen
+   from above. The module alone, no attitude (#177): right while level,
+   heel and pitch swing it as any magnetic compass. False when the
+   field's horizontal part is too weak to give one (under 2 uT). */
+bool mag_heading_deg(float const field_boat[3], float *heading_deg);
 
 #endif /* HELM_MAG_CAL_H */
