@@ -404,6 +404,14 @@ static void diag_imu(void) {
     snprintf(line, sizeof(line), "imu: rate_mhz=%ld per_read=%ld\r\n", (long)(rate * 1000.0f),
              (long)(sample.dt_s * rate + 0.5f));
     shell_print(line);
+
+    /* Restarts after the chip was found no longer configured (#175), and
+       the two config registers it read the last time. */
+    uint8_t seen[2];
+    uint32_t const lost = imu_config_lost(seen);
+    snprintf(line, sizeof(line), "imu: config_lost=%lu last=[0x%02X 0x%02X]\r\n", (unsigned long)lost,
+             (unsigned)seen[0], (unsigned)seen[1]);
+    shell_print(line);
 }
 #endif
 
