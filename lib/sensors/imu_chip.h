@@ -40,4 +40,9 @@ int16_t const (*imu_chip_raw(uint16_t *count, bool *overflowed))[6];
 /* What one LSB of imu_chip_raw()'s values is. */
 void imu_chip_scale(float *accel_g_per_lsb, float *gyro_dps_per_lsb);
 
+/* How often since boot a read found the chip no longer configured and
+   started it again (#98, #175), and the two config registers it read the
+   last time (chip-specific). 0 on a chip that doesn't check. */
+uint32_t imu_chip_config_lost(uint8_t seen[2]);
+
 #endif /* HELM_IMU_CHIP_H */

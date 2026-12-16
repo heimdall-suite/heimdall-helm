@@ -31,3 +31,9 @@ void imu_chip_scale(float *accel_g_per_lsb, float *gyro_dps_per_lsb) {
     *accel_g_per_lsb = 0.0f;
     *gyro_dps_per_lsb = 0.0f;
 }
+
+uint32_t imu_chip_config_lost(uint8_t seen[2]) {
+    seen[0] = 0U;
+    seen[1] = 0U;
+    return 0U;
+}

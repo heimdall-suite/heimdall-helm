@@ -98,6 +98,19 @@ static int16_t combine_big_endian(uint8_t high, uint8_t low) {
 
 static uint8_t readsSinceCheck;
 
+/* Each time the check found the chip no longer configured, and what it
+   read the last time: PWR_MGMT0, GYRO_CONFIG0. */
+static struct {
+    uint32_t count;
+    uint8_t seen[2];
+} configLost;
+
+uint32_t imu_chip_config_lost(uint8_t seen[2]) {
+    seen[0] = configLost.seen[0];
+    seen[1] = configLost.seen[1];
+    return configLost.count;
+}
+
 bool imu_chip_init(void) {
     board_imu_spi_init();
 
@@ -205,8 +218,19 @@ bool imu_chip_read(float accel_g[3], float gyro_dps[3], float *temp_c, uint16_t 
     if (++readsSinceCheck >= CONFIG_CHECK_EVERY_READS) {
         readsSinceCheck = 0U;
         /* PWR_MGMT0, GYRO_CONFIG0 */
-        if (!board_imu_spi_read_regs(REG_PWR_MGMT0, regs, sizeof(regs)) || regs[0] != PWR_MGMT0_LN_BOTH ||
-            regs[1] != CONFIG_MAX_RANGE_4KHZ) {
+        if (!board_imu_spi_read_regs(REG_PWR_MGMT0, regs, sizeof(regs))) {
+            return false;
+        }
+        if (regs[0] != PWR_MGMT0_LN_BOTH || regs[1] != CONFIG_MAX_RANGE_4KHZ) {
+            /* Start the chip again now. Its FIFO can still be streaming,
+               so the reads between checks would pass, and imu.c, which
+               restarts only after reads fail in a row, never would: a
+               read failed every 50, for good, each one restarting the
+               attitude estimate (#175). */
+            configLost.count++;
+            configLost.seen[0] = regs[0];
+            configLost.seen[1] = regs[1];
+            (void)imu_chip_init();
             return false;
         }
     }
