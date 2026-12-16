@@ -27,8 +27,9 @@
 #define HELM_FEATURE_TELEMETRY 1
 #define HELM_FEATURE_TELEMETRY_SPORT 1 /* wanted on every board */
 #define HELM_FEATURE_TELEMETRY_CRSF 1  /* wanted on every board */
-/* Not yet: RAM, and the IMU axes here are a guess until #85. */
-#define HELM_FEATURE_ATTITUDE 0
+/* The estimator (#49), lib/control/attitude_task.c, fed the mean of
+   each 20 ms of the MPU6500's FIFO (#169). */
+#define HELM_FEATURE_ATTITUDE 1
 #define HELM_FEATURE_PARAMS_PERSIST 1  /* lib/params/stm32f1.c, a 1 KB flash page (#32) */
 #define HELM_FEATURE_RADIO_CFG 0       /* no receiver link yet (#29), and RAM */
 

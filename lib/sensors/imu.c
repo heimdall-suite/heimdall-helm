@@ -28,9 +28,9 @@
 
 #define IMU_RAD_PER_DEG 0.017453293f
 
-/* 50 Hz. The ICM42688P runs at 4 kHz, the MPU6500 at 1 kHz; with a FIFO
-   (icm42688p.c) each sample is the mean of all of them since the last
-   (#49). Not tuned to a control law yet (#50). */
+/* 50 Hz. The ICM42688P runs at 4 kHz, the MPU6500 at 500 Hz; each read's
+   sample is the mean of all of them since the last, from the chip's FIFO
+   (#49, #169). Not tuned to a control law yet (#50). */
 #define IMU_TASK_PERIOD_MS 20
 
 /* A live chip's noise changes the last bits of every sample. This many
@@ -606,6 +606,10 @@ void imu_raw_scale(float *accel_g_per_lsb, float *gyro_dps_per_lsb) {
 
 float imu_rate_hz(void) {
     return imu_chip_rate_hz();
+}
+
+uint32_t imu_fifo_resets(void) {
+    return imu_chip_fifo_resets();
 }
 
 void imu_get_rotation(float rotation[3][3], bool *calibrated) {

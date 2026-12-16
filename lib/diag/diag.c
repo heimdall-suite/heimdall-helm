@@ -401,8 +401,8 @@ static void diag_imu(void) {
        many samples the latest one is the mean of: 0 until 10 s are in,
        and on a chip read one sample at a time. */
     float const rate = imu_measured_rate_hz();
-    snprintf(line, sizeof(line), "imu: rate_mhz=%ld per_read=%ld\r\n", (long)(rate * 1000.0f),
-             (long)(sample.dt_s * rate + 0.5f));
+    snprintf(line, sizeof(line), "imu: rate_mhz=%ld per_read=%ld fifo_resets=%lu\r\n", (long)(rate * 1000.0f),
+             (long)(sample.dt_s * rate + 0.5f), (unsigned long)imu_fifo_resets());
     shell_print(line);
 }
 #endif

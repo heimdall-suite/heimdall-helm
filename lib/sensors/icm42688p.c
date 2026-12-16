@@ -182,6 +182,12 @@ void imu_chip_scale(float *accel_g_per_lsb, float *gyro_dps_per_lsb) {
     *gyro_dps_per_lsb = GYRO_DPS_PER_LSB;
 }
 
+/* Never: this chip keeps the newest when full, and every packet carries
+   a header that a read out of step fails. */
+uint32_t imu_chip_fifo_resets(void) {
+    return 0U;
+}
+
 /* Static, as the buffers below: the IMU task's stack is small, and only
    that task reads the chip. */
 static uint8_t chunk[CHUNK_PACKETS * PACKET_LEN];
