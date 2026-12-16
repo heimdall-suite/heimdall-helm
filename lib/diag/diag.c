@@ -598,6 +598,15 @@ __attribute__((noinline)) static void diag_mag(void) {
              c.bound ? "yes" : "no", c.addr, (unsigned long)c.reads_ok, (unsigned long)c.misses,
              (unsigned long)c.found);
     shell_print(line);
+
+    /* The heading (#177): magnetic, tilt-compensated, "-" without one. */
+    if (sample.heading_valid) {
+        format_fixed(t, sizeof(t), sample.heading_deg, false);
+    } else {
+        snprintf(t, sizeof(t), "-");
+    }
+    snprintf(line, sizeof(line), "mag: calibrated=%s heading_deg=%s\r\n", sample.calibrated ? "yes" : "no", t);
+    shell_print(line);
 }
 #endif
 

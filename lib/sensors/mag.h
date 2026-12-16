@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "sensors.h"
+#include "mag_cal.h"
 
 /* Magnetometer driver (#48, #57): an external compass on an I2C port,
    usually inside a GPS module. A plug-in part: it may be missing at boot
@@ -22,6 +23,14 @@ typedef struct {
     /* OK: a fresh measurement. STALE: the last one, after a missed read.
        FAILED: no chip, or it stopped answering. */
     SensorStatus status;
+    /* mag.calibrated (#177). */
+    bool calibrated;
+    /* Magnetic heading, 0-360 clockwise from magnetic north (#177),
+       tilt-compensated with the attitude estimate. Only while
+       heading_valid: the field is OK or STALE, calibrated, the estimate
+       has values, and the field's horizontal part gives one. */
+    bool heading_valid;
+    float heading_deg;
 } MagSample;
 
 void mag_start(void);
@@ -43,5 +52,25 @@ void mag_get_counters(MagCounters *out);
    with the mag task safely. Returns how many were written to `addrs`;
    false in `*portOk` if mag.port has no external I2C on this board. */
 uint8_t mag_scan_bus(uint8_t addrs[], uint8_t reg0[], uint8_t max, bool *portOk);
+
+/* Calibration (#177, mag_cal.h): start collecting, turn the module
+   through every direction, finish. Collecting stops by itself after
+   MAG_CALIBRATE_MAX_MS. On OK, finish sets mag.off.* , mag.scale.* and
+   mag.calibrated (unsaved: param save keeps them) and they're in use at
+   once; otherwise nothing changes. Either way collecting stops. */
+#define MAG_CALIBRATE_MAX_MS 120000U
+
+void mag_calibrate_start(void);
+void mag_calibrate_cancel(void);
+MagCalResult mag_calibrate_finish(float offset_ut[3], float scale[3]);
+
+typedef struct {
+    bool running;  /* started and not finished; false after the time limit too */
+    bool started;  /* started and not finished */
+    uint32_t samples;
+    uint8_t coverage_pct; /* mag_cal_coverage_pct() */
+    float span_ut[3];     /* each chip axis's range so far */
+} MagCalProgress;
+void mag_calibrate_progress(MagCalProgress *out);
 
 #endif /* HELM_MAG_H */

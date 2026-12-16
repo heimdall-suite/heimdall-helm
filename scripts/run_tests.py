@@ -33,6 +33,7 @@ TESTS = {
     "test_ubx": {"sources": ["lib/sensors/ubx.c"], "include": ["lib/sensors"]},
     "test_ist8310": {"sources": [], "include": ["lib/sensors"]},
     "test_accel_offset": {"sources": ["lib/sensors/accel_offset.c"], "include": ["lib/sensors"]},
+    "test_mag_cal": {"sources": ["lib/sensors/mag_cal.c"], "include": ["lib/sensors"]},
     "test_cfg_stream": {"sources": ["lib/cli/cfg_stream.c"], "include": ["lib/cli"]},
     "test_flashlog": {"sources": [], "include": ["lib/blackbox"]},
     "test_hbb": {"sources": ["lib/blackbox/hbb.c"], "include": ["lib/blackbox"]},

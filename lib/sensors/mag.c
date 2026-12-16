@@ -5,6 +5,7 @@
 /* Empty on a board without an external I2C bus (board_ext_i2c_*()). */
 #if HELM_HAS_EXT_I2C
 
+#include <math.h>
 #include <string.h>
 #include "FreeRTOS.h"
 #include "queue.h"
@@ -17,10 +18,12 @@
 #if HELM_FEATURE_PARAMS_PERSIST
 #include "params.h"
 #endif
+#if HELM_FEATURE_ATTITUDE
+#include "attitude_task.h"
+#endif
 
 /* 50 Hz: each pass reads the measurement the last one started, then
-   starts the next. Nothing uses the compass yet; heading wouldn't need
-   more. */
+   starts the next. Plenty for a heading. */
 #define MAG_TASK_PERIOD_MS 20
 
 /* Misses in a row before the chip counts as lost: 100 ms. One or two
@@ -39,6 +42,109 @@ static uint8_t busPort = 0xFFU; /* PARAM_PORT_UNSET */
 static bool busReady;
 
 static MagCounters counters;
+
+/* ---- Calibration and axes (#177) ---- */
+
+/* The IST8310's axes against the module's arrow (forward, right, down).
+   Holybro's M9N: to be confirmed on the bench (#177). */
+static float const kChipToModule[3][3] = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+
+/* Settings are re-read this often, so a change applies within a second. */
+#define MAG_CONFIG_RELOAD_MS 1000U
+
+/* Only the mag task reads or writes this. */
+static struct {
+    float offset[3]; /* uT, chip axes */
+    float scale[3];
+    float rotation[3][3]; /* chip -> boat */
+    bool calibrated;
+} axes;
+
+/* Set by mag_calibrate_finish() (CLI task): reload before the next sample. */
+static volatile bool reloadNow;
+
+static void load_calibration(void) {
+    uint32_t mount = 0U;
+    uint32_t calibrated = 0U;
+    for (int i = 0; i < 3; i++) {
+        uint32_t off = 0U;
+        uint32_t scale = 1000U;
+#if HELM_FEATURE_PARAMS_PERSIST
+        param_get_u32((ParamId)(PARAM_MAG_OFF_X + i), &off);
+        param_get_u32((ParamId)(PARAM_MAG_SCALE_X + i), &scale);
+#endif
+        axes.offset[i] = (float)(int32_t)off * 0.001f;
+        axes.scale[i] = (float)scale * 0.001f;
+    }
+#if HELM_FEATURE_PARAMS_PERSIST
+    param_get_u32(PARAM_MAG_MOUNT, &mount);
+    param_get_u32(PARAM_MAG_CALIBRATED, &calibrated);
+#endif
+    axes.calibrated = calibrated != 0U;
+
+    /* A quarter turn about down: the module's arrow to the bow. */
+    static float const kCos[4] = {1.0f, 0.0f, -1.0f, 0.0f};
+    static float const kSin[4] = {0.0f, 1.0f, 0.0f, -1.0f};
+    float const c = kCos[mount & 3U];
+    float const s = kSin[mount & 3U];
+    float const yaw[3][3] = {{c, -s, 0.0f}, {s, c, 0.0f}, {0.0f, 0.0f, 1.0f}};
+    for (int r = 0; r < 3; r++) {
+        for (int k = 0; k < 3; k++) {
+            float sum = 0.0f;
+            for (int j = 0; j < 3; j++) {
+                sum += yaw[r][j] * kChipToModule[j][k];
+            }
+            axes.rotation[r][k] = sum;
+        }
+    }
+}
+
+/* The heading for one raw sample (chip axes, uT). */
+static bool heading_of(float const raw[3], float *heading) {
+    if (!axes.calibrated) {
+        return false;
+    }
+#if HELM_FEATURE_ATTITUDE
+    static AttitudeEstimate est; /* off the stack */
+    attitude_get_latest(&est);
+    if (est.status != ATTITUDE_STATUS_OK && est.status != ATTITUDE_STATUS_UNCALIBRATED) {
+        return false;
+    }
+    float corrected[3];
+    float boat[3];
+    for (int i = 0; i < 3; i++) {
+        corrected[i] = (raw[i] - axes.offset[i]) * axes.scale[i];
+    }
+    for (int r = 0; r < 3; r++) {
+        boat[r] = axes.rotation[r][0] * corrected[0] + axes.rotation[r][1] * corrected[1] +
+                  axes.rotation[r][2] * corrected[2];
+    }
+    return mag_heading_deg(boat, est.up, heading);
+#else
+    (void)raw;
+    (void)heading;
+    return false;
+#endif
+}
+
+/* Collecting (mag_calibrate_*()): the mag task adds, the CLI task starts
+   and finishes. Under a critical section, both sides. */
+static MagCal cal;
+static bool calStarted;
+static bool calRunning;
+static TickType_t calSince;
+
+static void calibration_add(float const raw[3]) {
+    taskENTER_CRITICAL();
+    if (calRunning) {
+        if ((TickType_t)(xTaskGetTickCount() - calSince) >= pdMS_TO_TICKS(MAG_CALIBRATE_MAX_MS)) {
+            calRunning = false;
+        } else {
+            mag_cal_add(&cal, raw);
+        }
+    }
+    taskEXIT_CRITICAL();
+}
 
 /* Under busMutex. The bus is set up once, on the first port that works. */
 static bool bus_init(uint8_t port) {
@@ -94,6 +200,9 @@ static void mag_task(void *arg) {
     }
 #endif
 
+    load_calibration();
+    TickType_t lastConfig = xTaskGetTickCount();
+
     MagSample sample = fallback;
     uint8_t addr = 0;
     uint8_t misses = 0;
@@ -101,6 +210,12 @@ static void mag_task(void *arg) {
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(MAG_TASK_PERIOD_MS));
+
+        if (reloadNow || (TickType_t)(xTaskGetTickCount() - lastConfig) >= pdMS_TO_TICKS(MAG_CONFIG_RELOAD_MS)) {
+            reloadNow = false;
+            load_calibration();
+            lastConfig = xTaskGetTickCount();
+        }
 
         if (counters.bound && addr == 0 &&
             xTaskGetTickCount() - lastSearch >= pdMS_TO_TICKS(MAG_SEARCH_PERIOD_MS)) {
@@ -122,6 +237,7 @@ static void mag_task(void *arg) {
             if (result == IST8310_READ_OK) {
                 memcpy(sample.field_ut, field, sizeof(field));
                 sample.status = SENSOR_STATUS_OK;
+                calibration_add(field);
                 counters.reads_ok++;
                 misses = 0;
             } else {
@@ -140,6 +256,13 @@ static void mag_task(void *arg) {
             }
         }
         counters.addr = addr;
+
+        /* Every pass, also on a STALE field: the attitude moves on. */
+        sample.calibrated = axes.calibrated;
+        sample.heading_valid = sample.status != SENSOR_STATUS_FAILED && heading_of(sample.field_ut, &sample.heading_deg);
+        if (!sample.heading_valid) {
+            sample.heading_deg = 0.0f;
+        }
 
         xQueueOverwrite(mag_queue, &sample);
         supervisor_kick(handle);
@@ -163,6 +286,64 @@ void mag_get_latest(MagSample *out) {
 
 void mag_get_counters(MagCounters *out) {
     *out = counters;
+}
+
+void mag_calibrate_start(void) {
+    taskENTER_CRITICAL();
+    mag_cal_start(&cal);
+    calSince = xTaskGetTickCount();
+    calStarted = true;
+    calRunning = true;
+    taskEXIT_CRITICAL();
+}
+
+void mag_calibrate_cancel(void) {
+    taskENTER_CRITICAL();
+    calStarted = false;
+    calRunning = false;
+    taskEXIT_CRITICAL();
+}
+
+void mag_calibrate_progress(MagCalProgress *out) {
+    static MagCal copy; /* off the caller's stack */
+    taskENTER_CRITICAL();
+    copy = cal;
+    out->started = calStarted;
+    out->running = calRunning;
+    taskEXIT_CRITICAL();
+    out->samples = copy.samples;
+    out->coverage_pct = mag_cal_coverage_pct(&copy);
+    for (int i = 0; i < 3; i++) {
+        out->span_ut[i] = copy.samples > 0U ? copy.max[i] - copy.min[i] : 0.0f;
+    }
+}
+
+MagCalResult mag_calibrate_finish(float offset_ut[3], float scale[3]) {
+    static MagCal copy;
+    taskENTER_CRITICAL();
+    copy = cal;
+    calStarted = false;
+    calRunning = false;
+    taskEXIT_CRITICAL();
+
+    MagCalResult const r = mag_cal_finish(&copy, offset_ut, scale);
+    if (r != MAG_CAL_OK) {
+        return r;
+    }
+#if HELM_FEATURE_PARAMS_PERSIST
+    /* mag.off.x .. mag.calibrated, in one go. */
+    uint32_t values[7];
+    for (int i = 0; i < 3; i++) {
+        values[i] = (uint32_t)(int32_t)lroundf(offset_ut[i] * 1000.0f);
+        values[3 + i] = (uint32_t)lroundf(scale[i] * 1000.0f);
+    }
+    values[6] = 1U;
+    if (!param_set_range(PARAM_MAG_OFF_X, values, 7U)) {
+        return MAG_CAL_BUSY;
+    }
+#endif
+    reloadNow = true;
+    return r;
 }
 
 uint8_t mag_scan_bus(uint8_t addrs[], uint8_t reg0[], uint8_t max, bool *portOk) {
