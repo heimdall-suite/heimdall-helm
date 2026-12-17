@@ -255,6 +255,19 @@ void mag_cal_add(MagCal *cal, float const field_ut[3]) {
             return;
         }
     }
+    if (cal->haveLast) {
+        float step2 = 0.0f;
+        for (int i = 0; i < 3; i++) {
+            float const d = field_ut[i] - cal->last[i];
+            step2 += d * d;
+        }
+        if (step2 < MAG_CAL_MIN_STEP_UT * MAG_CAL_MIN_STEP_UT) {
+            return; /* not moved: not counted, not rejected */
+        }
+    }
+    cal->haveLast = true;
+    memcpy(cal->last, field_ut, sizeof(cal->last));
+
     /* Where it lands on the fitted unit sphere, while there is a fit. */
     double u[3] = {0.0, 0.0, 0.0};
     if (cal->haveFit) {

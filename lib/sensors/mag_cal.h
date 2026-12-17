@@ -18,7 +18,8 @@
    13 uT (#177); in a fit it is one sample of thousands. Done in the
    chip's axes; mounted, the boat's own iron is in it too. */
 
-/* At 50 Hz: 5 s of turning, at least. */
+/* Counted samples (MAG_CAL_MIN_STEP_UT apart): turning a full circle in
+   10 s counts about 20 a second. */
 #define MAG_CAL_MIN_SAMPLES 250U
 
 /* The Earth's field is 25-65 uT; outside this, it isn't the Earth's
@@ -53,6 +54,13 @@
 #define MAG_CAL_GATE 0.25
 #define MAG_CAL_GATE_COVERAGE_PCT 50U
 
+/* A sample counts only once the field has moved this far from the last
+   one that did. Lying still adds nothing, wherever it lies (the bench:
+   put down next to a tool, 1500 samples of one spot pulled the fit), and
+   a slow part of the turn weighs no more than a fast one. Noise is about
+   0.3 uT. */
+#define MAG_CAL_MIN_STEP_UT 1.5f
+
 #define MAG_CAL_TERMS 9
 
 typedef struct {
@@ -71,6 +79,8 @@ typedef struct {
     double fitUnit[3][3];
     uint32_t rejected; /* samples the gate left out */
     uint8_t cellCount[MAG_CAL_CELLS];
+    bool haveLast;
+    float last[3]; /* the last sample past MAG_CAL_MIN_STEP_UT */
 } MagCal;
 
 typedef enum {

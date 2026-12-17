@@ -203,7 +203,7 @@ static void calibration_tests(void) {
     mag_cal_start(&cal);
     sweep(&cal, 50.0f, 0.0f, 80, 0.0f, false);
     for (int i = 0; i < 10; i++) {
-        float const nearDesk[3] = {kOffset[0] + 75.0f, kOffset[1] + 10.0f, kOffset[2] + 60.0f};
+        float const nearDesk[3] = {kOffset[0] + 75.0f + 2.0f * (float)i, kOffset[1] + 10.0f, kOffset[2] + 60.0f};
         mag_cal_add(&cal, nearDesk);
     }
     r = mag_cal_finish(&cal, off, soft);
@@ -220,8 +220,16 @@ static void calibration_tests(void) {
     check("top 50 deg never reached: OK, offset still exact", r == MAG_CAL_OK && offset_error(off) < 0.01f);
     check("...and its sectors are missing from coverage", st.coverage_pct < 100U);
 
+    /* Three slow flat turns, around Z only. */
     mag_cal_start(&cal);
-    sweep(&cal, 50.0f, 0.0f, 80, 0.0f, true);
+    for (int a = 0; a < 3 * 360; a += 2) {
+        float const az = (float)a * RAD;
+        float const dir[3] = {cosf(az), sinf(az), 0.0f};
+        float raw[3];
+        raw_of(dir, 50.0f, 0.3f, raw);
+        mag_cal_add(&cal, raw);
+    }
+    printf("        (flat turns: %u counted)\n", (unsigned)cal.samples);
     check("turned flat, around Z only: NOT_TURNED", mag_cal_finish(&cal, off, soft) == MAG_CAL_NOT_TURNED);
 
     /* A field that bends as the module moves (steel nearby): no
@@ -240,8 +248,27 @@ static void calibration_tests(void) {
         mag_cal_add(&cal, still);
     }
     mag_cal_status(&cal, &st);
+    printf("        (lying still: %u of 600 counted)\n", (unsigned)cal.samples);
     check("lying still with noise: coverage 0, nothing rejected", st.coverage_pct == 0U && cal.rejected == 0U);
-    check("...NOT_TURNED", mag_cal_finish(&cal, off, soft) == MAG_CAL_NOT_TURNED);
+    check("...hardly any counted, so not OK", cal.samples < 50U && mag_cal_finish(&cal, off, soft) != MAG_CAL_OK);
+
+    /* The floor, 2026-12-17: turned well, then put down next to a tool
+       for 30 s (1500 samples of one spot, 10 uT off). Not moving, they
+       don't count. */
+    mag_cal_start(&cal);
+    sweep(&cal, 50.0f, 0.3f, 80, 0.0f, false);
+    uint32_t const turned = cal.samples;
+    for (int i = 0; i < 1500; i++) {
+        float const dir[3] = {0.6f, 0.0f, 0.8f};
+        float raw[3];
+        raw_of(dir, 50.0f, 0.3f, raw);
+        raw[0] += 10.0f;
+        mag_cal_add(&cal, raw);
+    }
+    r = mag_cal_finish(&cal, off, soft);
+    printf("        (put down next to a tool: %u of 1500 counted, offset off by %.3f uT)\n",
+           (unsigned)(cal.samples - turned), (double)offset_error(off));
+    check("put down next to a tool for 30 s: OK, offset within 0.1 uT", r == MAG_CAL_OK && offset_error(off) < 0.1f);
 
     mag_cal_start(&cal);
     for (int i = 0; i < 100; i++) {
