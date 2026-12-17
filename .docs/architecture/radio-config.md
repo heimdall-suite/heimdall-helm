@@ -393,6 +393,14 @@ menu, groups and rules as the X9D's, drawn for its screen.
 - Numbers are edited in place with the roller or the step buttons
   (-100 to +100, Cancel, Set) in the footer; choices (on/off, lists,
   ports) open a list to tap or roll through.
+- The compass calibration (#180) is its own tool script,
+  `helmcal.lua` ("Helm compass"), using the same `HELM/` parts: intro
+  with the compass's field, then every direction (sector bar and the 24
+  sectors as 6 faces of 4), finish, a level turn (12 bins of 30 deg),
+  then the live heading to check against a phone, and Save or Drop. It
+  reads ActionStatus every 0.5 s while a step is live; a button's
+  request waits for the link, so the buttons work while it polls. The
+  board decides whether a fit is good enough; the script shows why not.
 
 ## Open questions
 

@@ -161,7 +161,7 @@ RADIOS = {
 
 
 class Radio:
-    def __init__(self, lua_mod, helm, link, sd, radio):
+    def __init__(self, lua_mod, helm, link, sd, radio, tool="helm.lua"):
         self.helm, self.link, self.sd, self.radio = helm, link, sd, radio
         self.rssi = 100
         self.inbox = []
@@ -176,7 +176,7 @@ class Radio:
         self.lua.execute(FAKE, py)
         self.lua.execute(radio["lua"])
         self.base = self.live()
-        tool = self.lua.eval('loadScript("/SCRIPTS/TOOLS/helm.lua")')()
+        tool = self.lua.eval('loadScript("/SCRIPTS/TOOLS/' + tool + '")')()
         self.run_fn = tool["run"]
         tool["init"]()
         self.events = {k: self.lua.globals()["EVT_VIRTUAL_" + k] for k in
@@ -317,6 +317,13 @@ def scenario(lua_mod, exe, link, sd, radio):
     finally:
         helm.p.kill()
         helm.p.wait()
+    if radio is RADIOS["gx15"]:
+        helm = Helm(exe)  # a new board: the fake compass starts uncalibrated
+        try:
+            compass_scenario(lua_mod, helm, link, sd, radio)
+        finally:
+            helm.p.kill()
+            helm.p.wait()
 
 
 def run_scenario(lua_mod, helm, link, sd, radio):
@@ -501,6 +508,64 @@ def touch_scenario(lua_mod, helm, link, sd, radio):
     check("touch: dropped", "Changes dropped" in r.text())
     r.tap("<")
     check("touch: < leaves", r.left)
+
+
+def compass_scenario(lua_mod, helm, link, sd, radio):
+    """helmcal.lua, the compass wizard (#180), against the fake compass
+    (tests/stubs/fake_radio_actions.c: each status read turns it 25 %
+    further)."""
+    r = Radio(lua_mod, helm, link, sd, radio, tool="helmcal.lua")
+    r.settle()
+
+    def until(what, limit=400):
+        for _ in range(limit):
+            if what in r.text():
+                return True
+            r.step()
+        return False
+
+    check("compass: the intro reads the compass", until("Compass: 49.0 uT, not calibrated"))
+    check("compass: no level turn before a calibration", "Level turn only" not in r.lines())
+
+    r.tap("Start")
+    check("compass: Start collects", "Sectors" in r.lines())
+    r.tap("Stop")
+    check("compass: Stop asks", "Stop here?" in r.lines())
+    r.tap("Stop")
+    check("compass: stopped, back at the start", "Start" in r.lines() and "Sectors" not in r.lines())
+
+    r.tap("Start")
+    check("compass: a step shows the sectors", until("25 %, 75 needed"))
+    r.tap("Finish")
+    check("compass: finishing early says why", "Not done: not turned enough" in r.lines())
+
+    r.tap("Start")
+    check("compass: all sectors", until("100 %, 75 needed"))
+    check("compass: the fit as it goes", until("field 48.2 uT, fit 1.4 %"))
+    r.tap("Finish")
+    check("compass: calibrated, with the fit",
+          "Calibrated." in r.lines() and any("Field 48.2 uT" in s and "1.4 %" in s for s in r.lines()))
+    check("compass: unsaved marked", any(s.endswith(" *") for s in r.lines()))
+
+    r.tap("Level turn")
+    check("compass: the level turn", until("Turned") and until("Off level 0.6 uT"))
+    check("compass: turned all the way", until("100 %"))
+    r.tap("Finish")
+    check("compass: heading to check", "3/3 Check the heading *" in r.lines() and until("123"))
+
+    r.key("EXIT")
+    check("compass: leaving unsaved asks", "The calibration isn't saved." in r.lines())
+    r.tap("Stay")
+    r.tap("Save")
+    check("compass: saved", any("Saved" in s for s in r.lines()) and not any(s.endswith(" *") for s in r.lines()))
+    r.tap("Leave")
+    check("compass: leaves", r.left)
+
+    r = Radio(lua_mod, helm, link, sd, radio, tool="helmcal.lua")
+    r.settle()
+    check("compass: once calibrated, a level turn alone", until("calibrated") and "Level turn only" in r.lines())
+    r.key("EXIT")
+    check("compass: nothing unsaved, EXIT leaves", r.left)
 
 
 def check_blocks_copy():
