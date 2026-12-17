@@ -286,9 +286,97 @@ static void calibration_tests(void) {
     check("NaN: not counted", cal.samples == 0U);
 }
 
+/* A flat turn of the boat (#180): the corrected field in boat axes at
+   heading h, a centre left over from the calibration, and z the
+   vertical part (zWobble: how much it changes around the turn). */
+static void flat_turn(MagLevel *level, float const centre[2], int fromDeg, int toDeg, float zWobble, float noiseUt) {
+    for (int h = fromDeg; h < toDeg; h += 2) {
+        float const hr = (float)h * RAD;
+        float const boat[3] = {centre[0] + 17.0f * cosf(hr) + noise(noiseUt),
+                               centre[1] - 17.0f * sinf(hr) + noise(noiseUt), 45.0f + zWobble * sinf(hr)};
+        mag_level_add(level, boat);
+    }
+}
+
+static void level_tests(void) {
+    static MagLevel level;
+    MagLevelStatus st;
+    float centre[2] = {0.0f, 0.0f};
+    float const left[2] = {3.0f, -2.0f}; /* the nailed floor left about 3 uT */
+
+    mag_level_start(&level);
+    flat_turn(&level, left, 0, 360, 0.0f, 0.2f);
+    mag_level_status(&level, &st);
+    printf("        (flat turn: %u samples, centre %.2f %.2f, radius %.2f, residual %.2f %%, vertical %.2f)\n",
+           (unsigned)level.samples, (double)st.centre_ut[0], (double)st.centre_ut[1], (double)st.radius_ut,
+           (double)st.residual_pct, (double)st.vertical_spread_ut);
+    MagCalResult r = mag_level_finish(&level, centre);
+    check("flat turn, 3 uT left over: OK, centre found within 0.1 uT",
+          r == MAG_CAL_OK && fabsf(centre[0] - left[0]) < 0.1f && fabsf(centre[1] - left[1]) < 0.1f);
+    /* Before and after, over every heading. */
+    float worstBefore = 0.0f;
+    float worstAfter = 0.0f;
+    for (int h = 0; h < 360; h += 15) {
+        float const hr = (float)h * RAD;
+        float const boat[3] = {left[0] + 17.0f * cosf(hr), left[1] - 17.0f * sinf(hr), 45.0f};
+        float const fixed[3] = {boat[0] - centre[0], boat[1] - centre[1], boat[2]};
+        float before = 0.0f;
+        float after = 0.0f;
+        (void)mag_heading_deg(boat, &before);
+        (void)mag_heading_deg(fixed, &after);
+        worstBefore = fmaxf(worstBefore, angle_error(before, (float)h));
+        worstAfter = fmaxf(worstAfter, angle_error(after, (float)h));
+    }
+    printf("        (heading error: %.1f deg before, %.2f after)\n", (double)worstBefore, (double)worstAfter);
+    check("...heading within 0.5 deg after, every heading", worstAfter < 0.5f && worstBefore > 10.0f);
+
+    mag_level_start(&level);
+    for (int pass = 0; pass < 3; pass++) {
+        flat_turn(&level, left, 0, 200, 0.0f, 0.2f); /* back and forth over the same half */
+    }
+    check("half a turn, back and forth: NOT_TURNED", mag_level_finish(&level, centre) == MAG_CAL_NOT_TURNED);
+
+    mag_level_start(&level);
+    flat_turn(&level, left, 0, 360, 4.0f, 0.2f);
+    mag_level_status(&level, &st);
+    printf("        (tilted or near steel: vertical spread %.2f uT)\n", (double)st.vertical_spread_ut);
+    check("vertical part swings 4 uT (tilted, or steel at that spot): POOR_FIT",
+          mag_level_finish(&level, centre) == MAG_CAL_POOR_FIT);
+
+    float const farOff[2] = {12.0f, 0.0f};
+    mag_level_start(&level);
+    flat_turn(&level, farOff, 0, 360, 0.0f, 0.2f);
+    check("12 uT off: POOR_FIT (not a small correction)", mag_level_finish(&level, centre) == MAG_CAL_POOR_FIT);
+
+    mag_level_start(&level);
+    for (int i = 0; i < 30; i++) {
+        float const boat[3] = {17.0f * cosf((float)i * 12.0f * RAD), -17.0f * sinf((float)i * 12.0f * RAD), 45.0f};
+        mag_level_add(&level, boat);
+    }
+    check("30 samples: TOO_FEW", mag_level_finish(&level, centre) == MAG_CAL_TOO_FEW);
+
+    mag_level_start(&level);
+    for (int i = 0; i < 500; i++) {
+        float const still[3] = {17.0f + noise(0.3f), noise(0.3f), 45.0f};
+        mag_level_add(&level, still);
+    }
+    check("lying still: hardly any counted", level.samples < 10U);
+
+    float const m[3][3] = {{0.945f, -0.008f, 0.018f}, {-0.008f, 1.04f, 0.06f}, {0.018f, 0.06f, 1.028f}};
+    float const want[3] = {1.0f, -2.0f, 3.0f};
+    float b[3];
+    for (int i = 0; i < 3; i++) {
+        b[i] = m[i][0] * want[0] + m[i][1] * want[1] + m[i][2] * want[2];
+    }
+    float x[3] = {0};
+    check("solve3", mag_cal_solve3(m, b, x) && fabsf(x[0] - 1.0f) < 1e-4f && fabsf(x[1] + 2.0f) < 1e-4f &&
+                        fabsf(x[2] - 3.0f) < 1e-4f);
+}
+
 int main(void) {
     heading_tests();
     calibration_tests();
+    level_tests();
     if (failures > 0) {
         printf("%d failed\n", failures);
         return 1;

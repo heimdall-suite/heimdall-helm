@@ -5,6 +5,7 @@
 
 #include "params.h"
 #include "params_backend.h"
+#include "fake_radio_actions.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -131,8 +132,8 @@ static void test_info(void) {
           reply[0] == RADIO_CFG_VERSION && reply[1] == (RADIO_CFG_INFO | 0x80U) && reply[2] == nextId - 1U &&
               reply[3] == len - 4U);
     check("status ok", status_of(len) == PARAM_OK);
-    check("version, capabilities, nothing unsaved",
-          reply[5] == RADIO_CFG_VERSION && reply[6] == RADIO_CFG_CAPABILITIES && reply[7] == 0U);
+    check("version, capabilities (RunAction), nothing unsaved",
+          reply[5] == RADIO_CFG_VERSION && reply[6] == RADIO_CFG_CAP_RUN_ACTION && reply[7] == 0U);
     check("setting count", u16_at(8) == PARAM_COUNT);
     check("max message length 255", reply[10] == 255U);
     /* tests/stubs/board_features.h: UART A-D, I2C D and H. */
@@ -309,6 +310,94 @@ static void test_chunks(void) {
           status_of(ask(&sport, RADIO_CFG_SET_VALUE, nextId++, big, sizeof(big))) == RADIO_CFG_ERR_BAD_LENGTH);
 }
 
+/* RunAction and ActionStatus (#180), over the played-out compass. */
+static uint8_t run_action(radio_link_t const *link, uint8_t action, uint8_t id, uint8_t *result) {
+    uint8_t const body[1] = {action};
+    uint16_t const len = ask(link, RADIO_CFG_RUN_ACTION, id, body, 1U);
+    *result = len >= 6U ? reply[5] : 0xFFU;
+    return status_of(len);
+}
+
+static uint16_t mag_status(radio_link_t const *link) {
+    uint8_t const body[1] = {RADIO_ACTION_GROUP_MAG};
+    return ask(link, RADIO_CFG_ACTION_STATUS, nextId++, body, 1U);
+}
+
+static void test_actions(void) {
+    fresh_board();
+    fake_actions_reset();
+    uint8_t result = 0xFFU;
+
+    uint16_t len = mag_status(&sport);
+    /* group(5) state(6) flags(7) total(8) heading(10) samples(12) rejected(14) coverage(16) cells(17)
+       radius(21) residual(23) vertical(25) */
+    check("ActionStatus mag, idle: a 21-byte record after the group, over S.Port", status_of(len) == PARAM_OK &&
+          chunksGood && len == 4U + 1U + 1U + RADIO_MAG_STATUS_LEN && reply[5] == RADIO_ACTION_GROUP_MAG &&
+          reply[6] == RADIO_MAG_STATE_IDLE);
+    check("...compass found, not calibrated, field 49.0 uT",
+          reply[7] == RADIO_MAG_FLAG_FOUND && u16_at(8) == 490U);
+
+    uint8_t const startId = nextId++;
+    check("RunAction start: ok, result ok",
+          run_action(&crsf, RADIO_ACTION_MAG_CAL_START, startId, &result) == PARAM_OK && result == RADIO_ACTION_OK &&
+              len > 0U);
+    check("...a retry gets the reply again, not a second start",
+          run_action(&crsf, RADIO_ACTION_MAG_CAL_START, startId, &result) == PARAM_OK && fake_actions_runs == 1);
+
+    len = mag_status(&crsf);
+    check("calibrating: state, coverage 25 %, six of 24 sectors", reply[6] == RADIO_MAG_STATE_CALIBRATING &&
+          reply[16] == 25U && u32_at(17) == 0x3FU);
+    mag_status(&crsf);
+    check("...a fit once 250 samples are in: radius 48.2, residual 1.4 %",
+          (reply[7] & RADIO_MAG_FLAG_FITTED) != 0U && u16_at(21) == 482U && u16_at(23) == 14U);
+    mag_status(&crsf);
+    mag_status(&crsf);
+    check("...all 24 sectors", reply[16] == 100U && u32_at(17) == 0xFFFFFFUL);
+
+    check("flat turn before a calibration: NOT_CALIBRATED",
+          (fake_actions_reset(), run_action(&crsf, RADIO_ACTION_MAG_LEVEL_START, nextId++, &result)) == PARAM_OK &&
+              result == RADIO_ACTION_NOT_CALIBRATED);
+
+    fake_actions_cal_stops_at = 50U;
+    run_action(&crsf, RADIO_ACTION_MAG_CAL_START, nextId++, &result);
+    mag_status(&crsf);
+    mag_status(&crsf);
+    mag_status(&crsf);
+    run_action(&crsf, RADIO_ACTION_MAG_CAL_FINISH, nextId++, &result);
+    check("finish at 50 %: NOT_TURNED, in the result byte", result == RADIO_ACTION_NOT_TURNED);
+
+    fake_actions_cal_stops_at = 100U;
+    run_action(&crsf, RADIO_ACTION_MAG_CAL_START, nextId++, &result);
+    for (int i = 0; i < 4; i++) {
+        mag_status(&crsf);
+    }
+    run_action(&crsf, RADIO_ACTION_MAG_CAL_FINISH, nextId++, &result);
+    len = mag_status(&crsf);
+    check("finish at 100 %: OK; calibrated, a heading of 123.4", result == RADIO_ACTION_OK &&
+          (reply[7] & RADIO_MAG_FLAG_CALIBRATED) != 0U && (reply[7] & RADIO_MAG_FLAG_HEADING) != 0U &&
+          u16_at(10) == 1234U);
+
+    run_action(&crsf, RADIO_ACTION_MAG_LEVEL_START, nextId++, &result);
+    len = mag_status(&crsf);
+    check("flat turn: its state, 12 sectors (3 of them after a quarter)", result == RADIO_ACTION_OK &&
+          reply[6] == RADIO_MAG_STATE_LEVEL_TURN && u32_at(17) == 0x7U);
+
+    check("unknown action: refused",
+          run_action(&crsf, 0x7FU, nextId++, &result) == RADIO_CFG_ERR_UNKNOWN_ACTION && result == 0xFFU);
+    uint8_t const other[1] = {0x09U};
+    check("unknown status group: refused",
+          status_of(ask(&crsf, RADIO_CFG_ACTION_STATUS, nextId++, other, 1U)) == RADIO_CFG_ERR_UNKNOWN_ACTION);
+    check("RunAction without its byte: bad length",
+          status_of(ask(&crsf, RADIO_CFG_RUN_ACTION, nextId++, NULL, 0U)) == RADIO_CFG_ERR_BAD_LENGTH);
+
+    fake_actions_available = false;
+    ask(&crsf, RADIO_CFG_INFO, nextId++, NULL, 0U);
+    check("a board without actions: no RunAction bit in Info", reply[6] == 0U);
+    check("...RunAction refused",
+          run_action(&crsf, RADIO_ACTION_MAG_CAL_START, nextId++, &result) == RADIO_CFG_ERR_UNKNOWN_ACTION);
+    fake_actions_reset();
+}
+
 int main(void) {
     radio_cfg_init("test", "abc");
     test_info();
@@ -317,6 +406,7 @@ int main(void) {
     test_set_save_revert();
     test_retry();
     test_chunks();
+    test_actions();
     printf(failures ? "FAILED\n" : "passed\n");
     return failures ? 1 : 0;
 }

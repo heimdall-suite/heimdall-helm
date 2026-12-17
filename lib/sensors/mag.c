@@ -53,18 +53,22 @@ static float const kChipToModule[3][3] = {{0.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}
 /* Settings are re-read this often, so a change applies within a second. */
 #define MAG_CONFIG_RELOAD_MS 1000U
 
-/* Only the mag task reads or writes this. */
-static struct {
-    float offset[3];  /* uT, chip axes */
-    float soft[3][3]; /* chip axes, symmetric */
+typedef struct {
+    float offset[3];      /* uT, chip axes */
+    float soft[3][3];     /* chip axes, symmetric */
     float rotation[3][3]; /* chip -> boat */
     bool calibrated;
-} axes;
+} Axes;
+
+/* Only the mag task reads or writes this. */
+static Axes axes;
 
 /* Set by mag_calibrate_finish() (CLI task): reload before the next sample. */
 static volatile bool reloadNow;
 
-static void load_calibration(void) {
+/* From the params: the mag task's copy, or a finish's own (CLI or radio
+   task), so neither touches the other's. */
+static void read_axes(Axes *out) {
     uint32_t mount = 0U;
     uint32_t calibrated = 0U;
     /* soft.xy, .xz, .yz: the matrix's upper half, mirrored. */
@@ -79,16 +83,16 @@ static void load_calibration(void) {
         param_get_u32((ParamId)(PARAM_MAG_SCALE_X + i), &scale);
         param_get_u32((ParamId)(PARAM_MAG_SOFT_XY + i), &cross);
 #endif
-        axes.offset[i] = (float)(int32_t)off * 0.001f;
-        axes.soft[i][i] = (float)scale * 0.001f;
-        axes.soft[kCrossRow[i]][kCrossCol[i]] = (float)(int32_t)cross * 0.001f;
-        axes.soft[kCrossCol[i]][kCrossRow[i]] = (float)(int32_t)cross * 0.001f;
+        out->offset[i] = (float)(int32_t)off * 0.001f;
+        out->soft[i][i] = (float)scale * 0.001f;
+        out->soft[kCrossRow[i]][kCrossCol[i]] = (float)(int32_t)cross * 0.001f;
+        out->soft[kCrossCol[i]][kCrossRow[i]] = (float)(int32_t)cross * 0.001f;
     }
 #if HELM_FEATURE_PARAMS_PERSIST
     param_get_u32(PARAM_MAG_MOUNT, &mount);
     param_get_u32(PARAM_MAG_CALIBRATED, &calibrated);
 #endif
-    axes.calibrated = calibrated != 0U;
+    out->calibrated = calibrated != 0U;
 
     /* A quarter turn about down: the module's arrow to the bow. */
     static float const kCos[4] = {1.0f, 0.0f, -1.0f, 0.0f};
@@ -102,50 +106,56 @@ static void load_calibration(void) {
             for (int j = 0; j < 3; j++) {
                 sum += yaw[r][j] * kChipToModule[j][k];
             }
-            axes.rotation[r][k] = sum;
+            out->rotation[r][k] = sum;
         }
     }
 }
 
-/* The heading for one raw sample (chip axes, uT): the module alone, no
-   attitude (#177). */
-static bool heading_of(float const raw[3], float *heading) {
-    if (!axes.calibrated) {
-        return false;
-    }
+/* One raw sample (chip axes, uT), corrected, in boat axes. */
+static void to_boat(Axes const *a, float const raw[3], float boat[3]) {
     float d[3];
     float corrected[3];
-    float boat[3];
     for (int i = 0; i < 3; i++) {
-        d[i] = raw[i] - axes.offset[i];
+        d[i] = raw[i] - a->offset[i];
     }
     for (int r = 0; r < 3; r++) {
-        corrected[r] = axes.soft[r][0] * d[0] + axes.soft[r][1] * d[1] + axes.soft[r][2] * d[2];
+        corrected[r] = a->soft[r][0] * d[0] + a->soft[r][1] * d[1] + a->soft[r][2] * d[2];
     }
     for (int r = 0; r < 3; r++) {
-        boat[r] = axes.rotation[r][0] * corrected[0] + axes.rotation[r][1] * corrected[1] +
-                  axes.rotation[r][2] * corrected[2];
+        boat[r] = a->rotation[r][0] * corrected[0] + a->rotation[r][1] * corrected[1] + a->rotation[r][2] * corrected[2];
     }
-    return mag_heading_deg(boat, heading);
 }
 
-/* Collecting (mag_calibrate_*()): the mag task adds, the CLI task starts
-   and finishes. Under calMutex, both sides: not a critical section, as
-   the fit's refit is software double math (the F7 has a single-precision
-   FPU), too long with interrupts off. */
+/* Collecting: the mag task adds, the CLI or radio task starts and
+   finishes. Under calMutex, both sides: not a critical section, as the
+   fit's refit is software double math (the F7 has a single-precision
+   FPU), too long with interrupts off. One at a time: the calibration
+   (mag_calibrate_*()) or the flat turn (mag_level_turn_*()). */
 static SemaphoreHandle_t calMutex;
 static MagCal cal;
+static MagLevel level;
 static bool calStarted;
 static bool calRunning;
+static bool levelStarted;
+static bool levelRunning;
 static TickType_t calSince;
 
-static void calibration_add(float const raw[3]) {
+static bool timed_out(void) {
+    return (TickType_t)(xTaskGetTickCount() - calSince) >= pdMS_TO_TICKS(MAG_CALIBRATE_MAX_MS);
+}
+
+/* The mag task, every fresh sample; boat: it corrected, or NULL while
+   not calibrated. */
+static void collect(float const raw[3], float const *boat) {
     xSemaphoreTake(calMutex, portMAX_DELAY);
-    if (calRunning) {
-        if ((TickType_t)(xTaskGetTickCount() - calSince) >= pdMS_TO_TICKS(MAG_CALIBRATE_MAX_MS)) {
+    if (calRunning || levelRunning) {
+        if (timed_out()) {
             calRunning = false;
-        } else {
+            levelRunning = false;
+        } else if (calRunning) {
             mag_cal_add(&cal, raw);
+        } else if (boat != NULL) {
+            mag_level_add(&level, boat);
         }
     }
     xSemaphoreGive(calMutex);
@@ -205,7 +215,7 @@ static void mag_task(void *arg) {
     }
 #endif
 
-    load_calibration();
+    read_axes(&axes);
     TickType_t lastConfig = xTaskGetTickCount();
 
     MagSample sample = fallback;
@@ -218,7 +228,7 @@ static void mag_task(void *arg) {
 
         if (reloadNow || (TickType_t)(xTaskGetTickCount() - lastConfig) >= pdMS_TO_TICKS(MAG_CONFIG_RELOAD_MS)) {
             reloadNow = false;
-            load_calibration();
+            read_axes(&axes);
             lastConfig = xTaskGetTickCount();
         }
 
@@ -242,7 +252,9 @@ static void mag_task(void *arg) {
             if (result == IST8310_READ_OK) {
                 memcpy(sample.field_ut, field, sizeof(field));
                 sample.status = SENSOR_STATUS_OK;
-                calibration_add(field);
+                float boat[3];
+                to_boat(&axes, field, boat);
+                collect(field, axes.calibrated ? boat : NULL);
                 counters.reads_ok++;
                 misses = 0;
             } else {
@@ -263,7 +275,12 @@ static void mag_task(void *arg) {
         counters.addr = addr;
 
         sample.calibrated = axes.calibrated;
-        sample.heading_valid = sample.status != SENSOR_STATUS_FAILED && heading_of(sample.field_ut, &sample.heading_deg);
+        sample.heading_valid = false;
+        if (sample.status != SENSOR_STATUS_FAILED && axes.calibrated) {
+            float boat[3];
+            to_boat(&axes, sample.field_ut, boat);
+            sample.heading_valid = mag_heading_deg(boat, &sample.heading_deg);
+        }
         if (!sample.heading_valid) {
             sample.heading_deg = 0.0f;
         }
@@ -299,6 +316,8 @@ void mag_calibrate_start(void) {
     calSince = xTaskGetTickCount();
     calStarted = true;
     calRunning = true;
+    levelStarted = false;
+    levelRunning = false;
     xSemaphoreGive(calMutex);
 }
 
@@ -345,6 +364,76 @@ MagCalResult mag_calibrate_finish(float offset_ut[3], float soft[3][3]) {
     values[8] = (uint32_t)(int32_t)lroundf(soft[1][2] * 1000.0f);
     values[9] = 1U;
     if (!param_set_range(PARAM_MAG_OFF_X, values, 10U)) {
+        return MAG_CAL_BUSY;
+    }
+#endif
+    reloadNow = true;
+    return r;
+}
+
+bool mag_level_turn_start(void) {
+#if HELM_FEATURE_PARAMS_PERSIST
+    uint32_t calibrated = 0U;
+    param_get_u32(PARAM_MAG_CALIBRATED, &calibrated);
+    if (calibrated == 0U) {
+        return false;
+    }
+#endif
+    xSemaphoreTake(calMutex, portMAX_DELAY);
+    mag_level_start(&level);
+    calSince = xTaskGetTickCount();
+    levelStarted = true;
+    levelRunning = true;
+    calStarted = false;
+    calRunning = false;
+    xSemaphoreGive(calMutex);
+    return true;
+}
+
+void mag_level_turn_cancel(void) {
+    xSemaphoreTake(calMutex, portMAX_DELAY);
+    levelStarted = false;
+    levelRunning = false;
+    xSemaphoreGive(calMutex);
+}
+
+void mag_level_turn_progress(MagLevelProgress *out) {
+    xSemaphoreTake(calMutex, portMAX_DELAY);
+    out->started = levelStarted;
+    out->running = levelRunning;
+    out->samples = level.samples;
+    mag_level_status(&level, &out->status);
+    xSemaphoreGive(calMutex);
+}
+
+MagCalResult mag_level_turn_finish(float shift_ut[3]) {
+    float centre[2];
+    xSemaphoreTake(calMutex, portMAX_DELAY);
+    levelStarted = false;
+    levelRunning = false;
+    MagCalResult const r = mag_level_finish(&level, centre);
+    xSemaphoreGive(calMutex);
+    if (r != MAG_CAL_OK) {
+        return r;
+    }
+    /* boat = R soft (raw - off). Taking (cx, cy, 0) off boat means
+       soft (off' - off) = R' (cx, cy, 0): R is a rotation. */
+    static Axes now; /* off the caller's stack */
+    read_axes(&now);
+    float const c3[3] = {centre[0], centre[1], 0.0f};
+    float inCorrected[3];
+    for (int k = 0; k < 3; k++) {
+        inCorrected[k] = now.rotation[0][k] * c3[0] + now.rotation[1][k] * c3[1] + now.rotation[2][k] * c3[2];
+    }
+    if (!mag_cal_solve3(now.soft, inCorrected, shift_ut)) {
+        return MAG_CAL_POOR_FIT;
+    }
+#if HELM_FEATURE_PARAMS_PERSIST
+    uint32_t values[3];
+    for (int i = 0; i < 3; i++) {
+        values[i] = (uint32_t)(int32_t)lroundf((now.offset[i] + shift_ut[i]) * 1000.0f);
+    }
+    if (!param_set_range(PARAM_MAG_OFF_X, values, 3U)) {
         return MAG_CAL_BUSY;
     }
 #endif
