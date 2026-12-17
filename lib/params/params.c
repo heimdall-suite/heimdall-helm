@@ -162,6 +162,18 @@ ParamDef const g_paramDefs[PARAM_COUNT] = {
     /* Issue #173 */
     P_INT("imu.acc.x", 0, -300, 300, PARAM_UNIT_MG, PARAM_FLAG_REBOOT),
     P_INT("imu.acc.y", 0, -300, 300, PARAM_UNIT_MG, PARAM_FLAG_REBOOT),
+    /* Issue #177 */
+    P_ENUM("mag.mount", 0U, "0=0,1=90,2=180,3=270", 0U),
+    P_INT("mag.off.x", 0, -200000, 200000, PARAM_UNIT_NT, 0U),
+    P_INT("mag.off.y", 0, -200000, 200000, PARAM_UNIT_NT, 0U),
+    P_INT("mag.off.z", 0, -200000, 200000, PARAM_UNIT_NT, 0U),
+    P_NUM("mag.scale.x", 1000U, 500U, 2000U, PARAM_UNIT_PERMILLE, 0U),
+    P_NUM("mag.scale.y", 1000U, 500U, 2000U, PARAM_UNIT_PERMILLE, 0U),
+    P_NUM("mag.scale.z", 1000U, 500U, 2000U, PARAM_UNIT_PERMILLE, 0U),
+    P_INT("mag.soft.xy", 0, -500, 500, PARAM_UNIT_PERMILLE, 0U),
+    P_INT("mag.soft.xz", 0, -500, 500, PARAM_UNIT_PERMILLE, 0U),
+    P_INT("mag.soft.yz", 0, -500, 500, PARAM_UNIT_PERMILLE, 0U),
+    P_BOOL("mag.calibrated", 0U, 0U),
 };
 
 /* Stored record, with magic, version and CRC as aoa-boat-controller's
@@ -293,7 +305,9 @@ bool param_get_u32(ParamId id, uint32_t *outValue) {
     return true;
 }
 
-#define PARAM_SET_RANGE_MAX 8U
+/* Bounds the time with interrupts off. 10: the compass calibration's
+   offset, soft-iron matrix and flag (#177). */
+#define PARAM_SET_RANGE_MAX 12U
 
 bool param_set_range(ParamId first, uint32_t const *values, uint16_t count) {
     if (count > PARAM_SET_RANGE_MAX || (uint32_t)first + count > PARAM_COUNT) {

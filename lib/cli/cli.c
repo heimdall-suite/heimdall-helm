@@ -12,6 +12,7 @@
 #include "shell.h"
 #include "usb_cdc.h"
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +30,9 @@
 #endif
 #if HELM_HAS_GPS_UART_TRANSPORT
 #include "gps.h"
+#endif
+#if HELM_HAS_EXT_I2C && HELM_FEATURE_PARAMS_PERSIST
+#include "mag.h"
 #endif
 #if HELM_HAS_SPI_NAND
 #include "log_storage.h"
@@ -131,7 +135,7 @@ static ParamResult param_apply(ParamId id, char const *valueStr) {
     return param_set_checked(id, value);
 }
 
-static char const *const kUnitNames[] = {"", "us", "mdps", "cdeg", "ms", "Hz", "mg", "dps"}; /* ParamUnit */
+static char const *const kUnitNames[] = {"", "us", "mdps", "cdeg", "ms", "Hz", "mg", "dps", "nT", "permille"}; /* ParamUnit */
 
 /* Why a value was rejected, from the setting's metadata. `cfg` sends
    the same as fields (min, max). */
@@ -602,6 +606,89 @@ static void cmd_gps(const char *args) {
 }
 #endif
 
+#if HELM_HAS_EXT_I2C && HELM_FEATURE_PARAMS_PERSIST
+static char const *mag_calibrate_result_name(MagCalResult r) {
+    switch (r) {
+    case MAG_CAL_OK:
+        return "OK";
+    case MAG_CAL_TOO_FEW:
+        return "too few samples (turn for longer)";
+    case MAG_CAL_NOT_TURNED:
+        return "not turned through every direction (roll and pitch it too, not only around)";
+    case MAG_CAL_FIELD_RANGE:
+        return "not the Earth's field (a magnet or motor near?)";
+    case MAG_CAL_POOR_FIT:
+        return "the field bent as it moved (steel or a cable near?): not a clean sphere";
+    case MAG_CAL_BUSY:
+        return "a param save was running, nothing set: try again";
+    }
+    return "?";
+}
+
+/* `mag calibrate start|status|stop|cancel` (#177): the compass task
+   collects between start and stop, so nothing blocks here. */
+static void cmd_mag(const char *args) {
+    static char line[112];
+    if (strcmp(args, "calibrate start") == 0) {
+        mag_calibrate_start();
+        shell_print("mag calibrate: collecting -- turn the module through every direction, then "
+                    "mag calibrate stop\r\n");
+        return;
+    }
+    if (strcmp(args, "calibrate status") == 0) {
+        MagCalProgress p;
+        mag_calibrate_progress(&p);
+        if (!p.started) {
+            shell_print("mag calibrate: not collecting\r\n");
+            return;
+        }
+        snprintf(line, sizeof(line), "mag calibrate: %s samples=%lu rejected=%lu coverage=%u%% cells=0x%06lX\r\n",
+                 p.running ? "collecting" : "time limit reached", (unsigned long)p.samples, (unsigned long)p.rejected,
+                 (unsigned)p.status.coverage_pct, (unsigned long)p.status.cells);
+        shell_print(line);
+        if (p.status.fitted) {
+            /* Tenths, without float printf. */
+            long const radius = lroundf(p.status.radius_ut * 10.0f);
+            long const residual = lroundf(p.status.residual_pct * 10.0f);
+            snprintf(line, sizeof(line), "fit: radius_ut=%ld.%ld residual=%ld.%ld%% span_ut=[%ld %ld %ld]\r\n",
+                     radius / 10, radius % 10, residual / 10, residual % 10, (long)p.span_ut[0], (long)p.span_ut[1],
+                     (long)p.span_ut[2]);
+        } else {
+            snprintf(line, sizeof(line), "fit: none yet span_ut=[%ld %ld %ld]\r\n", (long)p.span_ut[0],
+                     (long)p.span_ut[1], (long)p.span_ut[2]);
+        }
+        shell_print(line);
+        return;
+    }
+    if (strcmp(args, "calibrate stop") == 0) {
+        float offset[3];
+        float soft[3][3];
+        MagCalResult const r = mag_calibrate_finish(offset, soft);
+        shell_print("mag calibrate: ");
+        shell_print(mag_calibrate_result_name(r));
+        shell_print("\r\n");
+        if (r == MAG_CAL_OK) {
+            snprintf(line, sizeof(line), "offset_nt=[%ld %ld %ld]\r\n", (long)lroundf(offset[0] * 1000.0f),
+                     (long)lroundf(offset[1] * 1000.0f), (long)lroundf(offset[2] * 1000.0f));
+            shell_print(line);
+            snprintf(line, sizeof(line), "soft_permille: scale=[%ld %ld %ld] xy=%ld xz=%ld yz=%ld\r\n",
+                     (long)lroundf(soft[0][0] * 1000.0f), (long)lroundf(soft[1][1] * 1000.0f),
+                     (long)lroundf(soft[2][2] * 1000.0f), (long)lroundf(soft[0][1] * 1000.0f),
+                     (long)lroundf(soft[0][2] * 1000.0f), (long)lroundf(soft[1][2] * 1000.0f));
+            shell_print(line);
+            shell_print("in use now; param save keeps it\r\n");
+        }
+        return;
+    }
+    if (strcmp(args, "calibrate cancel") == 0) {
+        mag_calibrate_cancel();
+        shell_print("mag calibrate: cancelled, nothing changed\r\n");
+        return;
+    }
+    shell_print("usage: mag calibrate start | status | stop | cancel\r\n");
+}
+#endif
+
 #if HELM_HAS_SPI_NAND
 /* `log`: the blackbox flash's logs (#127, lib/blackbox/log_storage.h). */
 static void cmd_log(const char *args) {
@@ -665,6 +752,12 @@ static void cli_task(void *arg) {
 #if HELM_HAS_GPS_UART_TRANSPORT
     if (!shell_register("gps", "gps setup -- configure a u-blox M9/M10 for Helm and save it in the module", cmd_gps)) {
         shell_print("WARNING: command table full, \"gps\" NOT registered\r\n");
+    }
+#endif
+#if HELM_HAS_EXT_I2C && HELM_FEATURE_PARAMS_PERSIST
+    if (!shell_register("mag", "mag calibrate start|status|stop|cancel -- compass, turned through every direction",
+                        cmd_mag)) {
+        shell_print("WARNING: command table full, \"mag\" NOT registered\r\n");
     }
 #endif
 #if HELM_HAS_SPI_NAND

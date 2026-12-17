@@ -175,7 +175,9 @@ static void test_failed_write(void) {
     check("... still unsaved", param_unsaved());
     flashFails = false;
     check("the next save writes it", param_save() == PARAM_OK && !param_unsaved() && flashWrites == 1);
-    check("range write: more than 8 refused", !param_set_range(PARAM_IMU_GYRO_X, (uint32_t[9]){0}, 9U));
+    check("range write: more than 12 refused", !param_set_range(PARAM_IMU_GYRO_X, (uint32_t[13]){0}, 13U));
+    check("range write: the compass calibration's 10 taken",
+          param_set_range(PARAM_MAG_OFF_X, (uint32_t[10]){0}, 10U));
     check("range write: past the end refused",
           !param_set_range((ParamId)(PARAM_COUNT - 1), (uint32_t[2]){0}, 2U));
     check("unknown id refused", !param_set_u32(PARAM_COUNT, 1U) && get(PARAM_COUNT) == 0xDEADBEEFU);

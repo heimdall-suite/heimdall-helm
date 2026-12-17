@@ -65,6 +65,7 @@ env.BuildSources(
         "+<gps.c>",
         "+<ubx.c>",
         "+<mag.c>",
+        "+<mag_cal.c>",
         "+<ist8310.c>",
     ],
 )

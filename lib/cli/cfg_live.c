@@ -46,7 +46,7 @@ typedef enum {
     SRC_TEMP_BARO,
     SRC_PITCH_MODE,
     SRC_UPTIME,
-    SRC_MAG, /* telemField: the chip axis 0-2, or 3 for the total */
+    SRC_MAG, /* telemField: the chip axis 0-2, 3 for the total, 4 for the heading */
 } FieldSource;
 
 typedef struct {
@@ -87,12 +87,14 @@ static LiveField const kFields[] = {
     {"temp.baro", "temp", NULL, "degC", 1, SRC_TEMP_BARO, 0, NULL},
 #endif
 #if HELM_HAS_EXT_I2C
-    /* The external compass (#57), raw: the chip's axes, no calibration
-       or heading yet (#177). Null while no compass is found. */
+    /* The external compass (#57), raw: the chip's axes, before
+       calibration. Null while no compass is found. */
     {"mag.x", "mag", NULL, "uT", 1, SRC_MAG, 0, NULL},
     {"mag.y", "mag", NULL, "uT", 1, SRC_MAG, 1, NULL},
     {"mag.z", "mag", NULL, "uT", 1, SRC_MAG, 2, NULL},
     {"mag.total", "mag", NULL, "uT", 1, SRC_MAG, 3, NULL},
+    /* Magnetic, tilt-compensated; null until `mag calibrate` (#177). */
+    {"mag.heading", "mag", NULL, "deg", 1, SRC_MAG, 4, NULL},
 #endif
     /* PitchMode (mapping.h): what the firmware decided, failsafe included. */
     {"pitch.mode", "pitch", "enum", NULL, 0, SRC_PITCH_MODE, 0, "0=OFF,1=LIMIT,2=ACTIVE"},
@@ -256,6 +258,10 @@ static bool field_value(LiveField const *f, float *out) {
         MagSample m;
         mag_get_latest(&m);
         float const *b = m.field_ut;
+        if (f->telemField == 4U) {
+            *out = m.heading_deg;
+            return m.heading_valid;
+        }
         *out = f->telemField < 3U ? b[f->telemField] : sqrtf(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
         /* STALE: the last measurement, one read ago. */
         return m.status == SENSOR_STATUS_OK || m.status == SENSOR_STATUS_STALE;

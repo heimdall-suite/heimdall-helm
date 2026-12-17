@@ -114,6 +114,24 @@ typedef enum {
     PARAM_IMU_ACC_X,
     PARAM_IMU_ACC_Y,
 
+    /* External compass (#177). mag.mount: how the module is turned in
+       the hull, as imu.mount. From `mag calibrate`, in the chip's axes:
+       offset (nT, hard iron) and the soft-iron matrix (per mille,
+       symmetric: scale.* its diagonal, soft.* the rest), corrected =
+       soft * (raw - offset). Kept together, in this order: finish sets
+       them in one go. Live: the compass task reads them every second. */
+    PARAM_MAG_MOUNT,
+    PARAM_MAG_OFF_X,
+    PARAM_MAG_OFF_Y,
+    PARAM_MAG_OFF_Z,
+    PARAM_MAG_SCALE_X,
+    PARAM_MAG_SCALE_Y,
+    PARAM_MAG_SCALE_Z,
+    PARAM_MAG_SOFT_XY,
+    PARAM_MAG_SOFT_XZ,
+    PARAM_MAG_SOFT_YZ,
+    PARAM_MAG_CALIBRATED,
+
     PARAM_COUNT,
 } ParamId;
 
@@ -201,6 +219,8 @@ typedef enum {
     PARAM_UNIT_HZ,
     PARAM_UNIT_MG,  /* 1/1000 g */
     PARAM_UNIT_DPS, /* deg/s */
+    PARAM_UNIT_NT,  /* nanotesla */
+    PARAM_UNIT_PERMILLE,
 } ParamUnit;
 
 /* Read once at start, so a change needs a reboot. Clear: applied live. */

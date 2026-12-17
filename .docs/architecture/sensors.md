@@ -48,6 +48,47 @@ bow up, turn right. Accel is specific force: level and still is
   than 5 °/s from the saved one is ignored.
 - `ImuSample.calibrated` is false until `imu calibrate` has been run.
 
+## Compass heading
+
+Decided in #177. `MagSample` stays in the chip's axes, raw, as the field
+`mag.x/y/z` shows. The heading is computed on top of that, each sample,
+**from the compass module alone**: it never needs the flight
+controller's IMU or attitude.
+
+- **Calibration** (`mag calibrate`, `lib/sensors/mag_cal.c`, PC-tested):
+  hard iron (an offset, `mag.off.*`) and full soft iron (a symmetric
+  3×3 matrix: `mag.scale.*` its diagonal, `mag.soft.xy/xz/yz` the rest),
+  from a least-squares fit of a general ellipsoid to samples taken while
+  the module is turned every way; corrected = soft × (raw − offset).
+  Sums are kept, not samples (about 600 bytes). After 250 samples the
+  fit is redone every 50; once half the sphere is covered, a sample more
+  than 25 % off the fitted radius is left out, so a bump near a steel
+  desk doesn't move the centre. Min/max, tried first, was 12 µT off on
+  one axis on the bench.
+- **Checks before it's accepted**: coverage, the corrected sphere in 24
+  sectors (a cube's faces, each in four), at least 75 % with 3 samples
+  each; the residual, how round the corrected samples are, at most 5 %
+  (noise is well under 1 %; more is a field that bends as the module
+  moves); the radius an Earth field (15–100 µT); and the soft-iron
+  matrix within what the params hold.
+- **Chip in the module**: a fact per module (`kChipToModule` in
+  `mag.c`): the Holybro M9N's IST8310 has forward +Y, right +X, down +Z.
+  Checked on the bench, N/E/S/W.
+- **Module in the boat**: `mag.mount`, the arrow clockwise from the bow in
+  90° steps, as `imu.mount`.
+- **Level only**: the heading is the corrected field's forward and right
+  parts, as on any magnetic compass. Right while the module is level;
+  heel and pitch swing it. Here the field dips about 70°, so 10° of heel
+  heading north or south is about 26°, little heading east or west.
+  Optional tilt correction may come later on top, never as a
+  requirement. Magnetic, not true: no declination.
+- **Calibrate where it's mounted, away from other steel.** The horizontal
+  field is only about 17 µT of about 50, so an offset error of a few µT
+  moves the heading by tens of degrees. A desk that bends the field gets
+  fitted as the module's own iron; the boat's own iron belongs in it,
+  so the real calibration is done mounted, outdoors (from the radio,
+  #180).
+
 ## Consumers
 
 Three independent consumers read sensor data, each at its own rate: a
