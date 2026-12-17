@@ -61,6 +61,11 @@ typedef enum {
     TELEM_FIELD_LOG_STATE,      /* TelemetryLogState */
     TELEM_FIELD_LOG_FLASH_USED, /* percent of the log flash in use, whole */
 
+    /* The compass (#177, #182): heading in degrees magnetic, 0 to under
+       360, from the module alone, to whole hundredths. FAILED without a
+       compass, or until it is calibrated: never a made-up heading. */
+    TELEM_FIELD_MAG_HEADING,
+
     TELEM_FIELD_COUNT,
 } TelemetryField;
 

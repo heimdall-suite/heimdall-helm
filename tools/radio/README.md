@@ -53,10 +53,12 @@ Telemetry sensors (GX15, CRSF, #43): copy
 `gx15/SCRIPTS/FUNCTIONS/helmtl.lua` to `/SCRIPTS/FUNCTIONS/`, add a
 Special Function to the model, "ON (always) > Lua Script > helmtl", and
 let Telemetry > "Discover new sensors" find `Log` (0 off, 1 recording,
-2 fault) and `Flsh` (blackbox flash in use, %). CRSF has no frame for
-these, so Helm sends its own (0x7E) and the script makes the sensors
-([telemetry.md](../../.docs/architecture/telemetry.md)). Over S.Port
-the same values are DIY sensors 0x5108 and 0x5105 without a script.
+2 fault), `Flsh` (blackbox flash in use, %) and, once the compass is
+calibrated, `MHdg` (compass heading, magnetic, degrees, #182). CRSF has
+no frame for these, so Helm sends its own (0x7E) and the script makes
+the sensors ([telemetry.md](../../.docs/architecture/telemetry.md)).
+Over S.Port the same values are DIY sensors 0x5108, 0x5105 and 0x5107
+without a script.
 
 `helm.lua` only loads the parts in `HELM/`, in two phases (reading, then
 the menu): the X9D ran out of memory compiling the script as one 22 KB

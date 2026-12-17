@@ -93,7 +93,7 @@ static LiveField const kFields[] = {
     {"mag.y", "mag", NULL, "uT", 1, SRC_MAG, 1, NULL},
     {"mag.z", "mag", NULL, "uT", 1, SRC_MAG, 2, NULL},
     {"mag.total", "mag", NULL, "uT", 1, SRC_MAG, 3, NULL},
-    /* Magnetic, tilt-compensated; null until `mag calibrate` (#177). */
+    /* Magnetic, from the module alone; null until `mag calibrate` (#177). */
     {"mag.heading", "mag", NULL, "deg", 1, SRC_MAG, 4, NULL},
 #endif
     /* PitchMode (mapping.h): what the firmware decided, failsafe included. */
