@@ -36,7 +36,7 @@ local RESULTS = { [0] = "done", "too few samples", "not turned enough",
 
 local POLL = 50 -- 10 ms ticks between status reads
 
-local step = "wait" -- wait, error, none, intro, collect, fitted, level, check, done
+local step = "wait" -- wait, error, none, intro, collect, fitted, level, failed, check, done
 local why           -- the error screen's text, or why a finish failed
 local st            -- the last status record
 local fit           -- the calibration's fit when it finished: { radius, residual }
@@ -44,6 +44,7 @@ local queue         -- the next request once the link is free: { typ, body, ok, 
 local lastPoll = 0
 local unsaved = false -- Helm has changes not saved yet
 local dialog
+local failed        -- why the board didn't take a step: { title, lines, buttons }
 
 ---------------------------------------------------------------- requests
 
@@ -210,6 +211,33 @@ local function start_level()
   end)
 end
 
+-- Why the board refused a finish, in words for what to do about it.
+-- seen: the last status before Finish, to tell apart what "poor fit"
+-- was (the level turn's three checks share it).
+local function refused(res, seen, isLevel)
+  if res == 1 then return { "Too few samples.", "Turn it more slowly." } end
+  if res == 2 then
+    if isLevel then return { "Not all the way round yet:", "turn until all 12 boxes are filled." } end
+    return { "Not every direction yet:", "75 % of the sectors are needed." }
+  end
+  if res == 3 then return { "The field is out of range:", "steel or a magnet close by?" } end
+  if res == 4 and seen then
+    if isLevel and seen.vertical > 15 then
+      return { "It tilted while turning: off level by " .. tenths(seen.vertical) .. " uT,", "1.5 at most. Keep it flat, turn it slower." }
+    end
+    if seen.residual > 50 then
+      return { "Not a clean fit (" .. tenths(seen.residual) .. " %): steel close by,", "or it was set down near some." }
+    end
+    if isLevel then return { "Too far off the calibration:", "calibrate again here, then the level turn." } end
+  end
+  return { RESULTS[res] or ("result " .. res) }
+end
+
+local function fail(title, lines, again, other)
+  failed = { title = title, lines = lines, buttons = { again, other } }
+  step = "failed"
+end
+
 ---------------------------------------------------------------- steps
 
 local function intro(body, foot)
@@ -257,8 +285,8 @@ local function collect(body, foot)
           why = nil
           step = "fitted"
         else
-          why = "Not done: " .. (RESULTS[res] or ("result " .. res))
-          step = "intro"
+          fail("1/3 Not accepted", refused(res, seen, false), { "Start over", start_cal, true },
+            { "Leave", function() step = "intro" end })
         end
       end)
     end, s.coverage >= 75 and has(F_FITTED) },
@@ -294,14 +322,15 @@ local function level(body, foot)
   k:text(rows[3], why or info, { color = why and t.warn or nil })
   buttons(foot, {
     { "Finish", function()
+      local seen = st
       action(LEVEL_FINISH, function(res)
         if res == 0 then
           unsaved = true
           why = nil
           step = "check"
         else
-          why = "Not done: " .. (RESULTS[res] or ("result " .. res))
-          step = "fitted"
+          fail("2/3 Not accepted", refused(res, seen, true), { "Turn again", start_level, true },
+            { "Skip", function() step = "check" end })
         end
       end)
     end, s.coverage >= 100 and has(F_FITTED) },
@@ -325,13 +354,23 @@ local function check(body, foot)
   })
 end
 
+local function failed_step(body, foot)
+  local t = k.t
+  local lines = { "The board didn't take it:" }
+  for _, s in ipairs(failed.lines) do lines[#lines + 1] = s end
+  lines[#lines + 1] = { "Nothing changed from this try." }
+  local rest = message(body, lines)
+  lcd.drawFilledRectangle(rest.x - t.pad, body.y + 1, 4, body.h - 2, t.warn)
+  buttons(foot, failed.buttons)
+end
+
 local function done(body, foot)
   message(body, { why or "" })
   buttons(foot, { { "Leave", leave, true } })
 end
 
 local TITLES = { intro = "Helm compass", collect = "1/3 Every direction", fitted = "1/3 Calibrated",
-  level = "2/3 Level turn", check = "3/3 Check the heading", done = "Helm compass" }
+  level = "2/3 Level turn", failed = "", check = "3/3 Check the heading", done = "Helm compass" }
 
 local function draw()
   local t = k.t
@@ -362,12 +401,17 @@ local function draw()
     end
     return
   end
-  local body, foot = k:page(TITLES[step] .. (unsaved and " *" or ""), { back = back, right = "CRSF" })
-  body = L.inset(body, t.gap)
+  local title = step == "failed" and failed.title or TITLES[step]
+  local body = k:page(title .. (unsaved and " *" or ""), { back = back, right = "CRSF", foot = false })
+  -- Buttons big enough to hit in a hurry, above the screen's edge.
+  local parts = L.rows(L.inset(body, t.gap), { "*", 52 }, t.gap)
+  local foot
+  body, foot = parts[1], parts[2]
   if step == "intro" then intro(body, foot)
   elseif step == "collect" then collect(body, foot)
   elseif step == "fitted" then fitted(body, foot)
   elseif step == "level" then level(body, foot)
+  elseif step == "failed" then failed_step(body, foot)
   elseif step == "check" then check(body, foot)
   else done(body, foot) end
 end

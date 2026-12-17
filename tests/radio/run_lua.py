@@ -537,9 +537,10 @@ def compass_scenario(lua_mod, helm, link, sd, radio):
     r.tap("Start")
     check("compass: a step shows the sectors", until("25 %, 75 needed"))
     r.tap("Finish")
-    check("compass: finishing early says why", "Not done: not turned enough" in r.lines())
+    check("compass: finishing early says why, on its own screen",
+          "1/3 Not accepted" in r.lines() and "75 % of the sectors are needed." in r.lines())
 
-    r.tap("Start")
+    r.tap("Start over")
     check("compass: all sectors", until("100 %, 75 needed"))
     check("compass: the fit as it goes", until("field 48.2 uT, fit 1.4 %"))
     r.tap("Finish")
@@ -549,6 +550,11 @@ def compass_scenario(lua_mod, helm, link, sd, radio):
 
     r.tap("Level turn")
     check("compass: the level turn", until("Turned") and until("Off level 0.6 uT"))
+    r.tap("Finish")
+    check("compass: a level turn finished early is refused, with why",
+          "2/3 Not accepted *" in r.lines() and "turn until all 12 boxes are filled." in r.lines())
+    r.tap("Turn again")
+    check("compass: and turned again", until("Turned") and until("Off level 0.6 uT"))
     check("compass: turned all the way", until("100 %"))
     r.tap("Finish")
     check("compass: heading to check", "3/3 Check the heading *" in r.lines() and until("123"))
