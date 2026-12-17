@@ -71,6 +71,13 @@ controller's IMU or attitude.
   (noise is well under 1 %; more is a field that bends as the module
   moves); the radius an Earth field (15–100 µT); and the soft-iron
   matrix within what the params hold.
+- **Flat turn after it** (`mag level`, #180): the module turned once
+  around, level, at one spot. A level-only heading depends mostly on the
+  horizontal circle's centre, and a tumbling calibration near steel can
+  miss it by a few µT (on a nailed floor: ±25°). A circle fitted to the
+  corrected horizontal field gives the centre; the offset moves by it. If
+  the vertical part moves more than 1.5 µT around the turn, the module
+  wasn't level or that spot isn't clean, and it's refused.
 - **Chip in the module**: a fact per module (`kChipToModule` in
   `mag.c`): the Holybro M9N's IST8310 has forward +Y, right +X, down +Z.
   Checked on the bench, N/E/S/W.

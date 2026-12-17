@@ -112,6 +112,58 @@ void mag_cal_status(MagCal const *cal, MagCalStatus *out);
    near identity. Written only on OK. */
 MagCalResult mag_cal_finish(MagCal const *cal, float offset_ut[3], float soft[3][3]);
 
+/* The flat turn (#180): after the calibration, the module turned once
+   around, level, at one spot. The heading needs only the field's
+   horizontal part, so its circle's centre is what matters most, and a
+   tumbling calibration near steel (a nailed floor, 2026-12-17) can miss
+   it by a few uT: tens of degrees. A circle fitted to the corrected
+   horizontal field over a flat turn gives that centre; the offset moves
+   by it. In boat axes (forward, right, down), corrected. */
+#define MAG_LEVEL_BINS 12U             /* 30 deg each: a full turn fills all */
+#define MAG_LEVEL_MIN_SAMPLES 60U
+#define MAG_LEVEL_MIN_STEP_UT 1.0f     /* as MAG_CAL_MIN_STEP_UT */
+#define MAG_LEVEL_MIN_RADIUS_UT 5.0f   /* the Earth's horizontal field: 0 at the magnetic poles, 17 here */
+#define MAG_LEVEL_MAX_RADIUS_UT 60.0f
+#define MAG_LEVEL_MAX_SHIFT_UT 10.0f   /* more: the calibration or the spot is wrong, not off by a little */
+#define MAG_LEVEL_MAX_RESIDUAL_PCT 5.0f
+/* The vertical part, standard deviation: flat and at a clean spot, it
+   barely moves as the module turns. More: tilted, or steel near that
+   spot (on the nailed floor, about 1 uT). */
+#define MAG_LEVEL_MAX_VERTICAL_SPREAD_UT 1.5f
+
+typedef struct {
+    uint32_t samples;
+    /* Circle fit x^2 + y^2 = a x + b y + c: its sums. */
+    double sx, sy, sxx, sxy, syy, st, stx, sty, stt;
+    double sz, szz; /* the vertical part */
+    uint16_t bins;  /* bit per MAG_LEVEL_BINS sector of the horizontal direction */
+    bool haveLast;
+    float last[3];
+} MagLevel;
+
+typedef struct {
+    bool fitted;
+    uint8_t turned_pct; /* sectors filled */
+    uint16_t bins;      /* which: bit n, the field 30n-30n+30 deg from ahead towards the right */
+    float centre_ut[2]; /* forward, right */
+    float radius_ut;
+    float residual_pct;
+    float vertical_spread_ut;
+} MagLevelStatus;
+
+void mag_level_start(MagLevel *level);
+void mag_level_add(MagLevel *level, float const boat_ut[3]);
+void mag_level_status(MagLevel const *level, MagLevelStatus *out);
+
+/* The centre (forward, right, uT) to take off the corrected field.
+   Written only on OK: TOO_FEW, NOT_TURNED (not every sector), FIELD_RANGE
+   (the radius), POOR_FIT (not a circle, not level or not a clean spot,
+   or a shift over MAG_LEVEL_MAX_SHIFT_UT). */
+MagCalResult mag_level_finish(MagLevel const *level, float centre_ut[2]);
+
+/* m x = b, 3x3. False if singular. */
+bool mag_cal_solve3(float const m[3][3], float const b[3], float x[3]);
+
 /* Heading from a corrected field in the boat's axes (forward, right,
    down), the compass level: 0-360, clockwise from magnetic north seen
    from above. The module alone, no attitude (#177): right while level,

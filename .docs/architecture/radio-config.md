@@ -69,7 +69,8 @@ interface IRadioConfigService
 
     // Optional, by capability bit:
     ParamResult Reboot();                          // for settings flagged reboot-only
-    ActionResult RunAction(byte action);           // e.g. imu.calibrate, as `cfg` has
+    ActionResult RunAction(byte action);           // e.g. the compass calibration (#180)
+    ActionStatus GetActionStatus(byte group);      // how a running action is doing
 }
 ```
 
@@ -197,6 +198,7 @@ A reply's body starts with a status byte: a `ParamResult` (below 0x80:
 | 0x82 | Not from the radio: the setting carries `PARAM_FLAG_NO_RADIO` |
 | 0x83 | Bad version: the request's protocol version isn't 1 |
 | 0x84 | Too big: the reply wouldn't fit 255 bytes (a firmware bug) |
+| 0x85 | Unknown action: an action or status group this firmware doesn't have |
 
 A reply whose status isn't ok has nothing after the status byte.
 
@@ -207,14 +209,39 @@ row parse without guessing.
 
 | Type | Request body | Reply body, after the status byte |
 |---|---|---|
-| 0x01 Info | none | version (u8), capabilities (u8, bits: 0 Reboot, 1 RunAction; none set yet), flags (u8, bit 0: unsaved changes), setting count (u16), max message length (u8), UART ports (u16), I2C ports (u16), board name (str), fw version (str) |
+| 0x01 Info | none | version (u8), capabilities (u8, bits: 0 Reboot (not yet), 1 RunAction and ActionStatus, set on boards with a compass port), flags (u8, bit 0: unsaved changes), setting count (u16), max message length (u8), UART ports (u16), I2C ports (u16), board name (str), fw version (str) |
 | 0x02 ParamMeta | id (u16) | id (u16), type (u8: 0 u32, 1 i32), kind (u8), unit (u8), flags (u8), min (u32), max (u32), default (u32), name (str), choices (str) |
 | 0x03 GetValues | first id (u16), count (u8) | first id (u16), count (u8), the values (u32 each) |
 | 0x04 SetValue | id (u16), value (u32) | nothing more |
 | 0x05 Save | none | nothing more |
 | 0x06 Revert | none | nothing more; the saved values are back in RAM |
 | 0x10 Reboot | none | nothing more, then the reboot |
-| 0x11 RunAction | action (u8) | nothing more |
+| 0x11 RunAction | action (u8) | result (u8) |
+| 0x12 ActionStatus | group (u8) | group (u8), then the group's record |
+
+**Actions** (#180, `lib/radio_cfg/radio_cfg_actions.h`). RunAction
+starts or finishes something that takes the user's hands, the compass
+calibration first: the radio starts it, polls ActionStatus while the user
+turns the boat, then finishes it. RunAction's status is ok unless the
+action is unknown; what the action itself made of it is the result byte.
+A retried RunAction gets its reply again and doesn't run twice, as Save.
+What an action sets is unsaved, as any other change: the script saves
+when the user confirms.
+
+| Action | What | Result |
+|---|---|---|
+| 0x01 / 0x02 / 0x03 | Compass calibration: start, finish, cancel (`mag calibrate`) | 0 ok, 1 too few samples, 2 not turned every way, 3 not the Earth's field, 4 poor fit (steel near?), 5 busy |
+| 0x04 / 0x05 / 0x06 | Flat turn after it: start, finish, cancel (`mag level`) | as above, and 6 not calibrated yet |
+
+Group 0x01, the compass: state (u8: 0 idle, 1 calibrating, 2 calibration
+timed out, 3 flat turn, 4 flat turn timed out), flags (u8: 0x01 compass
+found, 0x02 calibrated, 0x04 heading valid, 0x08 the running one has a
+fit), then in tenths: field total (u16, uT), heading (u16, degrees), and
+samples (u16), outliers left out (u16), coverage (u8, %), sectors (u32:
+24 bits while calibrating, 12 in the flat turn, as `mag calibrate
+status`'s `cells`), radius (u16, tenths uT), residual (u16, tenths %),
+vertical spread (u16, tenths uT, the flat turn). 21 bytes: five S.Port
+chunks, about 0.2 s.
 
 `kind`, `unit` and the flag bits are `lib/params`' own numbers
 (`ParamKind`, `ParamUnit`, `PARAM_FLAG_*`), so the radio and `cfg` read

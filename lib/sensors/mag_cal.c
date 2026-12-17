@@ -410,6 +410,157 @@ MagCalResult mag_cal_finish(MagCal const *cal, float offset_ut[3], float soft[3]
     return MAG_CAL_OK;
 }
 
+/* ---- The flat turn (#180) ---- */
+
+void mag_level_start(MagLevel *level) {
+    memset(level, 0, sizeof(*level));
+}
+
+void mag_level_add(MagLevel *level, float const boat_ut[3]) {
+    for (int i = 0; i < 3; i++) {
+        if (!isfinite(boat_ut[i])) {
+            return;
+        }
+    }
+    if (level->haveLast) {
+        float step2 = 0.0f;
+        for (int i = 0; i < 3; i++) {
+            float const d = boat_ut[i] - level->last[i];
+            step2 += d * d;
+        }
+        if (step2 < MAG_LEVEL_MIN_STEP_UT * MAG_LEVEL_MIN_STEP_UT) {
+            return;
+        }
+    }
+    level->haveLast = true;
+    memcpy(level->last, boat_ut, sizeof(level->last));
+
+    double const x = (double)boat_ut[0];
+    double const y = (double)boat_ut[1];
+    double const z = (double)boat_ut[2];
+    double const t = x * x + y * y;
+    level->sx += x;
+    level->sy += y;
+    level->sxx += x * x;
+    level->sxy += x * y;
+    level->syy += y * y;
+    level->st += t;
+    level->stx += t * x;
+    level->sty += t * y;
+    level->stt += t * t;
+    level->sz += z;
+    level->szz += z * z;
+    level->samples++;
+
+    /* The direction as it is: the calibration has the centre near 0,
+       close enough for 30 deg sectors. */
+    double angle = atan2(y, x);
+    if (angle < 0.0) {
+        angle += 2.0 * 3.14159265358979;
+    }
+    unsigned bin = (unsigned)(angle / (2.0 * 3.14159265358979) * (double)MAG_LEVEL_BINS);
+    bin = bin < MAG_LEVEL_BINS ? bin : MAG_LEVEL_BINS - 1U;
+    level->bins |= (uint16_t)(1U << bin);
+}
+
+/* x^2 + y^2 = a x + b y + c through the samples: into abc. */
+static bool level_fit(MagLevel const *level, double abc[3]) {
+    if (level->samples < 3U) {
+        return false;
+    }
+    double const n = (double)level->samples;
+    double const m[9] = {level->sxx, level->sxy, level->sx, level->sxy, level->syy, level->sy, level->sx, level->sy, n};
+    memcpy(s.m3, m, sizeof(m));
+    s.rhs[0] = level->stx;
+    s.rhs[1] = level->sty;
+    s.rhs[2] = level->st;
+    return solve(s.m3, s.rhs, abc, 3);
+}
+
+void mag_level_status(MagLevel const *level, MagLevelStatus *out) {
+    memset(out, 0, sizeof(*out));
+    unsigned filled = 0U;
+    for (unsigned i = 0U; i < MAG_LEVEL_BINS; i++) {
+        filled += (level->bins >> i) & 1U;
+    }
+    out->turned_pct = (uint8_t)(filled * 100U / MAG_LEVEL_BINS);
+    out->bins = level->bins;
+    if (level->samples > 1U) {
+        double const n = (double)level->samples;
+        double const meanZ = level->sz / n;
+        double const varZ = level->szz / n - meanZ * meanZ;
+        out->vertical_spread_ut = (float)(varZ > 0.0 ? sqrt(varZ) : 0.0);
+    }
+    double abc[3];
+    if (!level_fit(level, abc)) {
+        return;
+    }
+    double const cx = abc[0] / 2.0;
+    double const cy = abc[1] / 2.0;
+    double const r2 = abc[2] + cx * cx + cy * cy;
+    if (!(r2 > 0.0)) {
+        return;
+    }
+    double const n = (double)level->samples;
+    double const a = abc[0];
+    double const b = abc[1];
+    double const c = abc[2];
+    /* Mean of (t - a x - b y - c)^2, from the sums; r - R is about
+       that error over 2R. */
+    double const e2 = (level->stt - 2.0 * (a * level->stx + b * level->sty + c * level->st) + a * a * level->sxx +
+                       b * b * level->syy + c * c * n + 2.0 * a * b * level->sxy + 2.0 * a * c * level->sx +
+                       2.0 * b * c * level->sy) /
+                      n;
+    out->fitted = true;
+    out->centre_ut[0] = (float)cx;
+    out->centre_ut[1] = (float)cy;
+    out->radius_ut = (float)sqrt(r2);
+    out->residual_pct = (float)(e2 > 0.0 ? 100.0 * sqrt(e2) / (2.0 * r2) : 0.0);
+}
+
+MagCalResult mag_level_finish(MagLevel const *level, float centre_ut[2]) {
+    if (level->samples < MAG_LEVEL_MIN_SAMPLES) {
+        return MAG_CAL_TOO_FEW;
+    }
+    MagLevelStatus st;
+    mag_level_status(level, &st);
+    if (!st.fitted || st.turned_pct < 100U) {
+        return MAG_CAL_NOT_TURNED;
+    }
+    if (st.radius_ut < MAG_LEVEL_MIN_RADIUS_UT || st.radius_ut > MAG_LEVEL_MAX_RADIUS_UT) {
+        return MAG_CAL_FIELD_RANGE;
+    }
+    float const shift = sqrtf(st.centre_ut[0] * st.centre_ut[0] + st.centre_ut[1] * st.centre_ut[1]);
+    if (st.residual_pct > MAG_LEVEL_MAX_RESIDUAL_PCT || st.vertical_spread_ut > MAG_LEVEL_MAX_VERTICAL_SPREAD_UT ||
+        shift > MAG_LEVEL_MAX_SHIFT_UT) {
+        return MAG_CAL_POOR_FIT;
+    }
+    centre_ut[0] = st.centre_ut[0];
+    centre_ut[1] = st.centre_ut[1];
+    return MAG_CAL_OK;
+}
+
+bool mag_cal_solve3(float const m[3][3], float const b[3], float x[3]) {
+    float const det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+                      m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+                      m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if (fabsf(det) < 1e-9f) {
+        return false;
+    }
+    for (int k = 0; k < 3; k++) {
+        float c[3][3];
+        for (int r = 0; r < 3; r++) {
+            for (int j = 0; j < 3; j++) {
+                c[r][j] = j == k ? b[r] : m[r][j];
+            }
+        }
+        x[k] = (c[0][0] * (c[1][1] * c[2][2] - c[1][2] * c[2][1]) - c[0][1] * (c[1][0] * c[2][2] - c[1][2] * c[2][0]) +
+                c[0][2] * (c[1][0] * c[2][1] - c[1][1] * c[2][0])) /
+               det;
+    }
+    return true;
+}
+
 bool mag_heading_deg(float const field_boat[3], float *heading_deg) {
     float const ahead = field_boat[0];
     float const right = field_boat[1];

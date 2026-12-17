@@ -36,7 +36,8 @@ def check(what, ok):
 def build_sim(out):
     exe = str(pathlib.Path(out) / "helm_sim.exe")
     srcs = ["tests/radio/helm_sim.c", "lib/radio_cfg/radio_cfg.c", "lib/params/params.c",
-            "tests/stubs/fake_flash.c", "tests/stubs/fake_rtos.c"]
+            "tests/stubs/fake_flash.c", "tests/stubs/fake_rtos.c",
+            "tests/stubs/fake_radio_actions.c"]
     incs = ["tests/stubs", "lib/radio_cfg", "lib/params", "lib/supervisor", "lib/pipeline"]
     subprocess.run(["gcc", "-std=gnu11", "-O2", *("-I" + str(ROOT / i) for i in incs),
                     *(str(ROOT / s) for s in srcs), "-o", exe], check=True)
