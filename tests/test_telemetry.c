@@ -11,6 +11,7 @@
 #include "battery.h"
 #include "fake_rtos.h"
 #include "gps.h"
+#include "mag.h"
 #include "mapping.h"
 
 static int failures;
@@ -35,6 +36,12 @@ void gps_get_latest(GpsFix *out) {
     out->status = SENSOR_STATUS_FAILED;
 }
 
+static MagSample magSample = {.status = SENSOR_STATUS_OK};
+
+void mag_get_latest(MagSample *out) {
+    *out = magSample;
+}
+
 void mapping_get_latest(MappingFrame *out) {
     *out = (MappingFrame){0};
     out->pitchTarget = RX_CHANNEL_RAW_CENTER;
@@ -55,6 +62,21 @@ int main(void) {
     TelemetryEntry v = get(TELEM_FIELD_BATTERY_VOLTAGE);
     check("after a pass: OK, 7.4 V", v.status == TELEM_STATUS_OK && v.value > 7.39f && v.value < 7.41f);
     check("no fix: GPS FAILED", get(TELEM_FIELD_GPS_LATITUDE).status == TELEM_STATUS_FAILED);
+
+    /* The compass heading (#182): only once calibrated, to hundredths. */
+    check("compass not calibrated: heading FAILED", get(TELEM_FIELD_MAG_HEADING).status == TELEM_STATUS_FAILED);
+    magSample.heading_valid = true;
+    magSample.heading_deg = 123.456f;
+    fake_run_task(fake_last_task, 1);
+    v = get(TELEM_FIELD_MAG_HEADING);
+    check("calibrated: heading OK, 123.46", v.status == TELEM_STATUS_OK && v.value > 123.455f && v.value < 123.465f);
+    magSample.heading_deg = 359.996f;
+    fake_run_task(fake_last_task, 1);
+    check("359.996 rounds to 0, never 360", get(TELEM_FIELD_MAG_HEADING).value == 0.0f);
+    magSample.status = SENSOR_STATUS_FAILED;
+    fake_run_task(fake_last_task, 1);
+    check("compass lost: heading FAILED", get(TELEM_FIELD_MAG_HEADING).status == TELEM_STATUS_FAILED);
+    v = get(TELEM_FIELD_BATTERY_VOLTAGE);
 
     /* The gather task stops: values age. */
     uint32_t const setAt = v.last_updated_ms;

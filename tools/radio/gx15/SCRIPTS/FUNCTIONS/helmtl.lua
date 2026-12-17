@@ -8,14 +8,17 @@
 --
 -- Install: copy to /SCRIPTS/FUNCTIONS/ on the SD card, then in the
 -- model's Special Functions add "ON (always) > Lua Script > helmtl".
--- Then Telemetry > Discover new sensors finds Log and Flsh.
+-- Then Telemetry > Discover new sensors finds Log, Flsh and, on a board
+-- with a calibrated compass, MHdg.
 
 local FRAME = 0x7E
 local VERSION = 1
 
--- id = { name, unit, precision }. EdgeTX units: 0 raw, 13 percent.
+-- id = { name, unit, precision }. EdgeTX units: 0 raw, 13 percent,
+-- 20 degrees.
 local SENSORS = {
   [0x5105] = { "Flsh", 13, 0 }, -- blackbox flash in use, %
+  [0x5107] = { "MHdg", 20, 2 }, -- compass heading, magnetic, centidegrees (#182)
   [0x5108] = { "Log", 0, 0 },   -- blackbox: 0 off, 1 recording, 2 fault
 }
 

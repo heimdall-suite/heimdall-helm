@@ -229,6 +229,8 @@ static const char *telemetry_field_name(TelemetryField field) {
             return "log_state";
         case TELEM_FIELD_LOG_FLASH_USED:
             return "log_flash_pct";
+        case TELEM_FIELD_MAG_HEADING:
+            return "mag_heading";
         case TELEM_FIELD_COUNT:
             break;
     }

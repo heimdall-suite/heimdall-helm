@@ -20,6 +20,9 @@
 #if HELM_FEATURE_ATTITUDE
 #include "attitude_task.h"
 #endif
+#if HELM_HAS_EXT_I2C
+#include "mag.h"
+#endif
 #if configGENERATE_RUN_TIME_STATS
 #include "board_hal.h" /* SystemCoreClock */
 #include "runtime_stats.h"
@@ -38,7 +41,7 @@
    value did the same, but cost ~90 B of heap each (#163). */
 static TelemetryEntry fields[TELEM_FIELD_COUNT];
 
-#if HELM_HAS_BARO || HELM_HAS_BATTERY_SENSE || HELM_HAS_GPS_UART_TRANSPORT
+#if HELM_HAS_BARO || HELM_HAS_BATTERY_SENSE || HELM_HAS_GPS_UART_TRANSPORT || HELM_HAS_EXT_I2C
 /* The two status types have the same tiers but are kept apart on
    purpose. No default case, so -Wswitch flags a new tier. */
 static TelemetryStatus sensor_status_to_telemetry_status(SensorStatus status) {
@@ -52,7 +55,7 @@ static TelemetryStatus sensor_status_to_telemetry_status(SensorStatus status) {
     }
     return TELEM_STATUS_FAILED;
 }
-#endif /* HELM_HAS_BARO || HELM_HAS_BATTERY_SENSE || HELM_HAS_GPS_UART_TRANSPORT */
+#endif /* HELM_HAS_BARO || HELM_HAS_BATTERY_SENSE || HELM_HAS_GPS_UART_TRANSPORT || HELM_HAS_EXT_I2C */
 
 #if HELM_HAS_BATTERY_SENSE
 /* Static sample: BatterySample holds every voltage input, and on
@@ -80,6 +83,21 @@ static void gather_attitude(void) {
                                                                                          : TELEM_STATUS_FAILED;
     telemetry_set(TELEM_FIELD_ATTITUDE_PITCH, est.pitch_deg, status);
     telemetry_set(TELEM_FIELD_ATTITUDE_ROLL, est.roll_deg, status);
+}
+#endif
+
+#if HELM_HAS_EXT_I2C
+/* The heading to whole hundredths, 359.996 wrapping to 0, so every
+   adapter's centidegrees are the same and never 36000 (#182). */
+static void gather_mag(void) {
+    static MagSample m; /* off the stack, as gather_battery() */
+    mag_get_latest(&m);
+    float heading = (float)(int32_t)(m.heading_deg * 100.0f + 0.5f) / 100.0f;
+    if (heading >= 360.0f || heading < 0.0f) {
+        heading = 0.0f;
+    }
+    telemetry_set(TELEM_FIELD_MAG_HEADING, heading,
+                  m.heading_valid ? sensor_status_to_telemetry_status(m.status) : TELEM_STATUS_FAILED);
 }
 #endif
 
@@ -137,6 +155,10 @@ static void telemetry_gather_task(void *arg) {
 
 #if HELM_HAS_BATTERY_SENSE
         gather_battery();
+#endif
+
+#if HELM_HAS_EXT_I2C
+        gather_mag();
 #endif
 
 #if HELM_HAS_GPS_UART_TRANSPORT

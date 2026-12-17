@@ -289,31 +289,38 @@ static void send_attitude(void) {
 }
 
 /* Helm's own values (crsf_telemetry.h), those the table has. False if
-   none, so the slot goes to the rotation. The IDs are sport.c's. */
-static bool send_helm_values(void) {
+   none, so the slot goes to the rotation. The IDs are sport.c's. Not
+   inlined: the task's own frame stays under the CI limit (#182). */
+__attribute__((noinline)) static bool send_helm_values(void) {
     static struct {
         TelemetryField field;
         uint16_t id;
+        float scale; /* the S.Port encoding's: 100 for centidegrees */
     } const kValues[] = {
-        {TELEM_FIELD_LOG_FLASH_USED, 0x5105U},
-        {TELEM_FIELD_LOG_STATE, 0x5108U},
+        {TELEM_FIELD_LOG_FLASH_USED, 0x5105U, 1.0f},
+        {TELEM_FIELD_LOG_STATE, 0x5108U, 1.0f},
+#if HELM_HAS_EXT_I2C
+        {TELEM_FIELD_MAG_HEADING, 0x5107U, 100.0f}, /* the compass heading (#182) */
+#endif
     };
-    uint16_t ids[sizeof(kValues) / sizeof(kValues[0])];
-    int32_t values[sizeof(kValues) / sizeof(kValues[0])];
+    /* Off the stack, as the payload. Only this task calls it. */
+    static uint16_t ids[sizeof(kValues) / sizeof(kValues[0])];
+    static int32_t values[sizeof(kValues) / sizeof(kValues[0])];
     size_t count = 0;
     for (size_t i = 0; i < sizeof(kValues) / sizeof(kValues[0]); i++) {
         TelemetryEntry e;
         telemetry_get(kValues[i].field, &e);
         if (e.status == TELEM_STATUS_OK) {
             ids[count] = kValues[i].id;
-            values[count] = (int32_t)(e.value + (e.value < 0.0f ? -0.5f : 0.5f));
+            float const v = e.value * kValues[i].scale;
+            values[count] = (int32_t)(v + (v < 0.0f ? -0.5f : 0.5f));
             count++;
         }
     }
     if (count == 0U) {
         return false;
     }
-    unsigned char payload[3U + sizeof(kValues) / sizeof(kValues[0]) * CRSF_HELM_VALUE_BYTES];
+    static unsigned char payload[3U + sizeof(kValues) / sizeof(kValues[0]) * CRSF_HELM_VALUE_BYTES];
     size_t const len = crsf_telemetry_values_payload(ids, values, count, payload, sizeof(payload));
     (void)rx_crsf_send_frame(CRSF_TYPE_HELM_VALUES, payload, (uint8_t)len);
     return true;
