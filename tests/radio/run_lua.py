@@ -165,6 +165,7 @@ class Radio:
         self.helm, self.link, self.sd, self.radio = helm, link, sd, radio
         self.rssi = 100
         self.inbox = []
+        self.answers_held = False  # CRSF: replies wait, as on a slow link
         self.lua = lua_mod.LuaRuntime(unpack_returned_tuples=True)
         py = self.lua.table_from({
             "rssi": lambda: self.rssi,
@@ -209,7 +210,7 @@ class Radio:
         return True
 
     def crsf_pop(self):
-        if self.link != "c" or not self.inbox:
+        if self.link != "c" or self.answers_held or not self.inbox:
             return None
         return 0x7B, self.lua.table_from([0xEA, 0xC8] + self.inbox.pop(0))
 
@@ -556,7 +557,27 @@ def compass_scenario(lua_mod, helm, link, sd, radio):
     r.tap("Turn again")
     check("compass: and turned again", until("Turned") and until("Off level 0.6 uT"))
     check("compass: turned all the way", until("100 %"))
-    r.tap("Finish")
+    # A double tap over a slow link: the second comes before the answer.
+    actions = []
+    helm_send = helm.send
+
+    def slow_send(to, chunk):
+        if chunk[0] & 0x80 and chunk[2] == 0x11:
+            actions.append(chunk[5])
+        return helm_send(to, chunk)
+
+    y, x = next((t[0], t[1]) for t in r.frame if t[2] == "Finish")
+    helm.send = slow_send
+    r.answers_held = True
+    for _ in range(2):
+        r.step(r.lua.globals()["EVT_TOUCH_FIRST"], {"x": x + 2, "y": y + 4})
+        r.step(r.lua.globals()["EVT_TOUCH_TAP"], {"x": x + 2, "y": y + 4})
+        for _ in range(4):
+            r.step()
+    r.answers_held = False
+    r.settle()
+    helm.send = helm_send
+    check("compass: a double tap finishes once (%s)" % actions, actions == [5])
     check("compass: heading to check", "3/3 Check the heading *" in r.lines() and until("123"))
 
     r.key("EXIT")

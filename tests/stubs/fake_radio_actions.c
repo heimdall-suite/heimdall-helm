@@ -71,7 +71,11 @@ uint8_t radio_cfg_action_run(uint8_t action, uint8_t *result) {
         }
         break;
     case RADIO_ACTION_MAG_LEVEL_FINISH:
-        *result = state == RADIO_MAG_STATE_LEVEL_TURN && coverage >= 100U ? RADIO_ACTION_OK : RADIO_ACTION_NOT_TURNED;
+        if (state != RADIO_MAG_STATE_LEVEL_TURN) {
+            *result = RADIO_ACTION_TOO_FEW;
+        } else if (coverage < 100U) {
+            *result = RADIO_ACTION_NOT_TURNED;
+        }
         state = RADIO_MAG_STATE_IDLE;
         break;
     default: /* the cancels */

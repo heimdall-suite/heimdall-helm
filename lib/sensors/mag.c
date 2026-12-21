@@ -406,13 +406,10 @@ void mag_level_turn_progress(MagLevelProgress *out) {
     xSemaphoreGive(calMutex);
 }
 
-MagCalResult mag_level_turn_finish(float shift_ut[3]) {
+/* Under calMutex. */
+static MagCalResult level_turn_apply(float shift_ut[3]) {
     float centre[2];
-    xSemaphoreTake(calMutex, portMAX_DELAY);
-    levelStarted = false;
-    levelRunning = false;
     MagCalResult const r = mag_level_finish(&level, centre);
-    xSemaphoreGive(calMutex);
     if (r != MAG_CAL_OK) {
         return r;
     }
@@ -438,6 +435,21 @@ MagCalResult mag_level_turn_finish(float shift_ut[3]) {
     }
 #endif
     reloadNow = true;
+    return r;
+}
+
+/* Each turn counts once: the shift is added to the offset, so finishing
+   the same turn again (a double tap on the radio) would add it twice.
+   Busy set nothing, so then the turn stays, to be finished again. */
+MagCalResult mag_level_turn_finish(float shift_ut[3]) {
+    MagCalResult r = MAG_CAL_TOO_FEW; /* no turn started: no samples */
+    xSemaphoreTake(calMutex, portMAX_DELAY);
+    if (levelStarted) {
+        r = level_turn_apply(shift_ut);
+        levelRunning = false;
+        levelStarted = r == MAG_CAL_BUSY;
+    }
+    xSemaphoreGive(calMutex);
     return r;
 }
 

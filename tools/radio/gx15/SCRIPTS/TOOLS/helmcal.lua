@@ -41,6 +41,7 @@ local why           -- the error screen's text, or why a finish failed
 local st            -- the last status record
 local fit           -- the calibration's fit when it finished: { radius, residual }
 local queue         -- the next request once the link is free: { typ, body, ok, err }
+local pending = false -- a button's request is queued or on its way
 local lastPoll = 0
 local unsaved = false -- Helm has changes not saved yet
 local dialog
@@ -48,9 +49,22 @@ local failed        -- why the board didn't take a step: { title, lines, buttons
 
 ---------------------------------------------------------------- requests
 
--- One request at a time; the status reads give way to this.
-local function send(typ, body, ok, err)
-  queue = { typ, body, ok, err or function(s) k:toast(P.status_text(s), "warn") end }
+-- One request at a time; the status reads give way to this. A button
+-- pressed before the last one is answered does nothing: a double tap
+-- mustn't run an action twice.
+local function send(typ, body, ok)
+  if pending then
+    k:toast("Wait, still sending", "warn")
+    return
+  end
+  pending = true
+  queue = { typ, body, function(r)
+    pending = false
+    ok(r)
+  end, function(s)
+    pending = false
+    k:toast(P.status_text(s), "warn")
+  end }
 end
 
 local function read_status(r)
