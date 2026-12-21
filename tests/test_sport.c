@@ -153,6 +153,16 @@ static void test_encoding(void) {
     check_eq("time 23:59:59 -> 0x173B3B00", sport_encode_value(SPORT_ENCODE_GPS_TIME, 235959.0f), 0x173B3B00);
     check_eq("time 00:00:00 -> 0, low byte 0 = a time", sport_encode_value(SPORT_ENCODE_GPS_TIME, 0.0f), 0);
 
+    /* 0x5107, the compass heading (#182): AoA's plain centidegrees. */
+    check_eq("heading 123.45 deg -> 12345", sport_encode_value(SPORT_ENCODE_CENTIDEGREES, 123.45f), 12345);
+    check_eq("heading 359.99 deg -> 35999", sport_encode_value(SPORT_ENCODE_CENTIDEGREES, 359.99f), 35999);
+    int headingAt = -1;
+    for (int i = 0; i < (int)SPORT_FIELD_COUNT; i++) {
+        headingAt = sport_fields[i].field == TELEM_FIELD_MAG_HEADING ? i : headingAt;
+    }
+    check("heading on 0x5107, in centidegrees", headingAt >= 0 && sport_fields[headingAt].dataId == 0x5107 &&
+                                                    sport_fields[headingAt].encode == SPORT_ENCODE_CENTIDEGREES);
+
     /* EdgeTX sets its clock on the time, with the date it has: date first. */
     int dateAt = -1, timeAt = -1;
     for (int i = 0; i < (int)SPORT_FIELD_COUNT; i++) {

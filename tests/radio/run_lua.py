@@ -647,7 +647,7 @@ def sensors_scenario(lua_mod):
     frames = [
         (0x7B, [0xEA, 0xC8, 1, 2, 3]),  # radio config: not this script's
         (0x7E, [0xEA, 0xC8, 1, 0x05, 0x51, 42, 0, 0, 0, 0x08, 0x51, 0xFE, 0xFF, 0xFF, 0xFF,
-                0x99, 0x99, 1, 0, 0, 0]),  # flash, log, an unknown ID
+                0x99, 0x99, 1, 0, 0, 0, 0x07, 0x51, 0x39, 0x30, 0, 0]),  # flash, log, an unknown ID, heading
         (0x7E, [0xEA, 0xC8, 2, 0x05, 0x51, 7, 0, 0, 0]),  # another version: ignored
     ]
     queue = list(frames)
@@ -669,7 +669,8 @@ def sensors_scenario(lua_mod):
     path = ROOT / "tools/radio/gx15/SCRIPTS/FUNCTIONS/helmtl.lua"
     script = lua.execute(path.read_text())
     script["run"]()
-    want = [(0x5105, 0, 0, 42, 13, 0, "Flsh"), (0x5108, 0, 0, -2, 0, 0, "Log")]
+    want = [(0x5105, 0, 0, 42, 13, 0, "Flsh"), (0x5108, 0, 0, -2, 0, 0, "Log"),
+            (0x5107, 0, 0, 12345, 20, 2, "MHdg")]
     check("helmtl: 0x7E values become sensors, the rest ignored (%s)" % got, got == want)
     check("helmtl: the queue is read to its end", not queue)
 

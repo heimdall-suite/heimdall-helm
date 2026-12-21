@@ -59,6 +59,10 @@
    DIY ID neither firmware uses. */
 #define SPORT_LOG_FLASH_USED_DATA_ID 0x5105
 #define SPORT_LOG_STATE_DATA_ID 0x5108
+/* The compass heading (#182), centidegrees magnetic, unpacked: AoA's ID
+   and format for it, kept for it in #63, so a radio set up for AoA reads
+   it as before. Not FrSky's native 0x0840 (Hdg): that's GPS course. */
+#define SPORT_MAG_HEADING_DATA_ID 0x5107
 /* CRSF carries the same IDs in Helm's own frame (crsf_telemetry.h). */
 
 /* Native FrSky IDs (#41), as Betaflight's telemetry/smartport.c uses them,
@@ -97,6 +101,7 @@ typedef enum {
                                         TELEM_FIELD_PITCH_TARGET itself (#63) */
     SPORT_ENCODE_GPS_DATE,          /* yymmdd -> yy<<24 | mm<<16 | dd<<8 | 0xFF */
     SPORT_ENCODE_GPS_TIME,          /* hhmmss -> hh<<24 | mm<<16 | ss<<8 */
+    SPORT_ENCODE_CENTIDEGREES,      /* degrees -> degrees*100, rounded */
 } SportEncodeKind;
 
 /* What Helm answers, one value per poll in turn, as multi-value FrSky
@@ -128,6 +133,9 @@ static const struct {
 #if HELM_FEATURE_BLACKBOX
     {TELEM_FIELD_LOG_STATE, SPORT_LOG_STATE_DATA_ID, SPORT_ENCODE_RAW},
     {TELEM_FIELD_LOG_FLASH_USED, SPORT_LOG_FLASH_USED_DATA_ID, SPORT_ENCODE_RAW},
+#endif
+#if HELM_HAS_EXT_I2C
+    {TELEM_FIELD_MAG_HEADING, SPORT_MAG_HEADING_DATA_ID, SPORT_ENCODE_CENTIDEGREES},
 #endif
 };
 #define SPORT_FIELD_COUNT (sizeof(sport_fields) / sizeof(sport_fields[0]))
@@ -179,6 +187,8 @@ static int32_t sport_encode_value(SportEncodeKind encode, float value) {
         uint32_t const packed = ((v / 10000U) << 24) | (((v / 100U) % 100U) << 16) | ((v % 100U) << 8);
         return (int32_t)(encode == SPORT_ENCODE_GPS_DATE ? packed | 0xFFU : packed);
     }
+    case SPORT_ENCODE_CENTIDEGREES:
+        return (int32_t)(value * 100.0f + (value < 0.0f ? -0.5f : 0.5f));
     case SPORT_ENCODE_RAW:
     default:
         return (int32_t)value;
