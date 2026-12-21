@@ -121,7 +121,14 @@ static LiveField const kFields[] = {
    go out, so a line in pieces would cost a USB frame per piece. Static,
    not on the CLI task's stack; only the CLI task touches it. */
 
-static char s_line[400];
+/* Room for a telem line with every value at its longest: 12 characters of
+   name (the longest is 11), 12 of value ("-2000.000000") and 4 of
+   punctuation per field, and the line's own ends. The other lines have a
+   fixed set of values and fit in LINE_MIN. */
+#define LINE_MIN 256U
+#define LINE_TELEM (24U + 28U * FIELD_COUNT)
+
+static char s_line[LINE_TELEM > LINE_MIN ? LINE_TELEM : LINE_MIN];
 static size_t s_len;
 
 static void ln_start(void) {
