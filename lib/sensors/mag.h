@@ -75,4 +75,21 @@ typedef struct {
 } MagCalProgress;
 void mag_calibrate_progress(MagCalProgress *out);
 
+/* The flat turn (#180, mag_cal.h): once calibrated, the module turned
+   once around, level, at one spot; finish moves mag.off.* (unsaved) by
+   the horizontal centre left over, shift_ut in the chip's axes. Start
+   refuses (false) while not calibrated. Starting it stops a calibration
+   and the other way round; the same time limit. */
+bool mag_level_turn_start(void);
+void mag_level_turn_cancel(void);
+MagCalResult mag_level_turn_finish(float shift_ut[3]);
+
+typedef struct {
+    bool running;
+    bool started;
+    uint32_t samples;
+    MagLevelStatus status;
+} MagLevelProgress;
+void mag_level_turn_progress(MagLevelProgress *out);
+
 #endif /* HELM_MAG_H */

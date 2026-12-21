@@ -9,6 +9,7 @@ copy into the same folders there.
 | Taranis X9D | `x9d/SCRIPTS/TOOLS/helm.lua` | S.Port (CRSF if it has a CRSF module) | bench-tested (EdgeTX 2.11.6, matek_h743) |
 | RadioMaster GX15 | `gx15/SCRIPTS/TOOLS/helm.lua` | CRSF (internal ExpressLRS) | bench-tested (nexus_xr) |
 | RadioMaster GX15 | `gx15/SCRIPTS/FUNCTIONS/helmtl.lua` (telemetry sensors) | CRSF | bench-tested (nexus_xr, 2026-12-13) |
+| RadioMaster GX15 | `gx15/SCRIPTS/TOOLS/helmcal.lua` (compass calibration, #180) | CRSF | PC-tested, not yet on a radio |
 
 `radio-test/hcfgtest.lua` is the protocol's bench test, not a settings
 screen.
@@ -40,6 +41,13 @@ keeps it in that folder (`helm_<board>.dat`); that takes about a minute
 over S.Port (about 20 s over ExpressLRS), and happens again only after a
 firmware update. On the GX15, restart the radio after copying over USB:
 its ExpressLRS telemetry can stay off until then.
+
+Compass calibration (GX15, #180): copy `gx15/SCRIPTS/TOOLS/helmcal.lua`
+next to `helm.lua` (it uses `HELM/blocks.lua` and `HELM/proto.lua`),
+then SYS > Tools > "Helm compass". A step-by-step guide with no USB
+cable: turn the boat every way, then one level turn, then check the
+heading and save or drop. Only on a Helm whose Info has the RunAction
+capability (a board with a compass port).
 
 Telemetry sensors (GX15, CRSF, #43): copy
 `gx15/SCRIPTS/FUNCTIONS/helmtl.lua` to `/SCRIPTS/FUNCTIONS/`, add a

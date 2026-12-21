@@ -625,10 +625,17 @@ static char const *mag_calibrate_result_name(MagCalResult r) {
     return "?";
 }
 
+/* v with one decimal, without float printf: "-2.4". */
+static void fmt_tenths(char out[12], float v) {
+    long const t = lroundf(v * 10.0f);
+    long const a = t < 0 ? -t : t;
+    snprintf(out, 12, "%s%ld.%ld", t < 0 ? "-" : "", a / 10, a % 10);
+}
+
 /* `mag calibrate start|status|stop|cancel` (#177): the compass task
    collects between start and stop, so nothing blocks here. */
 static void cmd_mag(const char *args) {
-    static char line[112];
+    static char line[160];
     if (strcmp(args, "calibrate start") == 0) {
         mag_calibrate_start();
         shell_print("mag calibrate: collecting -- turn the module through every direction, then "
@@ -685,7 +692,53 @@ static void cmd_mag(const char *args) {
         shell_print("mag calibrate: cancelled, nothing changed\r\n");
         return;
     }
-    shell_print("usage: mag calibrate start | status | stop | cancel\r\n");
+    if (strcmp(args, "level start") == 0) {
+        shell_print(mag_level_turn_start() ? "mag level: collecting -- turn it once around, level, at one spot, then "
+                                             "mag level stop\r\n"
+                                           : "mag level: calibrate first (mag calibrate)\r\n");
+        return;
+    }
+    if (strcmp(args, "level status") == 0) {
+        MagLevelProgress p;
+        mag_level_turn_progress(&p);
+        if (!p.started) {
+            shell_print("mag level: not collecting\r\n");
+            return;
+        }
+        char cx[12], cy[12], radius[12], residual[12], vertical[12];
+        fmt_tenths(cx, p.status.centre_ut[0]);
+        fmt_tenths(cy, p.status.centre_ut[1]);
+        fmt_tenths(radius, p.status.radius_ut);
+        fmt_tenths(residual, p.status.residual_pct);
+        fmt_tenths(vertical, p.status.vertical_spread_ut);
+        snprintf(line, sizeof(line),
+                 "mag level: %s samples=%lu turned=%u%% centre_ut=[%s %s] radius_ut=%s residual=%s%% vertical_ut=%s\r\n",
+                 p.running ? "collecting" : "time limit reached", (unsigned long)p.samples,
+                 (unsigned)p.status.turned_pct, cx, cy, radius, residual, vertical);
+        shell_print(line);
+        return;
+    }
+    if (strcmp(args, "level stop") == 0) {
+        float shift[3];
+        MagCalResult const r = mag_level_turn_finish(shift);
+        shell_print("mag level: ");
+        shell_print(r == MAG_CAL_POOR_FIT ? "not a clean circle (not level, or steel at that spot?), or off by too much"
+                                          : mag_calibrate_result_name(r));
+        shell_print("\r\n");
+        if (r == MAG_CAL_OK) {
+            snprintf(line, sizeof(line), "offset moved by [%ld %ld %ld] nT; in use now, param save keeps it\r\n",
+                     (long)lroundf(shift[0] * 1000.0f), (long)lroundf(shift[1] * 1000.0f),
+                     (long)lroundf(shift[2] * 1000.0f));
+            shell_print(line);
+        }
+        return;
+    }
+    if (strcmp(args, "level cancel") == 0) {
+        mag_level_turn_cancel();
+        shell_print("mag level: cancelled, nothing changed\r\n");
+        return;
+    }
+    shell_print("usage: mag calibrate start | status | stop | cancel; mag level start | status | stop | cancel\r\n");
 }
 #endif
 
@@ -755,7 +808,7 @@ static void cli_task(void *arg) {
     }
 #endif
 #if HELM_HAS_EXT_I2C && HELM_FEATURE_PARAMS_PERSIST
-    if (!shell_register("mag", "mag calibrate start|status|stop|cancel -- compass, turned through every direction",
+    if (!shell_register("mag", "mag calibrate|level start|status|stop|cancel -- compass calibration, then a flat turn",
                         cmd_mag)) {
         shell_print("WARNING: command table full, \"mag\" NOT registered\r\n");
     }

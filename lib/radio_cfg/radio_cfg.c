@@ -1,6 +1,7 @@
 #include "radio_cfg.h"
 
 #include "params.h"
+#include "radio_cfg_actions.h"
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -157,7 +158,7 @@ static uint16_t port_mask(ParamPortTransport transport) {
 static void do_info(radio_link_t const *link) {
     reply_begin(PARAM_OK);
     put_u8(RADIO_CFG_VERSION);
-    put_u8(RADIO_CFG_CAPABILITIES);
+    put_u8(radio_cfg_actions_available() ? RADIO_CFG_CAP_RUN_ACTION : 0U);
     put_u8(param_unsaved() ? 0x01U : 0x00U);
     put_u16((uint16_t)PARAM_COUNT);
     put_u8(REPLY_MAX_BODY);
@@ -209,6 +210,39 @@ static void do_get_values(radio_link_t const *link) {
     reply_publish(link);
 }
 
+static void do_run_action(radio_link_t const *link) {
+    uint8_t result = 0U;
+    uint8_t const status = radio_cfg_action_run(body()[0], &result);
+    reply_begin(status);
+    if (status == PARAM_OK) {
+        put_u8(result);
+    }
+    reply_publish(link);
+}
+
+static void do_action_status(radio_link_t const *link) {
+    uint8_t const group = body()[0];
+    RadioMagStatus mag;
+    if (group != RADIO_ACTION_GROUP_MAG || !radio_cfg_action_mag_status(&mag)) {
+        reply_status(link, RADIO_CFG_ERR_UNKNOWN_ACTION);
+        return;
+    }
+    reply_begin(PARAM_OK);
+    put_u8(group);
+    put_u8(mag.state);
+    put_u8(mag.flags);
+    put_u16(mag.field_total_dut);
+    put_u16(mag.heading_ddeg);
+    put_u16(mag.samples);
+    put_u16(mag.rejected);
+    put_u8(mag.coverage_pct);
+    put_u32(mag.cells);
+    put_u16(mag.radius_dut);
+    put_u16(mag.residual_dpct);
+    put_u16(mag.vertical_dut);
+    reply_publish(link);
+}
+
 /* Through the same checked setters as `param set` and `cfg set`. */
 static uint8_t set_value(uint16_t id, uint32_t value) {
     if (id >= PARAM_COUNT) {
@@ -235,6 +269,9 @@ static int body_len_for(uint8_t type) {
         return 0;
     case RADIO_CFG_PARAM_META:
         return 2;
+    case RADIO_CFG_RUN_ACTION:
+    case RADIO_CFG_ACTION_STATUS:
+        return 1;
     case RADIO_CFG_GET_VALUES:
         return 3;
     case RADIO_CFG_SET_VALUE:
@@ -291,6 +328,12 @@ static void handle_request(radio_link_t const *link) {
         break;
     case RADIO_CFG_REVERT:
         reply_status(link, (uint8_t)param_revert());
+        break;
+    case RADIO_CFG_RUN_ACTION:
+        do_run_action(link);
+        break;
+    case RADIO_CFG_ACTION_STATUS:
+        do_action_status(link);
         break;
     default:
         break; /* body_len_for() already refused it */

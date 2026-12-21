@@ -31,6 +31,8 @@ typedef struct {
 #define RADIO_CFG_SET_VALUE 0x04U
 #define RADIO_CFG_SAVE 0x05U
 #define RADIO_CFG_REVERT 0x06U
+#define RADIO_CFG_RUN_ACTION 0x11U    /* radio_cfg_actions.h */
+#define RADIO_CFG_ACTION_STATUS 0x12U
 #define RADIO_CFG_REPLY 0x80U
 
 /* A reply's status byte: a ParamResult (below 0x80), or one of these. */
@@ -39,10 +41,11 @@ typedef struct {
 #define RADIO_CFG_ERR_NOT_FROM_RADIO 0x82U /* SetValue on a PARAM_FLAG_NO_RADIO setting */
 #define RADIO_CFG_ERR_BAD_VERSION 0x83U  /* request's protocol version isn't RADIO_CFG_VERSION */
 #define RADIO_CFG_ERR_TOO_BIG 0x84U      /* the reply wouldn't fit 255 bytes: a firmware bug */
+#define RADIO_CFG_ERR_UNKNOWN_ACTION 0x85U /* an action or status group this firmware doesn't have */
 
-/* Info's capability bits: optional messages this firmware answers. None
-   yet: Reboot and RunAction come later. */
-#define RADIO_CFG_CAPABILITIES 0x00U
+/* Info's capability bits: optional messages this firmware answers. */
+#define RADIO_CFG_CAP_REBOOT 0x01U     /* not yet */
+#define RADIO_CFG_CAP_RUN_ACTION 0x02U /* RunAction and ActionStatus (radio_cfg_actions.h) */
 
 /* GetValues: the most values one reply holds (255 - status, first id,
    count = 251 bytes). */
