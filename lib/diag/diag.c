@@ -434,7 +434,8 @@ static void temp_part(char *line, size_t size, char const *name, bool ok, float 
 static void diag_clock(void) {
     char line[96];
     uint32_t const khz = board_hse_measured_khz();
-    snprintf(line, sizeof(line), "clock: hse_khz=%lu source=%s core_hz=%lu\r\n", (unsigned long)khz,
+    snprintf(line, sizeof(line), "clock: hse_khz=%lu tries=%lu source=%s core_hz=%lu\r\n", (unsigned long)khz,
+             (unsigned long)board_hse_measure_tries(),
              board_clock_on_hse() ? "HSE" : (khz == 0U ? "HSI (no crystal answer)" : "HSI (crystal not 8 MHz)"),
              (unsigned long)SystemCoreClock);
     shell_print(line);

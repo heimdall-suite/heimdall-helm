@@ -28,6 +28,8 @@ uint32_t board_reset_flags(void);
    oscillator instead, slower and with USB less reliable, and
    board_clock_on_hse() is false. For `diag clock`. */
 uint32_t board_hse_measured_khz(void);
+/* How many measurements that took: more than 1 after a cold start. */
+uint32_t board_hse_measure_tries(void);
 bool board_clock_on_hse(void);
 
 /* LED 1, PC10 (Rotorflight and INAV agree). Active level unconfirmed. */

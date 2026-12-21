@@ -30,7 +30,16 @@ extern void Error_Handler(void);
 #define HSE_RTC_DIVIDER 8U     /* RTCPRE: 8 MHz -> 1 MHz on TIM11 */
 #define HSE_CAPTURES 16U       /* each spans 8 HSE_RTC periods (IC prescaler) */
 
+/* Right after power-on the first measurement comes out about 6 % low
+   (7543 and 7550 kHz on the bench, 8011-8035 after a reset), so a wrong
+   one is tried again before the crystal is given up: 80 ms at most, well
+   inside the watchdog's 250. No answer at all isn't tried again: each
+   takes over 100 ms to time out. */
+#define HSE_MAX_TRIES 25U
+#define HSE_RETRY_MS 2U
+
 static uint32_t hseMeasuredKhz;
+static uint32_t hseTries;
 static bool clockOnHse;
 
 static bool wait_flag(volatile uint32_t const *reg, uint32_t mask) {
@@ -86,9 +95,15 @@ static uint32_t measure_hse_khz(void) {
 }
 
 __attribute__((noinline)) static void system_clock_config(void) {
-    hseMeasuredKhz = measure_hse_khz();
-    clockOnHse = hseMeasuredKhz + HSE_TOLERANCE_KHZ >= HSE_EXPECTED_KHZ &&
-                 hseMeasuredKhz <= HSE_EXPECTED_KHZ + HSE_TOLERANCE_KHZ;
+    do {
+        if (hseTries > 0U) {
+            HAL_Delay(HSE_RETRY_MS);
+        }
+        hseTries++;
+        hseMeasuredKhz = measure_hse_khz();
+        clockOnHse = hseMeasuredKhz + HSE_TOLERANCE_KHZ >= HSE_EXPECTED_KHZ &&
+                     hseMeasuredKhz <= HSE_EXPECTED_KHZ + HSE_TOLERANCE_KHZ;
+    } while (!clockOnHse && hseMeasuredKhz != 0U && hseTries < HSE_MAX_TRIES);
     if (!clockOnHse) {
         RCC->CR &= ~RCC_CR_HSEON;
     }
@@ -154,6 +169,10 @@ __attribute__((noinline)) static void system_clock_config(void) {
 
 uint32_t board_hse_measured_khz(void) {
     return hseMeasuredKhz;
+}
+
+uint32_t board_hse_measure_tries(void) {
+    return hseTries;
 }
 
 bool board_clock_on_hse(void) {
