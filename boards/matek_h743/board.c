@@ -1140,16 +1140,25 @@ static void gps_ring_push(uint8_t b) {
     }
 }
 
-void USART2_IRQHandler(void) {
-    if (LL_USART_IsActiveFlag_RXNE(USART2)) {
-        gps_ring_push((uint8_t)USART2->RDR);
+/* Error flags are cleared, as on nexus_xr: an overrun (a byte came before
+   the last one was read) also raises this interrupt, and left set it
+   would fire without end, until the watchdog resets the board. */
+static void gps_uart_irq(USART_TypeDef *uart) {
+    uint32_t const isr = uart->ISR;
+    if ((isr & USART_ISR_RXNE_RXFNE) != 0U) {
+        gps_ring_push((uint8_t)uart->RDR);
+    }
+    if ((isr & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE)) != 0U) {
+        uart->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF;
     }
 }
 
+void USART2_IRQHandler(void) {
+    gps_uart_irq(USART2);
+}
+
 void USART3_IRQHandler(void) {
-    if (LL_USART_IsActiveFlag_RXNE(USART3)) {
-        gps_ring_push((uint8_t)USART3->RDR);
-    }
+    gps_uart_irq(USART3);
 }
 
 /* Reset flags (#101). Read once, then cleared, so the next restart shows
