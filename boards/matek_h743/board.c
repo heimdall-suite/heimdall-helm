@@ -587,17 +587,33 @@ void board_i2c2_init(void) {
     baroI2cInitialized = true;
 }
 
+/* Only there to catch a dead bus: the baro's longest read, 24 bytes, takes
+   0.6 ms, and the rest is room for being preempted, as nexus_xr's
+   IMU_SPI_TIMEOUT_MS. */
+#define I2C2_TIMEOUT_MS 10U
+
+/* After a timeout the controller can stay busy in the middle of a
+   transfer: set up again (which resets it), so the next one starts clean.
+   A chip that holds the bus itself still fails, but only for that long. */
+static bool i2c2_result(HAL_StatusTypeDef status) {
+    if (status == HAL_OK) {
+        return true;
+    }
+    if ((HAL_I2C_GetError(&baroI2c) & HAL_I2C_ERROR_TIMEOUT) != 0U) {
+        (void)HAL_I2C_Init(&baroI2c);
+    }
+    return false;
+}
+
 bool board_i2c2_write_reg(uint8_t devAddr, uint8_t reg, uint8_t value) {
     uint8_t const txBuf[2] = {reg, value};
-    return HAL_I2C_Master_Transmit(&baroI2c, (uint16_t)(devAddr << 1), (uint8_t *)txBuf, sizeof(txBuf),
-                                    HAL_MAX_DELAY) == HAL_OK;
+    return i2c2_result(HAL_I2C_Master_Transmit(&baroI2c, (uint16_t)(devAddr << 1), (uint8_t *)txBuf, sizeof(txBuf),
+                                               I2C2_TIMEOUT_MS));
 }
 
 bool board_i2c2_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t len) {
-    if (HAL_I2C_Master_Transmit(&baroI2c, (uint16_t)(devAddr << 1), &reg, 1, HAL_MAX_DELAY) != HAL_OK) {
-        return false;
-    }
-    return HAL_I2C_Master_Receive(&baroI2c, (uint16_t)(devAddr << 1), buf, len, HAL_MAX_DELAY) == HAL_OK;
+    return i2c2_result(HAL_I2C_Master_Transmit(&baroI2c, (uint16_t)(devAddr << 1), &reg, 1, I2C2_TIMEOUT_MS)) &&
+           i2c2_result(HAL_I2C_Master_Receive(&baroI2c, (uint16_t)(devAddr << 1), buf, len, I2C2_TIMEOUT_MS));
 }
 
 /* I2C1, AF4, port H: see board.h. Same kernel clock as I2C2, but

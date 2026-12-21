@@ -23,8 +23,7 @@
 #define TASK_PRIO_LINK 3
 
 /* IMU, baro, battery, GPS, telemetry gather: 20ms and slower. The IMU
-   stays here until its bus reads have a timeout and afroflight32's shared
-   I2C bus has a lock (#49). */
+   stays here until afroflight32's shared I2C bus has a lock (#49). */
 #define TASK_PRIO_SENSORS 2
 
 /* CLI, heartbeat. */

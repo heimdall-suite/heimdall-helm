@@ -36,8 +36,8 @@ void board_iwdg_refresh(void);
    starts first sets it up. */
 void board_i2c2_init(void);
 
-/* False on NACK, bus error or arbitration loss. No timeout: a stuck
-   bus blocks the caller. */
+/* False on NACK, bus error, arbitration loss or a timeout: a stuck bus
+   costs the caller some tens of ms, then the controller is reset. */
 bool board_i2c2_write_reg(uint8_t devAddr, uint8_t reg, uint8_t value);
 bool board_i2c2_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t len);
 
