@@ -334,18 +334,19 @@ bool board_sport_uart_init(uint8_t portIndex) {
     sportUart.Init.OverSampling = UART_OVERSAMPLING_16;
     sportUart.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
     sportUart.Init.ClockPrescaler = UART_PRESCALER_DIV1;
-    /* Inverted both ways: S.Port is an inverted line. */
-    sportUart.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_TXINVERT_INIT | UART_ADVFEATURE_RXINVERT_INIT;
+    /* Inverted both ways: S.Port is an inverted line. No overrun error: on
+       this slow bus a late reader just keeps the newest bytes, as the
+       reference driver. Set here because the chip ignores it once the UART
+       is on, and an overrun left standing keeps UART7_IRQHandler firing. */
+    sportUart.AdvancedInit.AdvFeatureInit =
+        UART_ADVFEATURE_TXINVERT_INIT | UART_ADVFEATURE_RXINVERT_INIT | UART_ADVFEATURE_RXOVERRUNDISABLE_INIT;
+    sportUart.AdvancedInit.OverrunDisable = UART_ADVFEATURE_OVERRUN_DISABLE;
     sportUart.AdvancedInit.TxPinLevelInvert = UART_ADVFEATURE_TXINV_ENABLE;
     sportUart.AdvancedInit.RxPinLevelInvert = UART_ADVFEATURE_RXINV_ENABLE;
 
     if (HAL_HalfDuplex_Init(&sportUart) != HAL_OK) {
         Error_Handler();
     }
-
-    /* No overrun error: on this slow bus a late reader just keeps the
-       newest bytes. As the reference driver. */
-    LL_USART_DisableOverrunDetect(UART7);
 
     /* Start listening. From here on only these two functions change
        TE/RE, never HAL. */
