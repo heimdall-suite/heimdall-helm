@@ -121,17 +121,33 @@ void board_i2c2_init(void) {
     imuI2cInitialized = true;
 }
 
+/* Only there to catch a dead bus. The longest read a call can ask for, 255
+   bytes, takes 6 ms, and the CPU moves every byte, so sharing it with
+   another task stretches that. */
+#define I2C2_TIMEOUT_MS 20U
+
+/* After a timeout the controller can stay busy in the middle of a
+   transfer: set up again (which resets it), so the next one starts clean.
+   A chip that holds the bus itself still fails, but only for that long. */
+static bool i2c2_result(HAL_StatusTypeDef status) {
+    if (status == HAL_OK) {
+        return true;
+    }
+    if ((HAL_I2C_GetError(&imuI2c) & HAL_I2C_ERROR_TIMEOUT) != 0U) {
+        (void)HAL_I2C_Init(&imuI2c);
+    }
+    return false;
+}
+
 bool board_i2c2_write_reg(uint8_t devAddr, uint8_t reg, uint8_t value) {
     uint8_t const txBuf[2] = {reg, value};
-    return HAL_I2C_Master_Transmit(&imuI2c, (uint16_t)(devAddr << 1), (uint8_t *)txBuf, sizeof(txBuf),
-                                    HAL_MAX_DELAY) == HAL_OK;
+    return i2c2_result(HAL_I2C_Master_Transmit(&imuI2c, (uint16_t)(devAddr << 1), (uint8_t *)txBuf, sizeof(txBuf),
+                                               I2C2_TIMEOUT_MS));
 }
 
 bool board_i2c2_read_regs(uint8_t devAddr, uint8_t reg, uint8_t *buf, uint8_t len) {
-    if (HAL_I2C_Master_Transmit(&imuI2c, (uint16_t)(devAddr << 1), &reg, 1, HAL_MAX_DELAY) != HAL_OK) {
-        return false;
-    }
-    return HAL_I2C_Master_Receive(&imuI2c, (uint16_t)(devAddr << 1), buf, len, HAL_MAX_DELAY) == HAL_OK;
+    return i2c2_result(HAL_I2C_Master_Transmit(&imuI2c, (uint16_t)(devAddr << 1), &reg, 1, I2C2_TIMEOUT_MS)) &&
+           i2c2_result(HAL_I2C_Master_Receive(&imuI2c, (uint16_t)(devAddr << 1), buf, len, I2C2_TIMEOUT_MS));
 }
 
 /* Reset flags (#101). Read once, then cleared, so the next restart shows
