@@ -334,18 +334,19 @@ bool board_sport_uart_init(uint8_t portIndex) {
     sportUart.Init.OverSampling = UART_OVERSAMPLING_16;
     sportUart.Init.OneBitSampling = UART_ONE_BIT_SAMPLE_DISABLE;
     sportUart.Init.ClockPrescaler = UART_PRESCALER_DIV1;
-    /* Inverted both ways: S.Port is an inverted line. */
-    sportUart.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_TXINVERT_INIT | UART_ADVFEATURE_RXINVERT_INIT;
+    /* Inverted both ways: S.Port is an inverted line. No overrun error: on
+       this slow bus a late reader just keeps the newest bytes, as the
+       reference driver. Set here because the chip ignores it once the UART
+       is on, and an overrun left standing keeps UART7_IRQHandler firing. */
+    sportUart.AdvancedInit.AdvFeatureInit =
+        UART_ADVFEATURE_TXINVERT_INIT | UART_ADVFEATURE_RXINVERT_INIT | UART_ADVFEATURE_RXOVERRUNDISABLE_INIT;
+    sportUart.AdvancedInit.OverrunDisable = UART_ADVFEATURE_OVERRUN_DISABLE;
     sportUart.AdvancedInit.TxPinLevelInvert = UART_ADVFEATURE_TXINV_ENABLE;
     sportUart.AdvancedInit.RxPinLevelInvert = UART_ADVFEATURE_RXINV_ENABLE;
 
     if (HAL_HalfDuplex_Init(&sportUart) != HAL_OK) {
         Error_Handler();
     }
-
-    /* No overrun error: on this slow bus a late reader just keeps the
-       newest bytes. As the reference driver. */
-    LL_USART_DisableOverrunDetect(UART7);
 
     /* Start listening. From here on only these two functions change
        TE/RE, never HAL. */
@@ -1140,16 +1141,25 @@ static void gps_ring_push(uint8_t b) {
     }
 }
 
-void USART2_IRQHandler(void) {
-    if (LL_USART_IsActiveFlag_RXNE(USART2)) {
-        gps_ring_push((uint8_t)USART2->RDR);
+/* Error flags are cleared, as on nexus_xr: an overrun (a byte came before
+   the last one was read) also raises this interrupt, and left set it
+   would fire without end, until the watchdog resets the board. */
+static void gps_uart_irq(USART_TypeDef *uart) {
+    uint32_t const isr = uart->ISR;
+    if ((isr & USART_ISR_RXNE_RXFNE) != 0U) {
+        gps_ring_push((uint8_t)uart->RDR);
+    }
+    if ((isr & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE)) != 0U) {
+        uart->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF;
     }
 }
 
+void USART2_IRQHandler(void) {
+    gps_uart_irq(USART2);
+}
+
 void USART3_IRQHandler(void) {
-    if (LL_USART_IsActiveFlag_RXNE(USART3)) {
-        gps_ring_push((uint8_t)USART3->RDR);
-    }
+    gps_uart_irq(USART3);
 }
 
 /* Reset flags (#101). Read once, then cleared, so the next restart shows
