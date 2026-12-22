@@ -510,8 +510,11 @@ void board_imu_spi_init(void) {
     }
 }
 
-/* A 15-byte read takes about 0.15 ms at this clock. */
-#define IMU_SPI_TIMEOUT_MS 2U
+/* Only there to catch a dead bus, as nexus_xr's: a read takes well under
+   1 ms, but a task of the same priority can take the CPU for a 1 ms time
+   slice in the middle of it, and HAL counts whole ticks. At 2 ms, reads
+   failed while the compass task ran in step with the IMU's (#175). */
+#define IMU_SPI_TIMEOUT_MS 10U
 
 bool board_imu_spi_write_reg(uint8_t reg, uint8_t value) {
     uint8_t const txBuf[2] = {(uint8_t)(reg & 0x7F), value}; /* MSB clear = write */
