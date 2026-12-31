@@ -45,6 +45,8 @@ Tests on the PC: `python scripts/run_tests.py` (gcc; `tests/`, #107).
 - `.docs/hardware.md` — target board details
 - `.docs/cli.md` — the USB-serial CLI: wiring, which boards have it, how
   to add a command
+- `.docs/bench.md` — the bench server (Raspberry Pi): CLIs over the network,
+  `scripts/bench_flash.py`
 - `.agents/AGENTS.md` — full cross-tool architecture/context notes (the
   primary reference — this file doesn't repeat it)
 - `platformio.ini` — one `[env:...]` per board target; see its own
